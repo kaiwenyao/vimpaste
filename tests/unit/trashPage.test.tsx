@@ -1,9 +1,10 @@
 /**
  * 回收站页面（TrashPage）与回收站视图纯逻辑。
  * 关注点是「用户看到什么、点了会发生什么」：剩余天数文案、恢复/彻底删除调用哪个回调、
- * 清空的二次确认、以及云端加载失败时不假装「回收站是空的」。
+ * 彻底删除与清空的统一确认框（默认聚焦取消、关闭回到触发按钮、删完焦点交还相邻行），
+ * 以及云端加载失败时不假装「回收站是空的」。
  */
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TrashPage } from '../../src/pages/TrashPage'
@@ -95,31 +96,60 @@ describe('TrashPage', () => {
     expect(screen.getByRole('heading', { name: '回收站' })).toBeInTheDocument()
     expect(screen.getByText('1 条')).toBeInTheDocument()
     expect(screen.getByText('curl 命令')).toBeInTheDocument()
+    // 每行自带删除时间（不再按时间分组）
+    expect(screen.getByText(/^删除于 /)).toBeInTheDocument()
     expect(screen.getByText(/剩余 30 天/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '恢复「curl 命令」' }))
     expect(props.onRestore).toHaveBeenCalledWith('e1')
-
-    await user.click(screen.getByRole('button', { name: '彻底删除「curl 命令」' }))
     expect(props.onPurge).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: '确认彻底删除「curl 命令」' }))
-    expect(props.onPurge).toHaveBeenCalledWith('e1')
     expect(props.onEmptyTrash).not.toHaveBeenCalled()
   })
 
-  it('单条彻底删除与清空一样需要二次确认；武装另一条会重置上一条', async () => {
+  it('彻底删除走统一确认框：打开时焦点在「取消」，确认后才执行', async () => {
+    const user = userEvent.setup()
+    const props = renderTrashPage()
+
+    const trigger = screen.getByRole('button', { name: '彻底删除「curl 命令」' })
+    await user.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: '彻底删除「curl 命令」？' })
+    expect(dialog).toHaveTextContent('这条内容会立即从这台设备上删除，无法恢复。')
+    // 危险确认默认聚焦取消：误按回车不会删除
+    expect(screen.getByRole('button', { name: '取消' })).toHaveFocus()
+    expect(props.onPurge).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: '确认彻底删除「curl 命令」' }))
+    expect(props.onPurge).toHaveBeenCalledTimes(1)
+    expect(props.onPurge).toHaveBeenCalledWith('e1')
+  })
+
+  it('确认框里按 Esc 或点「取消」只关闭对话框，绝不执行彻底删除；焦点回到触发按钮', async () => {
+    const user = userEvent.setup()
+    const props = renderTrashPage()
+    const trigger = screen.getByRole('button', { name: '彻底删除「curl 命令」' })
+
+    await user.click(trigger)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+
+    await user.click(trigger)
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+    expect(props.onPurge).not.toHaveBeenCalled()
+  })
+
+  it('彻底删除后焦点交给相邻的一行（被删那一行的按钮已经不在了）', async () => {
     const user = userEvent.setup()
     const props = renderTrashPage({
       entries: [entry({ id: 'a', title: 'A' }), entry({ id: 'b', title: 'B' })],
     })
 
     await user.click(screen.getByRole('button', { name: '彻底删除「A」' }))
-    expect(props.onPurge).not.toHaveBeenCalled()
-    // 武装另一条：只保留当前条目的确认态，避免多行同时待确认
-    await user.click(screen.getByRole('button', { name: '彻底删除「B」' }))
-    expect(screen.queryByRole('button', { name: '确认彻底删除「A」' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '确认彻底删除「B」' }))
-    expect(props.onPurge).toHaveBeenCalledWith('b')
+    await user.click(screen.getByRole('button', { name: '确认彻底删除「A」' }))
+    expect(props.onPurge).toHaveBeenCalledWith('a')
+    await waitFor(() => expect(screen.getByRole('button', { name: '恢复「B」' })).toHaveFocus())
   })
 
   it('保留天数说明跟随传入值（云端可配置，不写死 30）', () => {
@@ -127,19 +157,25 @@ describe('TrashPage', () => {
     expect(screen.getByText(/保留 7 天/)).toBeInTheDocument()
   })
 
-  it('清空回收站需要二次确认；条目为空时按钮不可用', async () => {
+  it('清空回收站走确认框，文案写明条数与不可恢复；条目为空时按钮不可用', async () => {
     const user = userEvent.setup()
     const props = renderTrashPage()
 
     await user.click(screen.getByRole('button', { name: '清空回收站' }))
+    const dialog = screen.getByRole('dialog', { name: '清空回收站？' })
+    expect(dialog).toHaveTextContent('回收站里的 1 条内容会全部删除，无法恢复。')
+    expect(screen.getByRole('button', { name: '取消' })).toHaveFocus()
     expect(props.onEmptyTrash).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: '确认清空回收站' }))
+
+    await user.click(screen.getByRole('button', { name: '确认清空回收站里的 1 条内容' }))
     expect(props.onEmptyTrash).toHaveBeenCalledTimes(1)
 
     cleanup()
     renderTrashPage({ entries: [] })
     expect(screen.getByText('回收站是空的')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '清空回收站' })).toBeDisabled()
+    // 没有可彻底删除的内容，就不再挂「不可恢复」的提醒
+    expect(screen.queryByText(/彻底删除与清空回收站不可恢复/)).not.toBeInTheDocument()
   })
 
   it('云端加载失败时显示错误提示，而不是让空列表冒充「回收站是空的」', () => {
@@ -164,11 +200,18 @@ describe('TrashPage', () => {
 
   it('未登录页脚不提「服务器」（匿名路径没有服务器）；登录时才提', () => {
     renderTrashPage()
-    expect(screen.getByText('彻底删除与清空回收站都不可恢复')).toBeInTheDocument()
+    expect(screen.getByText('彻底删除与清空回收站不可恢复。')).toBeInTheDocument()
 
     cleanup()
     renderTrashPage({ cloudMode: true })
-    expect(screen.getByText(/会立即从服务器一并抹掉/)).toBeInTheDocument()
+    expect(screen.getByText(/会立即从服务器和这台设备上一并删除/)).toBeInTheDocument()
+  })
+
+  it('返回片段库', async () => {
+    const user = userEvent.setup()
+    const props = renderTrashPage()
+    await user.click(screen.getByRole('button', { name: '返回片段库' }))
+    expect(props.onBack).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -257,42 +300,5 @@ describe('回收站的边界：哪些操作不该产生墓碑', () => {
     const afterCollectionDeleted: Snippet[] = before // 片段存储未被触碰
     expect(trashedSnippets(afterCollectionDeleted)).toHaveLength(0)
     expect(afterCollectionDeleted.map((s) => s.id)).toEqual(['a'])
-  })
-})
-
-describe('回收站按删除时间分组（与片段库同一套分组规则）', () => {
-  const DAY = 24 * 60 * 60 * 1000
-
-  it('今天 / 昨天 / 7 天内 / 30 天内 分别成组，标签带「删除」前缀', () => {
-    const now = Date.now()
-    renderTrashPage({
-      entries: [
-        entry({ id: 'a', title: '今天删的', deletedAt: now - 1000 }),
-        entry({ id: 'b', title: '昨天删的', deletedAt: now - DAY - 1000 }),
-        entry({ id: 'c', title: '三天前删的', deletedAt: now - 3 * DAY - 1000 }),
-        entry({ id: 'd', title: '十天前删的', deletedAt: now - 10 * DAY - 1000 }),
-      ],
-    })
-
-    expect(screen.getByText('今天删除')).toBeInTheDocument()
-    expect(screen.getByText('昨天删除')).toBeInTheDocument()
-    expect(screen.getByText('7 天内删除')).toBeInTheDocument()
-    expect(screen.getByText('30 天内删除')).toBeInTheDocument()
-    // 同一组内的条目共用一个标题（4 条 → 4 个组标题）
-    expect(document.querySelectorAll('.history-group')).toHaveLength(4)
-  })
-
-  it('组标题顺序与传入顺序一致（调用方已按删除时间倒序）', () => {
-    const now = Date.now()
-    renderTrashPage({
-      entries: [
-        entry({ id: 'b', deletedAt: now - DAY - 1000 }),
-        entry({ id: 'a', deletedAt: now - 1000 }),
-      ],
-    })
-    const labels = [...document.querySelectorAll('.history-group span:first-child')].map(
-      (el) => el.textContent,
-    )
-    expect(labels).toEqual(['昨天删除', '今天删除'])
   })
 })

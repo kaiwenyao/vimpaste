@@ -1,124 +1,197 @@
 import { expect, test, type Page } from '@playwright/test'
-import { getDoc, saveViaToolbar, setDoc } from './helpers'
+import {
+  closePanel,
+  copyRawTemplate,
+  getDoc,
+  openDetail,
+  openEditorView,
+  openLibrary,
+  openVarsPanel,
+  saveViaToolbar,
+  setDoc,
+  startNew,
+} from './helpers'
 
 /**
- * Prompt 类型端到端（plan-v2-accounts.md Phase 5 验收）：
- * 建 prompt → 存 → 刷新 → 搜到 → 恢复 → 复制（匿名本地路径即可完成）。
- * 保存模型为纯手动：入库一律通过工具栏「保存」。
+ * Prompt 类型端到端：建 prompt → 填变量 → 复制 → 存 → 刷新 → 搜到 → 恢复（匿名本地路径）。
+ * 保存模型为纯手动：入库一律通过「保存」。
  */
 
 const PROMPT = '请审查下面的 {{语言}} 代码，关注边界条件：\n{{代码}}\n背景：[请填写背景]'
+const FILLED = '请审查下面的 TypeScript 代码，关注边界条件：\nlet x = 1\n背景：[请填写背景]'
+const VARFILL_KEY = 'vimpaste.varfill.v1'
 
-/** 从编辑器打开「已保存」片段库页面 */
-async function openSaved(page: Page) {
-  await page.getByRole('button', { name: '已保存片段' }).click()
-  await expect(page.locator('.saved-page')).toBeVisible()
-  return page.locator('.saved-page')
+async function fillVars(page: Page) {
+  const vars = await openVarsPanel(page)
+  await vars.getByRole('textbox', { name: '变量 语言 的值' }).fill('TypeScript')
+  await vars.getByRole('textbox', { name: '变量 代码 的值' }).fill('let x = 1')
+  return vars
 }
 
 test.describe('Prompt 类型片段', () => {
-  test('新建 Prompt → 软换行与 {{变量}} 占位符 → 手动保存 → 刷新 → 搜到 → 详情恢复 → 复制', async ({
-    page,
-    context,
-  }) => {
-    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-    await page.goto('/')
+  test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
 
-    // 新建 Prompt：从片段库发起，编辑器切到 prompt 形态
-    const saved = await openSaved(page)
-    await saved.getByRole('button', { name: '新建 Prompt' }).click()
-    await expect(page.locator('.cm-content')).toBeVisible()
+  test('新建 Prompt → 软换行与 {{变量}} → 手动保存 → 刷新 → 搜到 → 恢复 → 复制原文', async ({
+    page,
+  }) => {
+    await page.goto('/')
+    await startNew(page, 'Prompt')
     await setDoc(page, PROMPT)
 
-    // 状态栏切换为字数 + 预估 token（估算），语言标签隐藏
+    // prompt 形态：软换行、不显示行号
+    await expect(page.locator('.cm-content')).toHaveClass(/cm-lineWrapping/)
+    await expect(page.locator('.cm-gutters')).toBeHidden()
+    // 状态栏换成字数 + 预估 token（估算）
     const status = page.locator('.statusbar')
     await expect(status).toContainText('字')
     await expect(status).toContainText('tokens（估算）')
+    // {{变量}} ×2 与 [请填写背景] 都被标记为占位符
+    await expect(page.locator('.cm-vp-placeholder')).toHaveCount(3)
 
-    // {{变量}} ×2 与 [请填写背景] 都被标记为占位符，]v 可跳转
-    await expect(page.getByText('3 个待替换')).toBeVisible()
-    await page.keyboard.press(']')
-    await page.keyboard.press('v')
-    await expect(page.locator('.cm-vp-placeholder').first()).toBeVisible()
-
-    // 变量填充表单随内容即时出现（未保存也可用），未填完时禁用「填充并复制」
-    const varfill = page.locator('.varfill')
-    await expect(varfill.getByRole('textbox', { name: '变量 语言 的值' })).toBeVisible()
-    await expect(varfill.getByRole('button', { name: '填充并复制' })).toBeDisabled()
-
-    // 先手动保存入库，让变量记忆绑定条目 id（刷新后可还原）
+    // 先手动保存入库
     await saveViaToolbar(page)
 
-    await varfill.getByRole('textbox', { name: '变量 语言 的值' }).fill('TypeScript')
-    await varfill.getByRole('textbox', { name: '变量 代码 的值' }).fill('let x = 1')
-    await expect(varfill.getByRole('button', { name: '填充并复制' })).toBeEnabled()
-    // 「填充并复制」写入变量值记忆（仅本地，vimpaste.varfill.v1）
-    await page.evaluate((t) => navigator.clipboard.writeText(t), 'sentinel')
-    await varfill.getByRole('button', { name: '填充并复制' }).click()
-    // 按钮就地变为「已复制」（可访问名保持「填充并复制」，检查可见文本）
-    await expect(varfill.getByRole('button', { name: '填充并复制' })).toContainText('已复制')
+    // 变量面板随内容出现：没填完时「填充并复制」不可用；变量记忆默认关闭
+    const vars = await openVarsPanel(page)
+    await expect(vars.getByRole('textbox', { name: '变量 语言 的值' })).toBeVisible()
+    await expect(vars.getByRole('button', { name: '填充并复制' })).toBeDisabled()
+    await expect(vars.getByRole('switch', { name: '在这台设备记住填写的值' })).not.toBeChecked()
+    // 复制前可预览替换结果
+    await vars.getByText('预览替换结果').click()
+    await expect(vars.locator('.fill-preview')).toContainText('{{语言}}')
+    await closePanel(page)
 
-    // 刷新：条目在片段库中可搜到
+    // 刷新：条目在片段库中可搜到（Prompt 类型筛选生效）
     await page.reload()
-    const reopened = await openSaved(page)
-    // prompt 类型筛选 chip 生效
+    const reopened = await openLibrary(page)
     await reopened.getByRole('button', { name: 'Prompt', exact: true }).click()
-    await reopened.getByRole('textbox', { name: '搜索已保存片段' }).fill('边界条件')
-    // 点击条目 → 详情页 → 在编辑器中打开
-    await reopened.getByRole('button', { name: /^请审查下面的/ }).click()
-    await expect(page.locator('.detail-page')).toBeVisible()
-    await page.getByRole('button', { name: '在编辑器中打开' }).click()
+    await reopened.getByRole('textbox', { name: '搜索片段' }).fill('边界条件')
+    const detail = await openDetail(page, /^请审查下面的/)
+    await expect(detail.locator('.detail-body')).toHaveClass(/is-prompt/)
+    await detail.getByRole('button', { name: '在编辑器中打开' }).click()
     expect(await getDoc(page)).toBe(PROMPT)
 
-    // 恢复后仍是 prompt 形态：变量填充表单在，且记住上次填的值（仅本地）
-    await expect(
-      page.locator('.varfill').getByRole('textbox', { name: '变量 语言 的值' }),
-    ).toHaveValue('TypeScript')
+    // 恢复后仍是 prompt 形态；默认不记住上次填的值
+    const restored = await openVarsPanel(page)
+    await expect(restored.getByRole('textbox', { name: '变量 语言 的值' })).toHaveValue('')
+    await closePanel(page)
 
     // 普通复制保持原文（模板不被改写）
     await page.evaluate((t) => navigator.clipboard.writeText(t), 'sentinel')
-    // exact 匹配：区分工具栏「复制」与变量表单「填充并复制」
-    await page.getByRole('button', { name: '复制', exact: true }).click()
-    await expect(page.getByRole('status')).toHaveText('已复制到剪贴板')
-    const clipboard = await page.evaluate(() => navigator.clipboard.readText())
-    expect(clipboard).toBe(PROMPT)
+    await copyRawTemplate(page)
+    await expect(page.getByRole('status')).toHaveText('已复制全部内容')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PROMPT)
   })
 
-  test('填充并复制：得到替换后的成品，原文不被修改', async ({ page, context }) => {
-    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  test('填充并复制：得到替换后的成品，原文不被修改，也不写入片段库', async ({ page }) => {
     await page.goto('/')
-    const saved = await openSaved(page)
-    await saved.getByRole('button', { name: '新建 Prompt' }).click()
-    await expect(page.locator('.cm-content')).toBeVisible()
+    await startNew(page, 'Prompt')
     await setDoc(page, PROMPT)
-    const varfill = page.locator('.varfill')
-    await varfill.getByRole('textbox', { name: '变量 语言 的值' }).fill('Python')
-    await varfill.getByRole('textbox', { name: '变量 代码 的值' }).fill('print(1)')
+    const vars = await fillVars(page)
 
     await page.evaluate((t) => navigator.clipboard.writeText(t), 'sentinel')
-    await varfill.getByRole('button', { name: '填充并复制' }).click()
-    const clipboard = await page.evaluate(() => navigator.clipboard.readText())
-    expect(clipboard).toBe('请审查下面的 Python 代码，关注边界条件：\nprint(1)\n背景：[请填写背景]')
-    // 原文不动
+    await vars.getByRole('button', { name: '填充并复制' }).click()
+    // 按钮就地变为「已复制」（可访问名保持「填充并复制」，检查可见文本）
+    await expect(vars.getByRole('button', { name: '填充并复制' })).toContainText('已复制')
+    await expect(page.getByRole('status')).toHaveText('已复制填充后的内容')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(FILLED)
+    // 原文不动；没点保存就不入库
+    expect(await getDoc(page)).toBe(PROMPT)
+    expect(await page.evaluate(() => localStorage.getItem('vimpaste.history.v1'))).toBeNull()
+  })
+
+  test('变量记忆：默认不记；开启后只在复制成功时记住，关掉即清除', async ({ page }) => {
+    await page.goto('/')
+    await startNew(page, 'Prompt')
+    await setDoc(page, PROMPT)
+    const vars = await fillVars(page)
+
+    await vars.getByRole('button', { name: '填充并复制' }).click()
+    await expect(page.getByRole('status')).toHaveText('已复制填充后的内容')
+    // 开关没开：填写的值不落盘
+    expect(await page.evaluate((k) => localStorage.getItem(k), VARFILL_KEY)).toBeNull()
+
+    await vars.getByRole('switch', { name: '在这台设备记住填写的值' }).click()
+    await vars.getByRole('button', { name: '填充并复制' }).click()
+    await expect(vars.getByRole('button', { name: '清除记住的值' })).toBeVisible()
+    expect(await page.evaluate((k) => localStorage.getItem(k), VARFILL_KEY)).toContain('TypeScript')
+
+    // 关掉开关：记住的值随即清掉
+    await vars.getByRole('switch', { name: '在这台设备记住填写的值' }).click()
+    expect(await page.evaluate((k) => localStorage.getItem(k), VARFILL_KEY)).toBeNull()
+  })
+
+  test('填充并复制失败：按钮不说已复制，已填的值保留，可重试或手动复制', async ({ page }) => {
+    // Clipboard API 与降级复制都失败
+    await page.addInitScript(() => {
+      const broken = () => Promise.reject(new Error('NotAllowedError'))
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: broken, readText: broken },
+      })
+      document.execCommand = () => false
+    })
+    await page.goto('/')
+    await startNew(page, 'Prompt')
+    await setDoc(page, PROMPT)
+    const vars = await fillVars(page)
+
+    await vars.getByRole('button', { name: '填充并复制' }).click()
+    const error = vars.getByRole('alert')
+    await expect(error).toContainText('复制失败，剪贴板没有写入')
+    await expect(vars.getByRole('button', { name: '填充并复制' })).toHaveText('填充并复制')
+    // 已填的值都还在；结果文本可选可复制
+    await expect(vars.getByRole('textbox', { name: '变量 语言 的值' })).toHaveValue('TypeScript')
+    await expect(vars.getByRole('textbox', { name: '替换后的内容' })).toHaveValue(FILLED)
+    // 失败时不写入变量记忆
+    expect(await page.evaluate((k) => localStorage.getItem(k), VARFILL_KEY)).toBeNull()
+    // 模板原文不变
     expect(await getDoc(page)).toBe(PROMPT)
   })
 
   test('切回命令形态：长行不换行、语言识别恢复', async ({ page }) => {
+    test.skip(
+      (page.viewportSize()?.width ?? 0) < 1024,
+      '窄屏没有语言下拉：Prompt 的语言固定，入口在桌面的编辑条上',
+    )
     await page.goto('/')
-    const saved = await openSaved(page)
-    await saved.getByRole('button', { name: '新建 Prompt' }).click()
-    await expect(page.locator('.cm-content')).toBeVisible()
+    await startNew(page, 'Prompt')
+    const langSelect = page.locator('.editor-strip').getByRole('combobox', { name: '语言' })
     // prompt 形态：语言下拉只剩 纯文本 / Markdown
-    const langSelect = page.getByRole('combobox', { name: '语言' })
     await expect(langSelect.locator('option')).toHaveCount(2)
 
-    // 回到片段库再「新建命令」，编辑器切回命令形态
-    const reopened = await openSaved(page)
-    await reopened.getByRole('button', { name: '新建命令' }).click()
-    await expect(page.locator('.cm-content')).toBeVisible()
+    // 「新建命令」把编辑器切回命令形态（空编辑器不弹未保存确认）
+    await startNew(page, '命令')
     await expect(langSelect.locator('option')).toHaveCount(12)
-    // 命令形态：识别生效
-    await setDoc(page, "curl -sfL https://get.k3s.io | K3S_TOKEN='YOUR_TOKEN' sh -s -")
+    // 命令形态：识别生效（长串放在注释里，不改变识别结果），长行不换行
+    await setDoc(
+      page,
+      `curl -sfL https://get.k3s.io | K3S_TOKEN='YOUR_TOKEN' sh -s - # ${'x'.repeat(300)}`,
+    )
     await expect(langSelect).toHaveValue('shell', { timeout: 5000 })
+    await expect(page.locator('.cm-content')).not.toHaveClass(/cm-lineWrapping/)
+
+    // 编辑条上的「折行」开关：打开后长行在编辑器内折行，内容不变
+    await page.getByRole('checkbox', { name: '折行' }).check()
+    await expect(page.locator('.cm-content')).toHaveClass(/cm-lineWrapping/)
+    expect((await getDoc(page)).includes('x'.repeat(300))).toBe(true)
+    await page.getByRole('checkbox', { name: '折行' }).uncheck()
+  })
+
+  test('草稿阶段切换类型保留正文；同一段正文可分别存成命令和 Prompt', async ({ page }) => {
+    await page.goto('/')
+    const BODY = '检查 {{target}} 的磁盘占用'
+    await setDoc(page, BODY)
+    await saveViaToolbar(page)
+    // 清空是显式的新片段边界
+    await startNew(page, 'Prompt')
+    await setDoc(page, BODY)
+    await saveViaToolbar(page)
+    await openEditorView(page)
+    await openLibrary(page)
+    await expect(page.locator('.row-list .row')).toHaveCount(2)
+    // 两条各带自己的类型标签
+    await expect(page.locator('.row-list .tag.kind-prompt')).toHaveCount(1)
+    await expect(page.locator('.row-list .tag.kind-command')).toHaveCount(1)
   })
 })

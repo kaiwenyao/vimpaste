@@ -1,6 +1,7 @@
 import { StateField, Facet } from '@codemirror/state'
 import type { EditorState } from '@codemirror/state'
 import { Decoration, EditorView } from '@codemirror/view'
+import type { DecorationSet } from '@codemirror/view'
 import { findPlaceholders, findPromptPlaceholders } from '../detection/placeholders'
 import type { SnippetKind } from '../storage/snippets'
 
@@ -11,6 +12,9 @@ import type { SnippetKind } from '../storage/snippets'
  * 编辑器「类型」（command / prompt）通过 editorKindFacet 切换：
  * command 走现有识别规则（YOUR_TOKEN / ${VAR} / <IP> / 环境变量赋值），
  * prompt 走 {{变量}} / [待填写] / 【主题】规则（plan-v2-accounts.md §8）。
+ *
+ * 视觉分两档：「当前占位符」用底色 + 实下划线，其余只有一道细下划线。
+ * 两种样式都不改变字符宽度与行高（不加 padding、不改字重）。
  */
 
 export const editorKindFacet = Facet.define<SnippetKind, SnippetKind>({
@@ -25,7 +29,6 @@ export interface AnyPlaceholderMatch {
 }
 
 export interface PlaceholderState {
-  set: ReturnType<typeof Decoration.set>
   ranges: AnyPlaceholderMatch[]
 }
 
@@ -35,12 +38,7 @@ function computePlaceholders(state: EditorState): PlaceholderState {
     state.facet(editorKindFacet) === 'prompt'
       ? findPromptPlaceholders(text)
       : findPlaceholders(text)
-  if (ranges.length === 0) return { set: Decoration.none, ranges }
-  const set = Decoration.set(
-    ranges.map((r) => Decoration.mark({ class: 'cm-vp-placeholder' }).range(r.start, r.end)),
-    true,
-  )
-  return { set, ranges }
+  return { ranges }
 }
 
 export const placeholderField = StateField.define<PlaceholderState>({
@@ -56,7 +54,45 @@ export function placeholderRanges(state: EditorState): AnyPlaceholderMatch[] {
   return state.field(placeholderField, false)?.ranges ?? []
 }
 
+/**
+ * 「当前占位符」的下标：光标所在的那一个；光标不在任何占位符里时，
+ * 是 `]v` 会跳到的下一个（与导航按钮、快捷键的落点一致）。
+ */
+export function currentPlaceholderIndex(state: EditorState): number {
+  const ranges = placeholderRanges(state)
+  if (ranges.length === 0) return -1
+  const pos = state.selection.main.head
+  const inside = ranges.findIndex((r) => pos >= r.start && pos <= r.end)
+  if (inside !== -1) return inside
+  const next = ranges.findIndex((r) => r.start > pos)
+  return next === -1 ? 0 : next
+}
+
+/** 随选区移动更新「当前占位符」：装饰据此重新生成，文本本身不动 */
+export const currentPlaceholderField = StateField.define<number>({
+  create: currentPlaceholderIndex,
+  update(value, tr) {
+    if (!tr.docChanged && !tr.selection) return value
+    return currentPlaceholderIndex(tr.state)
+  },
+})
+
+/** 由占位符范围与「当前下标」生成装饰（纯函数，测试直接调用） */
+export function placeholderDecorations(state: EditorState): DecorationSet {
+  const ranges = placeholderRanges(state)
+  if (ranges.length === 0) return Decoration.none
+  const current = state.field(currentPlaceholderField, false) ?? -1
+  return Decoration.set(
+    ranges.map((r, i) =>
+      Decoration.mark({
+        class: i === current ? 'cm-vp-placeholder cm-vp-current' : 'cm-vp-placeholder',
+      }).range(r.start, r.end),
+    ),
+    true,
+  )
+}
+
 export const placeholderHighlight = EditorView.decorations.compute(
-  [placeholderField],
-  (state) => state.field(placeholderField, false)?.set ?? Decoration.none,
+  [placeholderField, currentPlaceholderField],
+  placeholderDecorations,
 )

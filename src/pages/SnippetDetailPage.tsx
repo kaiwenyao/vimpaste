@@ -1,63 +1,71 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { languageLabel } from '../detection/language'
-import type { Snippet } from '../storage/snippets'
-import { countWords, estimateTokens, splitLines } from '../utils/textStats'
-import { formatFullTime, formatRelativeTime } from '../utils/time'
 import type { ApiCollection } from '../cloud/api'
-import { nextColor, sortCollections } from '../utils/collections'
+import type { Snippet, SnippetKind } from '../storage/snippets'
+import { formatFullTime, formatRelativeTime } from '../utils/time'
+import { nextColor } from '../utils/collections'
 import { CollectionFormDialog, ColorDot } from '../components/CollectionDialogs'
 import { ConfirmDialog } from '../components/ConfirmDialog'
-import {
-  IconCheck,
-  IconCopy,
-  IconLock,
-  IconPin,
-  IconTerminal,
-  IconTrash,
-} from '../components/icons'
+import { Menu } from '../components/Menu'
+import type { MenuEntry } from '../components/Menu'
+import { IconChevronLeft, IconCopy, IconLock, IconPin, IconTerminal } from '../components/icons'
 
-function InfoRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="detail-row">
-      <dt>{label}</dt>
-      <dd>{children}</dd>
-    </div>
+/**
+ * Prompt 预览里的变量名（{{host}}）与行内代码（`code`）用等宽：与编辑器里的显示一致。
+ * 按这两类记号切片，其余原样输出；纯文本不会被当成 HTML。
+ */
+function renderLine(line: string, isPrompt: boolean): ReactNode {
+  if (!isPrompt) return line
+  const parts = line.split(/(\{\{[^{}]+\}\}|`[^`]+`)/g)
+  if (parts.length === 1) return line
+  return parts.map((part, i) =>
+    /^\{\{|^`/.test(part) ? (
+      <code key={i} className="detail-code">
+        {part}
+      </code>
+    ) : (
+      part
+    ),
   )
 }
 
-/** 同步状态的展示文案：匿名恒为 local；云端区分 已同步 / 待同步 */
-function syncLabel(entry: Snippet): string {
-  if (entry.localOnly) return '只保存在本机 · 不同步'
-  if (entry.syncState === 'synced') return '已同步到云端'
-  if (entry.syncState === 'pending') return '待同步'
-  return '只保存在本机'
-}
+/** 正文只渲染前这么多行：超长片段在编辑器里看，详情页不铺几千行 DOM */
+const PREVIEW_MAX_LINES = 500
 
 export interface SnippetDetailPageProps {
   entry: Snippet
-  collections: ApiCollection[]
-  onBack: () => void
+  /**
+   * 桌面：作为片段库右侧的预览区（占满剩余高度、正文独立滚动、没有返回按钮）；
+   * 窄屏：独立页面，顶部是「返回片段列表」。
+   */
+  embedded?: boolean
+  /** 登录版：收藏夹列表（匿名构建为空数组，相关入口不出现） */
+  collections?: ApiCollection[]
+  /** 登录版：已保存片段的去向（仅本机 / 待同步 / 已同步 / 同步失败） */
+  syncLabel?: string | null
+  /** 回收站保留天数：删除确认里如实说明（取自部署配置） */
+  retentionDays: number
+  onBack?: () => void
   onOpenInEditor: (id: string) => void
-  /** App 统一处理复制（剪贴板降级 + 反馈提示） */
   onCopy: (entry: Snippet) => void
-  onTogglePin: (id: string) => void
-  /** 登录云同步时传入：详情页提供「不同步」开关；匿名 / 未登录不传，不渲染 */
+  onTogglePin?: (id: string) => void
   onToggleLocalOnly?: (id: string) => void
   onDelete: (id: string) => void
-  /** 云端模式：把条目移到收藏夹（null = 未分类）；不传则收藏夹是只读文本 */
   onMoveEntry?: (entryId: string, collectionId: number | null) => void
-  /** 云端模式：详情页就地新建收藏夹（创建成功即把该条目移进去） */
   onCreateCollection?: (name: string, color: string) => Promise<ApiCollection | null>
-  onKindChange: (id: string, kind: 'command' | 'prompt') => void
+  onKindChange?: (id: string, kind: SnippetKind) => void
 }
 
 /**
- * 条目详情页：展示一条已保存片段的完整元信息（类型、语言、统计、时间、标签、
- * 收藏夹、同步状态）与全文，以及恢复到编辑器 / 复制 / 置顶 / 删除操作。
+ * 一条已保存片段的详情：标题、摘要、正文预览与「属性与同步详情」。
+ * 动作只有三个位置固定的入口：复制、在编辑器中打开、⋯（置顶 / 去向 / 收藏夹 / 删除）。
  */
 export function SnippetDetailPage({
   entry,
-  collections,
+  embedded = false,
+  collections = [],
+  syncLabel = null,
+  retentionDays,
   onBack,
   onOpenInEditor,
   onCopy,
@@ -68,214 +76,248 @@ export function SnippetDetailPage({
   onCreateCollection,
   onKindChange,
 }: SnippetDetailPageProps) {
+  const [pendingDelete, setPendingDelete] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
-  /** 删除确认对话框：点删除按钮只打开它，绝不直接落库 */
-  const [confirmOpen, setConfirmOpen] = useState(false)
 
-  // 切换到另一条详情时关掉上一条留下的确认框，避免误删
-  const [detailId, setDetailId] = useState(entry.id)
-  if (detailId !== entry.id) {
-    setDetailId(entry.id)
-    setConfirmOpen(false)
-  }
+  const kind = entry.kind ?? 'command'
+  const isPrompt = kind === 'prompt'
+  const kindWord = isPrompt ? 'Prompt' : '命令'
+  // 行数按逻辑行算：末尾那个换行是「这一行结束了」，不再多算一个空行
+  const lines = useMemo(() => {
+    const all = entry.content.replace(/\r\n/g, '\n').split('\n')
+    return all.length > 1 && all[all.length - 1] === '' ? all.slice(0, -1) : all
+  }, [entry.content])
+  const truncated = lines.length > PREVIEW_MAX_LINES
+  const shown = truncated ? lines.slice(0, PREVIEW_MAX_LINES) : lines
+  const collection = collections.find((c) => c.id === entry.collectionId) ?? null
+  const cloudMode = onMoveEntry !== undefined && onCreateCollection !== undefined
 
-  // 逻辑行（尾随换行不额外算一行），行号列与正文共用同一份切分结果
-  const rows = splitLines(entry.content)
-  // 行号列宽按最大行号的位数留足，多行之间右对齐
-  const lineNoWidth: CSSProperties = {
-    ['--detail-line-no' as string]: `${String(rows.length).length}ch`,
-  }
-  const ordered = sortCollections(collections)
-  const collection = ordered.find((c) => c.id === entry.collectionId) ?? null
-  const isPrompt = (entry.kind ?? 'command') === 'prompt'
-  // 未登录（不传回调）时保持只读展示：匿名模式没有收藏夹这回事
-  const editable = onMoveEntry !== undefined && onCreateCollection !== undefined
+  const menuEntries: MenuEntry[] = [
+    {
+      type: 'item',
+      label: entry.pinned === true ? '取消置顶' : '置顶',
+      onSelect: () => onTogglePin?.(entry.id),
+    },
+    ...(onToggleLocalOnly
+      ? [
+          {
+            type: 'checkbox' as const,
+            label: '仅本机（不同步）',
+            checked: entry.localOnly === true,
+            onSelect: () => onToggleLocalOnly(entry.id),
+          },
+        ]
+      : []),
+    ...(onKindChange
+      ? [
+          {
+            type: 'item' as const,
+            label: isPrompt ? '改为命令' : '改为 Prompt',
+            onSelect: () => onKindChange(entry.id, isPrompt ? 'command' : 'prompt'),
+          },
+        ]
+      : []),
+    ...(cloudMode
+      ? [
+          { type: 'separator' as const },
+          { type: 'heading' as const, label: '移到收藏夹' },
+          {
+            type: 'radio' as const,
+            label: '未分类',
+            checked: entry.collectionId == null,
+            onSelect: () => onMoveEntry(entry.id, null),
+          },
+          ...collections.map((c) => ({
+            type: 'radio' as const,
+            label: c.name,
+            checked: entry.collectionId === c.id,
+            onSelect: () => onMoveEntry(entry.id, c.id),
+          })),
+          { type: 'item' as const, label: '新建收藏夹…', onSelect: () => setCreateOpen(true) },
+        ]
+      : []),
+    { type: 'separator' },
+    { type: 'item', label: '删除', danger: true, onSelect: () => setPendingDelete(true) },
+  ]
 
   return (
-    <div className="page detail-page">
-      <header className="page-topbar">
-        <button type="button" className="btn ghost" aria-label="返回片段列表" onClick={onBack}>
-          ← <span aria-hidden="true">片段库</span>
-          <span className="en" aria-hidden="true">
-            Library
-          </span>
-        </button>
-        <span className="spacer" />
-        <button
-          type="button"
-          className="btn"
-          aria-label="在编辑器中打开"
-          onClick={() => onOpenInEditor(entry.id)}
-        >
-          <IconTerminal size={14} />
-          <span aria-hidden="true">在编辑器中打开</span>
-          <span className="en" aria-hidden="true">
-            Open in editor
-          </span>
-        </button>
-        <button
-          type="button"
-          className="btn ghost"
-          aria-label="复制内容"
-          onClick={() => onCopy(entry)}
-        >
-          <IconCopy size={14} />
-          <span aria-hidden="true">复制</span>
-        </button>
-        <button
-          type="button"
-          className={`btn ghost ${entry.pinned ? 'sage' : ''}`}
-          aria-label={entry.pinned ? '取消置顶' : '置顶'}
-          onClick={() => onTogglePin(entry.id)}
-        >
-          {entry.pinned ? <IconCheck size={14} /> : <IconPin size={14} />}
-          <span aria-hidden="true">{entry.pinned ? '已置顶' : '置顶'}</span>
-        </button>
-        <button
-          type="button"
-          className="btn ghost"
-          aria-label="删除该条目"
-          onClick={() => setConfirmOpen(true)}
-        >
-          <IconTrash size={14} />
-          <span aria-hidden="true">删除</span>
-        </button>
+    <article
+      className={`detail ${embedded ? 'detail-embedded' : 'detail-page'}`}
+      aria-label={`片段「${entry.title}」`}
+    >
+      {!embedded && (
+        <header className="page-topbar">
+          <button type="button" className="btn ghost" aria-label="返回片段列表" onClick={onBack}>
+            <IconChevronLeft size={14} />
+            片段库
+          </button>
+        </header>
+      )}
+
+      <header className="detail-head">
+        <div className="detail-heading">
+          <span className={`tag ${isPrompt ? 'kind-prompt' : 'kind-command'}`}>{kindWord}</span>
+          <h1 className="detail-title" title={entry.title}>
+            {entry.title}
+          </h1>
+          {/* 动作位置固定在标题行右侧：复制（主操作）、在编辑器中打开、⋯ */}
+          <div className="detail-actions">
+            <button
+              type="button"
+              className="btn ghost"
+              aria-label="在编辑器中打开"
+              onClick={() => onOpenInEditor(entry.id)}
+              title="把这条片段放回编辑器（未保存的修改会先确认）"
+            >
+              <IconTerminal size={15} />
+              <span className="detail-action-long" aria-hidden="true">
+                在编辑器中打开
+              </span>
+              <span className="detail-action-short" aria-hidden="true">
+                打开编辑器
+              </span>
+            </button>
+            <button type="button" className="btn primary" onClick={() => onCopy(entry)}>
+              <IconCopy size={15} />
+              复制
+            </button>
+            <Menu label={`片段操作：「${entry.title}」`} entries={menuEntries} />
+          </div>
+        </div>
+        <p className="detail-meta">
+          {formatRelativeTime(entry.updatedAt)} · {languageLabel(entry.langId)} ·{' '}
+          {entry.content.length} 字符 · {lines.length} 行
+        </p>
+        {(entry.pinned === true || entry.localOnly === true || syncLabel) && (
+          <div className="detail-tags">
+            {entry.pinned === true && (
+              <span className="tag pinned">
+                <IconPin size={10} />
+                已置顶
+              </span>
+            )}
+            {entry.localOnly === true && (
+              <span className="tag local-only">
+                <IconLock size={10} />
+                仅本机
+              </span>
+            )}
+            {entry.localOnly !== true && syncLabel && (
+              <span
+                className={`tag sync-tag ${
+                  syncLabel === '已同步'
+                    ? 'success'
+                    : syncLabel === '同步失败'
+                      ? 'danger'
+                      : 'pending'
+                }`}
+              >
+                {syncLabel}
+              </span>
+            )}
+          </div>
+        )}
+        {entry.note && <p className="detail-note">{entry.note}</p>}
       </header>
 
-      <h1 className="detail-title">{entry.title}</h1>
-
-      <div className="detail-meta">
-        <dl className="detail-grid">
-          <InfoRow label="类型">
-            <select
-              className="select small"
-              aria-label="片段类型"
-              value={isPrompt ? 'prompt' : 'command'}
-              onChange={(e) =>
-                onKindChange(entry.id, e.target.value === 'prompt' ? 'prompt' : 'command')
-              }
-            >
-              <option value="command">命令</option>
-              <option value="prompt">Prompt</option>
-            </select>
-          </InfoRow>
-          <InfoRow label="语言">{languageLabel(entry.langId)}</InfoRow>
-          <InfoRow label="字符数">{entry.content.length}</InfoRow>
-          <InfoRow label="行数">{rows.length}</InfoRow>
-          <InfoRow label="字数">{countWords(entry.content)}</InfoRow>
-          {isPrompt && (
-            <InfoRow label="预估 tokens">
-              约 {estimateTokens(entry.content.length)}（按字符 / 4 估算）
-            </InfoRow>
-          )}
-          <InfoRow label="创建时间">
-            {formatFullTime(entry.createdAt)}
-            <span className="detail-sub">{formatRelativeTime(entry.createdAt)}</span>
-          </InfoRow>
-          <InfoRow label="更新时间">
-            {formatFullTime(entry.updatedAt)}
-            <span className="detail-sub">{formatRelativeTime(entry.updatedAt)}</span>
-          </InfoRow>
-          <InfoRow label="标签">
-            {(entry.tags ?? []).length > 0 ? (
-              <span className="detail-tags">
-                {(entry.tags ?? []).map((t) => (
-                  <span key={t} className="tag neutral">
-                    {t}
-                  </span>
-                ))}
-              </span>
-            ) : (
-              '无'
-            )}
-          </InfoRow>
-          <InfoRow label="备注">
-            {entry.note ? <span className="detail-note">{entry.note}</span> : '无'}
-          </InfoRow>
-          <InfoRow label="收藏夹">
-            {editable ? (
-              <span className="detail-collection">
-                {collection && <ColorDot color={collection.color} />}
-                <select
-                  className="select small detail-collection-select"
-                  aria-label="所属收藏夹"
-                  value={collection?.id ?? ''}
-                  onChange={(e) => {
-                    if (e.target.value === '__new__') {
-                      setCreateOpen(true)
-                      return
-                    }
-                    onMoveEntry?.(entry.id, e.target.value === '' ? null : Number(e.target.value))
-                  }}
-                >
-                  <option value="">未分类</option>
-                  {ordered.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                  <option value="__new__">＋ 新建收藏夹…</option>
-                </select>
-              </span>
-            ) : collection ? (
-              collection.name
-            ) : (
-              '无'
-            )}
-          </InfoRow>
-          <InfoRow label="置顶">{entry.pinned ? '是' : '否'}</InfoRow>
-          <InfoRow label="同步状态">
-            <span className="detail-sync">
-              <span className="detail-sync-status">
-                {entry.localOnly && <IconLock size={11} />} {syncLabel(entry)}
-              </span>
-              {onToggleLocalOnly !== undefined && (
-                <label
-                  className="switch detail-sync-toggle"
-                  title="开启后这条片段只保存在本机，不同步到服务器"
-                >
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-label="只保存在本机，不同步到服务器"
-                    checked={entry.localOnly === true}
-                    onChange={() => onToggleLocalOnly?.(entry.id)}
-                  />
-                  <span>不同步</span>
-                </label>
+      {/* 正文预览：命令 = 等宽 + 行号；Prompt = 无衬线 + 自动折行（不显示行号） */}
+      <section className="detail-body-wrap" aria-label="片段内容">
+        <div className={`detail-body ${isPrompt ? 'is-prompt' : 'is-command'}`} tabIndex={0}>
+          {shown.map((line, i) => (
+            <span key={i} className="detail-line">
+              {!isPrompt && (
+                <span className="detail-ln" aria-hidden="true">
+                  {i + 1}
+                </span>
               )}
-            </span>
-          </InfoRow>
-        </dl>
-      </div>
-
-      {/* 全文逐逻辑行渲染：每行左列是行号、右列是正文。行号用 CSS 生成内容（data-line），
-          所以 <pre> 的 textContent 仍是逐字原文（复制 / 全选 / 断言都靠它），行号也不进无障碍树。
-          逐行渲染后长行折行时行号与首行对齐，无需横向滚动（保持 #21 的折行行为）。 */}
-      <section className="detail-content-wrap" aria-label="片段内容">
-        <pre className="detail-content" style={lineNoWidth}>
-          {rows.map((row) => (
-            <span className="detail-line" key={row.no} data-line={row.no}>
-              {row.text}
+              <span className="detail-text">
+                {line === '' ? '\u200b' : renderLine(line, isPrompt)}
+              </span>
             </span>
           ))}
-        </pre>
+        </div>
+        {truncated && (
+          <p className="detail-truncated">
+            仅显示前 {PREVIEW_MAX_LINES} 行（共 {lines.length} 行）。
+            <button type="button" className="btn ghost sm" onClick={() => onOpenInEditor(entry.id)}>
+              在编辑器中查看全部
+            </button>
+          </p>
+        )}
       </section>
 
-      {confirmOpen && (
+      {/* 属性与同步详情默认折叠：绝大多数时候只需要标题、正文和复制 */}
+      <details className="detail-props">
+        <summary>属性与同步详情</summary>
+        <dl className="props-grid">
+          <div>
+            <dt>类型</dt>
+            <dd>{kindWord}</dd>
+          </div>
+          <div>
+            <dt>语言</dt>
+            <dd>{languageLabel(entry.langId)}</dd>
+          </div>
+          {cloudMode && (
+            <div>
+              <dt>收藏夹</dt>
+              <dd>
+                {collection ? (
+                  <span className="collection-inline">
+                    <ColorDot color={collection.color} size={8} />
+                    {collection.name}
+                  </span>
+                ) : (
+                  '未分类'
+                )}
+              </dd>
+            </div>
+          )}
+          <div>
+            <dt>标签</dt>
+            <dd>
+              {entry.tags && entry.tags.length > 0
+                ? entry.tags.map((t) => `#${t}`).join('  ')
+                : '无'}
+            </dd>
+          </div>
+          <div>
+            <dt>字符数</dt>
+            <dd>{entry.content.length.toLocaleString('en-US')}</dd>
+          </div>
+          {syncLabel && entry.localOnly !== true && (
+            <div>
+              <dt>同步</dt>
+              <dd>{syncLabel}</dd>
+            </div>
+          )}
+          <div>
+            <dt>创建</dt>
+            <dd title={formatFullTime(entry.createdAt)}>{formatRelativeTime(entry.createdAt)}</dd>
+          </div>
+          <div>
+            <dt>更新</dt>
+            <dd title={formatFullTime(entry.updatedAt)}>{formatRelativeTime(entry.updatedAt)}</dd>
+          </div>
+        </dl>
+      </details>
+
+      {/* 删除进回收站：统一确认框，保留天数来自部署配置 */}
+      {pendingDelete && (
         <ConfirmDialog
           title={`删除「${entry.title}」？`}
-          message={`这条${isPrompt ? 'Prompt' : '命令'}会移入回收站，30 天内仍可恢复。`}
+          message={`这条${isPrompt ? ' Prompt ' : '命令'}会移入回收站，${retentionDays} 天内仍可恢复。`}
           confirmLabel="移入回收站"
-          confirmAriaLabel="确认删除该条目"
+          confirmAriaLabel={`确认删除「${entry.title}」`}
           onConfirm={() => {
-            setConfirmOpen(false)
+            setPendingDelete(false)
             onDelete(entry.id)
           }}
-          onClose={() => setConfirmOpen(false)}
+          onClose={() => setPendingDelete(false)}
         />
       )}
 
+      {/* 「新建收藏夹…」：创建成功后把这条片段直接移进去 */}
       {createOpen && (
         <CollectionFormDialog
           collection={null}
@@ -287,6 +329,6 @@ export function SnippetDetailPage({
           }}
         />
       )}
-    </div>
+    </article>
   )
 }

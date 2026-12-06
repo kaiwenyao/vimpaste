@@ -1,5 +1,17 @@
 import { expect, test } from '@playwright/test'
-import { K3S, K3S_REPLACED, getDoc, getSelection, setDoc, setSel } from './helpers'
+import {
+  K3S,
+  K3S_REPLACED,
+  closeSettings,
+  copyButton,
+  getDoc,
+  getSelection,
+  isNarrow,
+  openSettings,
+  placeholderNav,
+  setDoc,
+  setSel,
+} from './helpers'
 
 test.describe('K3s 核心验收流程', () => {
   test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
@@ -23,14 +35,15 @@ test.describe('K3s 核心验收流程', () => {
     await page.keyboard.press('Escape') // 粘贴后回到 Normal 模式
     await setSel(page, 0)
 
-    // 1. 自动识别为 Shell / Bash
-    await expect(page.getByRole('combobox', { name: '语言' })).toHaveValue('shell', {
-      timeout: 5000,
-    })
-    await expect(page.locator('.statusbar')).toContainText('Shell / Bash')
+    // 1. 自动识别为 Shell / Bash（窄屏上语言选择收在属性面板里，这里不去打断键盘流程）
+    if (!isNarrow(page)) {
+      await expect(page.getByRole('combobox', { name: '语言' })).toHaveValue('shell', {
+        timeout: 5000,
+      })
+    }
 
     // 2. YOUR_TOKEN 被标记，计数为 1
-    await expect(page.getByText('1 个待替换')).toBeVisible()
+    await expect(placeholderNav(page)).toContainText('1 个待替换')
     const deco = page.locator('.cm-vp-placeholder').filter({ hasText: 'YOUR_TOKEN' })
     await expect(deco).toHaveCount(1)
 
@@ -49,15 +62,16 @@ test.describe('K3s 核心验收流程', () => {
     expect(await getDoc(page)).toBe(K3S_REPLACED)
 
     // 5. 一键复制与编辑器内容逐字一致
-    await page.getByRole('button', { name: '复制' }).click()
-    await expect(page.getByRole('status')).toHaveText('已复制到剪贴板')
+    await copyButton(page).click()
+    await expect(page.getByRole('status')).toHaveText('已复制全部内容')
     const clipboard = await page.evaluate(() => navigator.clipboard.readText())
     expect(clipboard).toBe(K3S_REPLACED)
 
     // 6. 刷新后编辑器从空白开始（没有自动保存：未点「保存」的内容不会入库）
     await page.reload()
     expect(await getDoc(page)).toBe('')
-    await expect(page.getByText('0 个待替换')).toBeVisible()
+    // 空编辑器里没有占位符导航（数量为零时收起）
+    await expect(placeholderNav(page)).toHaveCount(0)
 
     // 7. 全程无外发网络请求
     expect(external).toEqual([])
@@ -76,7 +90,7 @@ test.describe('K3s 核心验收流程', () => {
     await setSel(page, 0)
 
     // 1. 占位值被标记（真实值 BASE_URL 不标记），计数为 1
-    await expect(page.getByText('1 个待替换')).toBeVisible()
+    await expect(placeholderNav(page)).toContainText('1 个待替换')
     const deco = page.locator('.cm-vp-placeholder').filter({ hasText: '你的 API Key' })
     await expect(deco).toHaveCount(1)
 
@@ -92,7 +106,7 @@ test.describe('K3s 核心验收流程', () => {
 
     // 3. 其余内容（引号、BASE_URL、命令行）逐字不变
     expect(await getDoc(page)).toBe(DOC.replace('你的 API Key', 'sk-real-key'))
-    await expect(page.getByText('0 个待替换')).toBeVisible()
+    await expect(placeholderNav(page)).toHaveCount(0)
   })
 
   test('状态栏光标与字符数随内容更新', async ({ page }) => {
@@ -100,7 +114,7 @@ test.describe('K3s 核心验收流程', () => {
     await setDoc(page, K3S)
     const status = page.locator('.statusbar')
     await expect(status).toContainText(`${K3S.length} 字符`)
-    await expect(status).toContainText('行 1，列 1')
+    await expect(status).toContainText('行 1 · 列 1')
   })
 })
 
@@ -229,26 +243,32 @@ test.describe('Vim 偏好与清空', () => {
     await setDoc(page, K3S)
 
     // 切到普通编辑器模式 → 刷新后仍保留
-    await page.getByRole('button', { name: '设置' }).click()
+    await openSettings(page)
     await page.getByRole('radio', { name: /普通编辑器/ }).click()
-    await page.getByRole('button', { name: '关闭设置' }).click()
+    await closeSettings(page)
     await page.reload()
     await expect(page.locator('.mode-badge')).toHaveText('—')
     expect(await getDoc(page)).toBe('')
 
     // 切回 Vim
-    await page.getByRole('button', { name: '设置' }).click()
+    await openSettings(page)
     await page.getByRole('radio', { name: /^Vim/ }).click()
-    await page.getByRole('button', { name: '关闭设置' }).click()
+    await closeSettings(page)
     await page.reload()
     await expect(page.locator('.mode-badge')).toHaveText('NORMAL')
 
-    // 清空确认流程
+    // 清空确认流程：打开确认框时内容还在，确认后才清空
     await setDoc(page, K3S)
-    await page.getByRole('button', { name: '清空编辑器' }).click()
-    await expect(page.getByRole('button', { name: '确认清空全部内容' })).toBeVisible()
+    const trigger = isNarrow(page)
+      ? page.getByRole('button', { name: '更多操作', exact: true })
+      : page.getByRole('button', { name: '清空编辑器' })
+    await trigger.click()
+    if (isNarrow(page)) await page.getByRole('menuitem', { name: '清空编辑器' }).click()
+    const dialog = page.getByRole('dialog', { name: '清空编辑器？' })
+    await expect(dialog).toBeVisible()
     expect(await getDoc(page)).toBe(K3S)
-    await page.getByRole('button', { name: '确认清空全部内容' }).click()
+    await dialog.getByRole('button', { name: '确认清空全部内容' }).click()
+    await expect(dialog).toBeHidden()
     expect(await getDoc(page)).toBe('')
   })
 })

@@ -1,0 +1,192 @@
+/**
+ * 三套主题的对比度守护（设计文档「配色、字体和控件」的验收目标）：
+ *   正文、说明、语法注释 ≥ 4.5∶1；可操作边界与焦点指示 ≥ 3∶1。
+ * 直接解析 src/styles/tokens.css 的实际取值来算，改了色值而没达标时这里会红。
+ */
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+// vitest 配了 css: false，CSS 导入在测试里是空串——直接读源文件（路径相对项目根，即 vitest 的 cwd）
+const css = readFileSync('src/styles/tokens.css', 'utf8')
+
+type RGB = [number, number, number, number]
+
+function block(selector: string): Record<string, string> {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = css.match(new RegExp(`${escaped}\\s*\\{([\\s\\S]*?)\\n\\}`))
+  if (!match) throw new Error(`tokens.css 里找不到主题块 ${selector}`)
+  const out: Record<string, string> = {}
+  for (const decl of match[1].split(';')) {
+    const i = decl.indexOf(':')
+    if (i !== -1) out[decl.slice(0, i).trim()] = decl.slice(i + 1).trim()
+  }
+  return out
+}
+
+function color(value: string): RGB {
+  const hex = value.match(/^#([0-9a-f]{6})$/i)
+  if (hex) {
+    const n = parseInt(hex[1], 16)
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 1]
+  }
+  const fn = value.match(
+    /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/,
+  )
+  if (fn) return [+fn[1], +fn[2], +fn[3], fn[4] === undefined ? 1 : +fn[4]]
+  throw new Error(`不认识的颜色值：${value}`)
+}
+
+function luminance([r, g, b]: RGB): number {
+  const channel = (c: number) => {
+    const s = c / 255
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+/** 半透明色叠在不透明底色上（WCAG 对比度按最终合成后的颜色算） */
+function blend(top: RGB, under: RGB): RGB {
+  return [0, 1, 2].map((i) => Math.round(top[i] * top[3] + under[i] * (1 - top[3]))) as RGB
+}
+
+function contrast(a: RGB, b: RGB): number {
+  const la = luminance(a)
+  const lb = luminance(b)
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+}
+
+const THEMES: Record<string, Record<string, string>> = {
+  dark: block(':root'),
+  light: block("[data-theme='light']"),
+  contrast: block("[data-theme='contrast']"),
+}
+
+const SYNTAX = [
+  'keyword',
+  'control',
+  'string',
+  'number',
+  'comment',
+  'variable',
+  'func',
+  'operator',
+  'def',
+  'tag',
+  'attr',
+  'meta',
+  'link',
+  'heading',
+  'invalid',
+]
+
+/** [前景, 背景, 最低对比度, 场景] */
+const TEXT_PAIRS: [string, string, number, string][] = [
+  ['--text', '--bg-app', 4.5, '正文 / 应用背景'],
+  ['--text', '--bg-chrome', 4.5, '正文 / 导航与操作栏'],
+  ['--text', '--bg-surface', 4.5, '正文 / 编辑与预览表面'],
+  ['--text', '--bg-raised', 4.5, '正文 / 悬停'],
+  ['--text', '--bg-control', 4.5, '正文 / 控件底'],
+  ['--text', '--bg-hover', 4.5, '正文 / 悬停底'],
+  ['--text', '--accent-soft', 4.5, '正文 / 选中行底'],
+  ['--text', '--pending-bg', 4.5, '正文 / 待处理底'],
+  ['--text-2', '--bg-app', 4.5, '次级文字 / 应用背景'],
+  ['--text-2', '--bg-chrome', 4.5, '次级文字 / 导航与操作栏'],
+  ['--text-2', '--bg-surface', 4.5, '次级文字 / 编辑与预览表面'],
+  ['--text-2', '--bg-raised', 4.5, '次级文字 / 悬停'],
+  ['--text-2', '--bg-control', 4.5, '次级文字 / 控件底'],
+  ['--text-2', '--bg-hover', 4.5, '次级文字 / 悬停底'],
+  ['--text-3', '--bg-app', 4.5, '行号与计数 / 应用背景'],
+  ['--text-3', '--bg-chrome', 4.5, '行号与计数 / 导航与操作栏'],
+  ['--text-3', '--bg-surface', 4.5, '行号与计数 / 编辑与预览表面'],
+  ['--accent-ink', '--bg-app', 4.5, '主色文字 / 应用背景'],
+  ['--accent-ink', '--bg-chrome', 4.5, '主色文字 / 导航与操作栏'],
+  ['--accent-ink', '--bg-surface', 4.5, '主色文字 / 编辑与预览表面'],
+  ['--accent-ink', '--accent-soft', 4.5, '主色文字 / 选中行底'],
+  ['--on-accent', '--accent', 4.5, '主按钮字 / 主操作底'],
+  ['--on-accent', '--accent-hover', 4.5, '主按钮字 / 主操作悬停'],
+  ['--pending', '--bg-surface', 4.5, '待处理文字 / 编辑表面'],
+  ['--pending', '--pending-bg', 4.5, '待处理文字 / 占位符底'],
+  ['--success', '--bg-surface', 4.5, '成功文字 / 编辑表面'],
+  ['--success', '--success-bg', 4.5, '成功文字 / 成功底'],
+  ['--danger', '--bg-surface', 4.5, '错误文字 / 编辑表面'],
+  ['--danger', '--danger-bg', 4.5, '错误文字 / 错误底'],
+  ['--danger', '--bg-chrome', 4.5, '错误文字 / 导航与操作栏'],
+  ['--visual', '--visual-bg', 4.5, '可视模式徽标'],
+  ...SYNTAX.map((name): [string, string, number, string] => [
+    `--syn-${name}`,
+    '--bg-surface',
+    4.5,
+    `语法 ${name} / 编辑表面`,
+  ]),
+  ...SYNTAX.map((name): [string, string, number, string] => [
+    `--syn-${name}`,
+    '--active-line',
+    4.5,
+    `语法 ${name} / 当前行`,
+  ]),
+]
+
+const BOUNDARY_PAIRS: [string, string, number, string][] = [
+  ['--accent', '--bg-app', 3, '主操作底与焦点环 / 应用背景'],
+  ['--accent', '--bg-chrome', 3, '主操作底与焦点环 / 导航与操作栏'],
+  ['--accent', '--bg-surface', 3, '焦点环 / 编辑表面'],
+  ['--accent', '--bg-control', 3, '焦点环 / 控件底'],
+  ['--accent', '--bg-raised', 3, '焦点环 / 悬停'],
+  ['--border-strong', '--bg-app', 3, '可操作边界 / 应用背景'],
+  ['--border-strong', '--bg-chrome', 3, '可操作边界 / 导航与操作栏'],
+  ['--border-strong', '--bg-surface', 3, '可操作边界 / 编辑表面'],
+  ['--border-strong', '--bg-control', 3, '可操作边界 / 控件底'],
+  ['--border-strong', '--bg-raised', 3, '可操作边界 / 悬停'],
+]
+
+/** 解析一对颜色并算对比度：带透明度的背景先叠在编辑表面上，带透明度的前景再叠上去 */
+function ratio(theme: Record<string, string>, fgName: string, bgName: string): number {
+  const surface = color(theme['--bg-surface'])
+  const bg = color(theme[bgName])
+  const base = bg[3] < 1 ? blend(bg, surface) : bg
+  const fg = color(theme[fgName])
+  return contrast(fg[3] < 1 ? blend(fg, base) : fg, base)
+}
+
+describe.for(Object.entries(THEMES))('主题 %s 的对比度', ([name, theme]) => {
+  it('正文、说明、语法注释 ≥ 4.5∶1', () => {
+    const failing = TEXT_PAIRS.filter(([fg, bg, min]) => ratio(theme, fg, bg) < min).map(
+      ([fg, bg, , label]) => `${label}：${ratio(theme, fg, bg).toFixed(2)}∶1`,
+    )
+    expect(failing).toEqual([])
+  })
+
+  it('可操作边界与焦点指示 ≥ 3∶1', () => {
+    const failing = BOUNDARY_PAIRS.filter(([fg, bg, min]) => ratio(theme, fg, bg) < min).map(
+      ([fg, bg, , label]) => `${label}：${ratio(theme, fg, bg).toFixed(2)}∶1`,
+    )
+    expect(failing).toEqual([])
+  })
+
+  it('设计文档给出的主按钮对比度与实算一致', () => {
+    const expected = name === 'light' ? 7.79 : name === 'dark' ? 9.63 : 17.25
+    expect(ratio(theme, '--on-accent', '--accent')).toBeCloseTo(expected, 1)
+  })
+})
+
+describe('三套主题用同一套语义变量', () => {
+  it('每个主题块都定义了界面用到的全部颜色令牌（缺一个就会有地方不随主题变）', () => {
+    const required = [
+      ...new Set(
+        [
+          ...TEXT_PAIRS,
+          ...BOUNDARY_PAIRS,
+          ['--visual-bg', '--bg-surface', 0] as [string, string, number],
+        ]
+          .flatMap(([fg, bg]) => [fg, bg])
+          .filter((token) => token.startsWith('--')),
+      ),
+    ]
+    for (const [name, theme] of Object.entries(THEMES)) {
+      expect(
+        required.filter((token) => !(token in theme)),
+        `主题 ${name} 缺少的令牌`,
+      ).toEqual([])
+    }
+  })
+})

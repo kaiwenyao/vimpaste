@@ -7,10 +7,12 @@ import { gzipSync } from 'node:zlib'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist')
+// 默认检查 dist/；自托管版构建把产物放在 dist-cloud/，目录名由参数给出
+const outDir = process.argv[2] ?? 'dist'
+const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', outDir)
 
 if (!existsSync(dist)) {
-  console.error('dist/ 不存在，请先执行 vite build')
+  console.error(`${outDir}/ 不存在，请先执行 vite build`)
   process.exit(1)
 }
 

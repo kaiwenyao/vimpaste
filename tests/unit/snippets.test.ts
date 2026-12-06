@@ -120,13 +120,32 @@ describe('本地存储（匿名路径沿用 vimpaste.history.v1）', () => {
     expect(list.map((s) => s.id)).toEqual(['a', 'b'])
   })
 
-  it('QuotaExceeded 时从最旧开始丢弃重试，最终不抛错', () => {
-    const list = [snippet({ id: 'a' }), snippet({ id: 'b' })]
+  it('QuotaExceeded 时写入失败：不丢既有条目、磁盘保持原样、不抛错', () => {
+    const KEY = LOCAL_SNIPPET_STORAGE.key
+    // 先正常存下两条，再让存储写不进去
+    saveSnippetsTo(LOCAL_SNIPPET_STORAGE, [
+      snippet({ id: 'a', content: 'old-a' }),
+      snippet({ id: 'b' }),
+    ])
+    const diskBefore = localStorage.getItem(KEY)
     const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('quota', 'QuotaExceededError')
     })
-    expect(() => saveSnippetsTo(LOCAL_SNIPPET_STORAGE, list)).not.toThrow()
+    // 第三条（更大）写不进去：返回 false，而不是从最旧开始丢弃给新条目腾地方
+    const ok = saveSnippetsTo(LOCAL_SNIPPET_STORAGE, [
+      snippet({ id: 'c', content: 'x'.repeat(5000) }),
+      snippet({ id: 'a', content: 'old-a' }),
+      snippet({ id: 'b' }),
+    ])
+    expect(ok).toBe(false)
     setItem.mockRestore()
+    // 磁盘上的旧数据一字未动
+    expect(localStorage.getItem(KEY)).toBe(diskBefore)
+    expect(
+      loadSnippetsFrom(LOCAL_SNIPPET_STORAGE)
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(['a', 'b'])
   })
 })
 

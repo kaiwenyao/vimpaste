@@ -1,44 +1,45 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { languageLabel } from '../detection/language'
 import type { Snippet, SnippetKind } from '../storage/snippets'
-import { formatRelativeTime, HISTORY_GROUP_EN, groupByHistoryLabel } from '../utils/time'
+import { formatRelativeTime } from '../utils/time'
 import type { ApiCollection, CollectionPatch } from '../cloud/api'
 import { nextColor } from '../utils/collections'
 import { CollectionFormDialog, ColorDot } from '../components/CollectionDialogs'
-import { CollectionMoveMenu } from '../components/CollectionMoveMenu'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { CollectionPanel } from '../components/CollectionPanel'
-import {
-  IconDownload,
-  IconHistory,
-  IconLock,
-  IconPin,
-  IconPlus,
-  IconSearch,
-  IconTerminal,
-  IconTrash,
-} from '../components/icons'
+import { Menu, NewMenu } from '../components/Menu'
+import type { MenuEntry } from '../components/Menu'
+import { IconChevronLeft, IconLock, IconPin, IconSearch, IconTrash } from '../components/icons'
 
 export type SnippetKindFilter = 'all' | SnippetKind
 
 export interface SavedPageProps {
+  /** 当前收藏夹筛选下的全部条目（App 已按收藏夹裁好） */
   entries: Snippet[]
   /** 当前编辑器中已打开的条目 */
   activeId: string | null
-  onBack: () => void
-  /** 点击条目行 → 详情页 */
+  /**
+   * 路由里的详情 id（#/saved/:id）。桌面把它显示为右侧预览，窄屏显示为独立页面；
+   * 这个组件在列表与详情之间保持挂载，所以搜索、筛选与滚动位置都不会丢。
+   */
+  detailId: string | null
+  isDesktop: boolean
+  /** 回收站保留天数：删除确认里如实说明（取自部署配置） */
+  retentionDays: number
+  /** 渲染一条条目的详情；embedded=true 时是桌面右侧的预览区 */
+  renderDetail: (entry: Snippet, embedded: boolean) => ReactNode
+  /** 点击条目行：桌面选中并预览，窄屏进入详情页 */
   onOpenDetail: (id: string) => void
-  onOpenInEditor: (id: string) => void
-  onNewPaste: () => void
+  /** 窄屏详情页的「返回片段列表」 */
+  onShowList: () => void
+  /** 「新建」入口与全局导航共用：新建命令 / 新建 Prompt */
+  onNewCommand: () => void
   onNewPrompt: () => void
-  onDeleteEntry: (id: string) => void
-  onClearAll: () => void
-  /** 打开回收站（#/trash） */
-  onOpenTrash?: () => void
-  /** 回收站里的条目数（入口上的角标；0 时不显示数字） */
-  trashCount?: number
+  onOpenInEditor: (id: string) => void
+  onCopy: (entry: Snippet) => void
   onTogglePin: (id: string) => void
-  onExport: () => void
+  onDeleteEntry: (id: string) => void
+  onClearAll: (ids: readonly string[]) => void
   kindFilter: SnippetKindFilter
   onKindFilterChange: (filter: SnippetKindFilter) => void
   /** —— 云端模式（匿名路径不传）—— */
@@ -48,92 +49,102 @@ export interface SavedPageProps {
   onSelectCollection?: (id: number | null) => void
   /** 每个收藏夹的条目数（对全集计数，不随筛选变化） */
   collectionCounts?: Record<number, number>
-  /** 片段库全部条目数（「全部收藏夹」一行的计数） */
-  totalCount?: number
-  /** 返回创建出的收藏夹：行内「新建收藏夹…」创建后要把条目直接移进去 */
   onCreateCollection?: (name: string, color: string) => Promise<ApiCollection | null>
   onUpdateCollection?: (id: number, patch: CollectionPatch) => Promise<void>
   onDeleteCollection?: (id: number) => Promise<void>
   /** 收藏夹排序：dir=-1 上移，1 下移 */
   onMoveCollection?: (id: number, dir: -1 | 1) => Promise<void>
-  /** 把条目移到收藏夹（null = 未分类）：与编辑器条目栏共用同一条写回路径 */
+  /** 把条目移到收藏夹（null = 未分类） */
   onMoveEntry?: (entryId: string, collectionId: number | null) => void
+  /** 打开回收站（#/trash）；不传则没有入口 */
+  onOpenTrash?: () => void
+  /** 回收站里的条目数（入口角标；0 时不显示数字） */
+  trashCount?: number
+  onOpenEditor: () => void
+  onExport: () => void
 }
 
-interface SavedGroup {
-  label: string
-  items: Snippet[]
-}
-
-const KIND_FILTERS: { id: SnippetKindFilter; label: string; en: string }[] = [
-  { id: 'all', label: '全部', en: 'All' },
-  { id: 'command', label: '命令', en: 'Commands' },
-  { id: 'prompt', label: 'Prompt', en: 'Prompts' },
+const KIND_FILTERS: { id: SnippetKindFilter; label: string }[] = [
+  { id: 'all', label: '全部' },
+  { id: 'command', label: '命令' },
+  { id: 'prompt', label: 'Prompt' },
 ]
-
-const CLEAR_ARM_MS = 4000
 
 /** 匿名模式（不传云端回调）下的占位实现，省掉满屏的非空断言 */
 const noopCreate = async (): Promise<ApiCollection | null> => null
 const noopAsync = async (): Promise<void> => {}
 
-function groupEntries(entries: Snippet[]): SavedGroup[] {
-  return groupByHistoryLabel(entries, (entry) => entry.updatedAt)
+/** id 里若有引号等字符，选择器要转义 */
+function attrValue(id: string): string {
+  return id.replace(/["\\]/g, '\\$&')
 }
 
 /**
- * 「已保存」页面：手动保存进片段库的全部条目。
- * 列表按时间分组，点击条目进入详情页；行内提供 恢复到编辑器 / 置顶 / 删除。
+ * 片段库：可搜索的列表 + 正文预览。
+ * 桌面是左右两栏（列表固定宽度、预览占满剩余），窄屏是单列——点行进详情，返回后列表原样。
+ * 行内动作收进「⋯」：复制、置顶、移到收藏夹、删除都还在，只是不再各占一个图标位。
  */
-export function SavedPage(props: SavedPageProps) {
-  const {
-    entries,
-    activeId,
-    onBack,
-    onOpenDetail,
-    onOpenInEditor,
-    onNewPaste,
-    onNewPrompt,
-    onDeleteEntry,
-    onClearAll,
-    onOpenTrash,
-    trashCount = 0,
-    onTogglePin,
-    onExport,
-    cloudMode = false,
-    collections = [],
-    activeCollectionId = null,
-    onSelectCollection,
-    collectionCounts = {},
-    totalCount = 0,
-    onCreateCollection,
-    onUpdateCollection,
-    onDeleteCollection,
-    onMoveCollection,
-    onMoveEntry,
-    kindFilter,
-    onKindFilterChange,
-  } = props
-
+export function SavedPage({
+  entries,
+  activeId,
+  detailId,
+  isDesktop,
+  retentionDays,
+  renderDetail,
+  onOpenDetail,
+  onShowList,
+  onNewCommand,
+  onNewPrompt,
+  onOpenInEditor,
+  onCopy,
+  onTogglePin,
+  onDeleteEntry,
+  onClearAll,
+  kindFilter,
+  onKindFilterChange,
+  cloudMode = false,
+  collections = [],
+  activeCollectionId = null,
+  onSelectCollection,
+  collectionCounts = {},
+  onCreateCollection,
+  onUpdateCollection,
+  onDeleteCollection,
+  onMoveCollection,
+  onMoveEntry,
+  onOpenTrash,
+  trashCount = 0,
+  onOpenEditor,
+  onExport,
+}: SavedPageProps) {
   const [query, setQuery] = useState('')
-  const [clearArmed, setClearArmed] = useState(false)
-  /** 等待二次确认的待删除条目：删除入口只负责打开对话框，绝不直接落库 */
+  /** 等待确认的删除 / 清空：入口只负责打开对话框，绝不直接落库 */
   const [pendingDelete, setPendingDelete] = useState<Snippet | null>(null)
+  const [pendingClear, setPendingClear] = useState<readonly string[] | null>(null)
   /** 行内「新建收藏夹…」：创建成功后把这条片段移进新收藏夹 */
   const [createForEntry, setCreateForEntry] = useState<string | null>(null)
+  const listRef = useRef<HTMLUListElement | null>(null)
+  const listColRef = useRef<HTMLElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
-  const clearTimer = useRef(0)
+  /** 窄屏进详情时列表会卸载：滚动位置记在这里，回来时在同一帧还原 */
+  const savedScroll = useRef(0)
+  /** 从列表点进的那一条：返回时焦点交还给它（深链直接进详情的不算） */
+  const openedFromList = useRef<string | null>(null)
+  /** 那一行删掉之后焦点去哪：触发按钮随行消失，交给相邻的一行 */
+  const focusAfterDelete = useRef<string | null>(null)
+  const deleteConfirmed = useRef(false)
 
-  useEffect(
-    () => () => {
-      window.clearTimeout(clearTimer.current)
-    },
-    [],
+  const collectionEntries = useMemo(
+    () =>
+      activeCollectionId === null
+        ? entries
+        : entries.filter((entry) => entry.collectionId === activeCollectionId),
+    [entries, activeCollectionId],
   )
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    let list = entries
+    let list = collectionEntries
     if (kindFilter !== 'all') list = list.filter((e) => (e.kind ?? 'command') === kindFilter)
     if (!q) return list
     return list.filter(
@@ -142,299 +153,393 @@ export function SavedPage(props: SavedPageProps) {
         e.content.toLowerCase().includes(q) ||
         (e.note ?? '').toLowerCase().includes(q),
     )
-  }, [entries, query, kindFilter])
+  }, [collectionEntries, query, kindFilter])
 
-  // 置顶条目排到每组最前（updatedAt 分组内保持时间序，pin 提升到组首）
-  const groups = useMemo(
-    () =>
-      groupEntries(filtered).map((g) => ({
-        ...g,
-        items: [...g.items.filter((e) => e.pinned), ...g.items.filter((e) => !e.pinned)],
-      })),
+  // 置顶条目排到最前（其余保持时间序）
+  const ordered = useMemo(
+    () => [...filtered.filter((e) => e.pinned), ...filtered.filter((e) => !e.pinned)],
     [filtered],
   )
 
-  const handleClearAll = () => {
-    if (!clearArmed) {
-      setClearArmed(true)
-      window.clearTimeout(clearTimer.current)
-      clearTimer.current = window.setTimeout(() => setClearArmed(false), CLEAR_ARM_MS)
-      return
-    }
-    window.clearTimeout(clearTimer.current)
-    setClearArmed(false)
-    onClearAll()
+  const detailEntry = detailId !== null ? (entries.find((e) => e.id === detailId) ?? null) : null
+  // 窄屏的详情页：路由带 id 且不是桌面布局
+  const mobileDetail = !isDesktop && detailId !== null
+  useLayoutEffect(() => {
+    if (mobileDetail) return
+    const col = listColRef.current
+    if (col) col.scrollTop = savedScroll.current
+    const id = openedFromList.current
+    if (id === null) return
+    openedFromList.current = null
+    listRef.current
+      ?.querySelector<HTMLButtonElement>(`.row[data-id="${attrValue(id)}"] .row-main`)
+      ?.focus({ preventScroll: true })
+  }, [mobileDetail])
+
+  const openRow = (id: string) => {
+    openedFromList.current = id
+    onOpenDetail(id)
+  }
+  // 桌面右侧预览的条目：选中的那条；没选时预览列表里的第一条
+  const selectedId = detailId ?? (isDesktop ? (ordered[0]?.id ?? null) : null)
+  const previewEntry =
+    selectedId !== null ? (ordered.find((e) => e.id === selectedId) ?? null) : null
+  const canMoveEntries = cloudMode && onMoveEntry !== undefined && onCreateCollection !== undefined
+
+  const rowMenu = (entry: Snippet): MenuEntry[] => [
+    { type: 'item', label: '在编辑器中打开', onSelect: () => onOpenInEditor(entry.id) },
+    { type: 'item', label: '复制内容', onSelect: () => onCopy(entry) },
+    {
+      type: 'item',
+      label: entry.pinned === true ? '取消置顶' : '置顶',
+      onSelect: () => onTogglePin(entry.id),
+    },
+    ...(canMoveEntries
+      ? [
+          { type: 'separator' as const },
+          { type: 'heading' as const, label: '移到收藏夹' },
+          {
+            type: 'radio' as const,
+            label: '未分类',
+            checked: entry.collectionId == null,
+            onSelect: () => onMoveEntry(entry.id, null),
+          },
+          ...collections.map((c) => ({
+            type: 'radio' as const,
+            label: c.name,
+            checked: entry.collectionId === c.id,
+            onSelect: () => onMoveEntry(entry.id, c.id),
+          })),
+          {
+            type: 'item' as const,
+            label: '新建收藏夹…',
+            onSelect: () => setCreateForEntry(entry.id),
+          },
+        ]
+      : []),
+    { type: 'separator' },
+    { type: 'item', label: '删除', danger: true, onSelect: () => setPendingDelete(entry) },
+  ]
+
+  const resetFilters = () => {
+    setQuery('')
+    onKindFilterChange('all')
+  }
+
+  const confirmDelete = () => {
+    const target = pendingDelete
+    if (!target) return
+    // 记下相邻的一行：对话框关闭后焦点交给它（被删那一行的按钮已经不在了）
+    const index = ordered.findIndex((e) => e.id === target.id)
+    focusAfterDelete.current = ordered[index + 1]?.id ?? ordered[index - 1]?.id ?? null
+    deleteConfirmed.current = true
+    setPendingDelete(null)
+    onDeleteEntry(target.id)
+  }
+
+  const afterDeleteDialog = () => {
+    // 取消删除：焦点留给对话框自己还给「⋯」触发按钮，不动
+    if (!deleteConfirmed.current) return
+    deleteConfirmed.current = false
+    const id = focusAfterDelete.current
+    focusAfterDelete.current = null
+    const next = id
+      ? listRef.current?.querySelector<HTMLButtonElement>(
+          `.row[data-id="${attrValue(id)}"] .row-main`,
+        )
+      : null
+    // 列表空了：焦点退回搜索框，键盘用户不会掉到页面顶部
+    ;(next ?? searchRef.current)?.focus()
+  }
+
+  let listBody: ReactNode
+  if (collectionEntries.length === 0) {
+    listBody =
+      activeCollectionId !== null ? (
+        <div className="list-empty">
+          <p className="list-empty-title">这个收藏夹还是空的</p>
+          <p className="list-empty-desc">在条目的「⋯」菜单里可以把它移进来。</p>
+          {onSelectCollection && (
+            <button type="button" className="btn outline" onClick={() => onSelectCollection(null)}>
+              查看全部片段
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="list-empty">
+          <p className="list-empty-title">片段库是空的</p>
+          <p className="list-empty-desc">在编辑器里点「保存」或按 Ctrl/Cmd+S，内容会出现在这里。</p>
+          <button type="button" className="btn outline" onClick={onOpenEditor}>
+            去编辑器
+          </button>
+        </div>
+      )
+  } else if (ordered.length === 0) {
+    // 空态要说出「是哪个筛选筛没的」：只筛类型不搜索时，不能显示成「没有匹配『』」
+    const q = query.trim()
+    const active = [
+      q !== '' ? `关键词「${q}」` : null,
+      kindFilter !== 'all' ? `只看 ${KIND_FILTERS.find((f) => f.id === kindFilter)?.label}` : null,
+    ].filter((part): part is string => part !== null)
+    listBody = (
+      <div className="list-empty">
+        <p className="list-empty-title">
+          {q !== ''
+            ? `没有匹配「${q}」的片段`
+            : `没有 ${KIND_FILTERS.find((f) => f.id === kindFilter)?.label} 类型的片段`}
+        </p>
+        <p className="list-empty-desc">
+          生效中的筛选：{active.join('、')}。换一个关键词，或清除搜索与筛选。
+        </p>
+        <button type="button" className="btn outline" onClick={resetFilters}>
+          清除搜索与筛选
+        </button>
+      </div>
+    )
+  } else {
+    listBody = (
+      <ul className="row-list" ref={listRef}>
+        {ordered.map((entry) => {
+          const kind = entry.kind ?? 'command'
+          const collection = collections.find((c) => c.id === entry.collectionId) ?? null
+          const selected = entry.id === selectedId
+          return (
+            <li key={entry.id} className={`row ${selected ? 'selected' : ''}`} data-id={entry.id}>
+              <button
+                type="button"
+                className="row-main"
+                aria-current={selected ? 'true' : undefined}
+                onClick={() => openRow(entry.id)}
+              >
+                <span className="row-title-line">
+                  <span className="row-title truncate">{entry.title}</span>
+                  {entry.pinned === true && (
+                    <span className="tag pinned" aria-label="已置顶">
+                      <IconPin size={11} />
+                    </span>
+                  )}
+                </span>
+                {entry.note && <span className="row-note truncate">{entry.note}</span>}
+                <span className="row-meta">
+                  <span>{formatRelativeTime(entry.updatedAt)}</span>
+                  <span>
+                    <span aria-hidden="true">· </span>
+                    {languageLabel(entry.langId)}
+                  </span>
+                  <span>
+                    <span aria-hidden="true">· </span>
+                    {entry.content.length} 字符
+                  </span>
+                  <span className="row-tags">
+                    <span className={`tag ${kind === 'prompt' ? 'kind-prompt' : 'kind-command'}`}>
+                      {kind === 'prompt' ? 'Prompt' : '命令'}
+                    </span>
+                    {collection !== null && (
+                      <span className="tag collection-tag" title={`收藏夹：${collection.name}`}>
+                        <ColorDot color={collection.color} size={8} />
+                        <span className="truncate">{collection.name}</span>
+                      </span>
+                    )}
+                    {entry.localOnly === true && (
+                      <span className="tag local-only" aria-label="仅本机，不同步">
+                        <IconLock size={10} />
+                        仅本机
+                      </span>
+                    )}
+                    {entry.id === activeId && <span className="tag accent">编辑中</span>}
+                  </span>
+                </span>
+              </button>
+              <Menu
+                label={`更多操作：「${entry.title}」`}
+                triggerClassName="btn ghost icon row-menu"
+                entries={rowMenu(entry)}
+              />
+            </li>
+          )
+        })}
+      </ul>
+    )
+  }
+
+  let previewBody: ReactNode
+  if (detailId !== null && !detailEntry) {
+    previewBody = (
+      <div className="list-empty">
+        <p className="list-empty-title">这条片段不存在或已经被删除</p>
+        <button type="button" className="btn outline" onClick={onShowList}>
+          返回片段列表
+        </button>
+      </div>
+    )
+  } else if (previewEntry) {
+    previewBody = renderDetail(previewEntry, true)
+  } else {
+    previewBody = (
+      <div className="list-empty preview-empty">
+        <p className="list-empty-title">
+          {collectionEntries.length === 0 ? '还没有片段' : '选择一条片段预览'}
+        </p>
+        <p className="list-empty-desc">
+          {collectionEntries.length === 0
+            ? '保存后的片段会显示在这里。'
+            : '正文会在这里展开，可以直接复制或在编辑器中打开。'}
+        </p>
+      </div>
+    )
   }
 
   return (
-    <div className="page saved-page">
-      <header className="page-topbar">
-        <button type="button" className="btn ghost" aria-label="返回编辑器" onClick={onBack}>
-          ← <span aria-hidden="true">编辑器</span>
-          <span className="en" aria-hidden="true">
-            Editor
-          </span>
-        </button>
-        <h1 className="page-title">已保存</h1>
-        <span className="page-count">{entries.length} 条</span>
-        <span className="spacer" />
-        <button
-          type="button"
-          className="btn history-new"
-          aria-label="新建命令"
-          onClick={onNewPaste}
-        >
-          <IconPlus size={14} />
-          <span aria-hidden="true">新建命令</span>
-          <span className="en" aria-hidden="true">
-            New command
-          </span>
-        </button>
-        <button
-          type="button"
-          className="btn history-new prompt"
-          aria-label="新建 Prompt"
-          onClick={onNewPrompt}
-        >
-          <IconPlus size={14} />
-          <span aria-hidden="true">新建 Prompt</span>
-          <span className="en" aria-hidden="true">
-            New prompt
-          </span>
-        </button>
-      </header>
-
-      <div className="history-search-wrap">
-        <IconSearch size={14} />
-        <input
-          ref={searchRef}
-          type="text"
-          className="history-search"
-          placeholder="搜索已保存片段 Search…"
-          aria-label="搜索已保存片段"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
-
-      <div className="history-kind-chips" role="group" aria-label="类型筛选">
-        {KIND_FILTERS.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            className={`chip ${kindFilter === f.id ? 'active' : ''}`}
-            aria-pressed={kindFilter === f.id}
-            onClick={() => onKindFilterChange(f.id)}
-          >
-            <span>{f.label}</span>
-            <span className="en" aria-hidden="true">
-              {f.en}
-            </span>
-          </button>
-        ))}
-      </div>
-
-      {cloudMode && (
-        <CollectionPanel
-          collections={collections}
-          counts={collectionCounts}
-          totalCount={totalCount}
-          activeId={activeCollectionId}
-          onSelect={(id) => onSelectCollection?.(id)}
-          onCreate={onCreateCollection ?? noopCreate}
-          onUpdate={onUpdateCollection ?? noopAsync}
-          onDelete={onDeleteCollection ?? noopAsync}
-          onMove={onMoveCollection ?? noopAsync}
-        />
-      )}
-
-      {entries.length === 0 ? (
-        <div className="history-empty">
-          <span className="history-empty-mark" aria-hidden="true">
-            <IconHistory size={24} />
-          </span>
-          {activeCollectionId !== null ? (
-            <>
-              <span>这个收藏夹还是空的</span>
-              <span>
-                选中条目行右侧的文件夹图标可以把它移动进来
-                <br />
-                <span className="en">Move items here from the library</span>
-              </span>
-            </>
+    <div className={`page library ${mobileDetail ? 'is-detail' : ''}`}>
+      {/* 窄屏：详情页占满整页，列表留在挂载状态里（回来时原样） */}
+      {mobileDetail ? (
+        <div className="library-detail-pane">
+          {detailEntry ? (
+            renderDetail(detailEntry, false)
           ) : (
-            <>
-              <span>还没有保存过任何内容</span>
-              <span>
-                在编辑器里点「保存」（Ctrl/Cmd+S）后，条目会出现在这里
-                <br />
-                <span className="en">Save manually from the editor</span>
-              </span>
-            </>
+            <div className="page-padding">
+              <button
+                type="button"
+                className="btn ghost"
+                aria-label="返回片段列表"
+                onClick={onShowList}
+              >
+                <IconChevronLeft size={14} />
+                片段库
+              </button>
+              <div className="list-empty">
+                <p className="list-empty-title">这条片段不存在或已经被删除</p>
+              </div>
+            </div>
           )}
         </div>
-      ) : filtered.length === 0 ? (
-        <div className="history-empty">没有匹配「{query.trim()}」的片段</div>
       ) : (
-        <ul className="history-list saved-list">
-          {groups.map((group) => (
-            <Fragment key={group.label}>
-              <li className="history-group" aria-hidden="true">
-                <span>{group.label}</span>
-                <span className="en">{HISTORY_GROUP_EN[group.label]}</span>
-              </li>
-              {group.items.map((entry) => {
-                const collection = collections.find((c) => c.id === entry.collectionId) ?? null
-                return (
-                  <li
-                    key={entry.id}
-                    className={`history-row ${entry.id === activeId ? 'active' : ''}`}
+        <>
+          <header className="library-head">
+            <div className="library-title-row">
+              <h1 className="page-title">片段库</h1>
+              <span className="page-count">{collectionEntries.length} 条</span>
+              <span className="spacer" />
+              {/* 与全局导航同一个「新建」入口：在片段库里也能直接开始一条 */}
+              <NewMenu onNewCommand={onNewCommand} onNewPrompt={onNewPrompt} />
+              {onOpenTrash && (
+                <button
+                  type="button"
+                  className="btn ghost library-trash"
+                  onClick={onOpenTrash}
+                  aria-label={trashCount > 0 ? `回收站（${trashCount} 条）` : '回收站（空）'}
+                >
+                  <IconTrash size={14} />
+                  <span aria-hidden="true">回收站</span>
+                  {trashCount > 0 && (
+                    <span className="nav-count" aria-hidden="true">
+                      {trashCount}
+                    </span>
+                  )}
+                </button>
+              )}
+              <Menu
+                label="片段库操作"
+                entries={[
+                  { type: 'item', label: '导出全部为 JSON', onSelect: onExport },
+                  ...(entries.length > 0
+                    ? [
+                        { type: 'separator' as const },
+                        {
+                          type: 'item' as const,
+                          label: '清空片段库',
+                          danger: true,
+                          onSelect: () => setPendingClear(entries.map((entry) => entry.id)),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            </div>
+            <div className="library-tools">
+              <div className="search-field">
+                <IconSearch size={14} />
+                <input
+                  ref={searchRef}
+                  type="text"
+                  placeholder="搜索标题、正文、备注"
+                  aria-label="搜索片段"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
+              <div className="segmented" role="group" aria-label="类型筛选">
+                {KIND_FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={kindFilter === f.id}
+                    onClick={() => onKindFilterChange(f.id)}
                   >
-                    <button
-                      type="button"
-                      className="history-item"
-                      title={`${entry.title}（查看详情）`}
-                      onClick={() => onOpenDetail(entry.id)}
-                    >
-                      <span className="history-item-title">{entry.title}</span>
-                      {entry.note && <span className="history-item-note">{entry.note}</span>}
-                      <span className="history-item-meta-row">
-                        <span className="history-item-meta">
-                          {formatRelativeTime(entry.updatedAt)} · {languageLabel(entry.langId)} ·{' '}
-                          {entry.content.length} 字符
-                        </span>
-                        {collection !== null && (
-                          <span className="tag collection-tag" title={`收藏夹：${collection.name}`}>
-                            <ColorDot color={collection.color} size={8} />
-                            <span className="collection-tag-name">{collection.name}</span>
-                          </span>
-                        )}
-                        {(entry.kind ?? 'command') === 'prompt' ? (
-                          <span className="tag kind-prompt" aria-label="类型：Prompt">
-                            Prompt
-                          </span>
-                        ) : (
-                          <span className="tag kind-command" aria-label="类型：命令">
-                            命令
-                          </span>
-                        )}
-                        {entry.pinned === true && (
-                          <span className="tag pinned" aria-label="已置顶">
-                            <IconPin size={9} />
-                          </span>
-                        )}
-                        {entry.localOnly === true && (
-                          <span className="tag local-only" aria-label="只保存在本机，不同步">
-                            <IconLock size={9} />
-                            不同步
-                          </span>
-                        )}
-                        {entry.id === activeId && <span className="tag accent">编辑中</span>}
-                      </span>
-                    </button>
-                    {cloudMode && onMoveEntry && (
-                      <CollectionMoveMenu
-                        entryTitle={entry.title}
-                        currentId={entry.collectionId ?? null}
-                        collections={collections}
-                        counts={collectionCounts}
-                        onPick={(collectionId) => onMoveEntry(entry.id, collectionId)}
-                        onCreateRequest={() => setCreateForEntry(entry.id)}
-                      />
-                    )}
-                    <button
-                      type="button"
-                      className="btn icon history-item-open"
-                      aria-label={`在编辑器中打开「${entry.title}」`}
-                      title="在编辑器中打开"
-                      onClick={() => onOpenInEditor(entry.id)}
-                    >
-                      <IconTerminal size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn icon history-item-pin ${entry.pinned ? 'on' : ''}`}
-                      aria-label={
-                        entry.pinned ? `取消置顶「${entry.title}」` : `置顶「${entry.title}」`
-                      }
-                      onClick={() => onTogglePin(entry.id)}
-                    >
-                      <IconPin size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn icon history-item-delete"
-                      aria-label={`删除「${entry.title}」`}
-                      onClick={() => setPendingDelete(entry)}
-                    >
-                      <IconTrash size={13} />
-                    </button>
-                  </li>
-                )
-              })}
-            </Fragment>
-          ))}
-        </ul>
-      )}
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="library-note">
+              {cloudMode
+                ? '已登录 · 同步到你的服务器 · 敏感内容可设为「仅本机」'
+                : '仅保存在这台设备 · 不上传'}
+            </p>
+          </header>
 
-      <footer className="history-footer">
-        <span className="spacer" />
-        {onOpenTrash && (
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={onOpenTrash}
-            aria-label={trashCount > 0 ? `回收站（${trashCount} 条）` : '回收站（空）'}
+          <section
+            className="library-list-col"
+            aria-label="片段列表"
+            ref={listColRef}
+            onScroll={(e) => {
+              savedScroll.current = e.currentTarget.scrollTop
+            }}
           >
-            <IconTrash size={13} />
-            <span aria-hidden="true">回收站</span>
-            {trashCount > 0 && (
-              <span className="trash-entry-count" aria-hidden="true">
-                {trashCount}
-              </span>
+            {cloudMode && (
+              <CollectionPanel
+                collections={collections}
+                counts={collectionCounts}
+                totalCount={entries.length}
+                activeId={activeCollectionId}
+                onSelect={(id) => onSelectCollection?.(id)}
+                onCreate={onCreateCollection ?? noopCreate}
+                onUpdate={onUpdateCollection ?? noopAsync}
+                onDelete={onDeleteCollection ?? noopAsync}
+                onMove={onMoveCollection ?? noopAsync}
+              />
             )}
-            <span className="en" aria-hidden="true">
-              Trash
-            </span>
-          </button>
-        )}
-        <button type="button" className="btn ghost" onClick={onExport} aria-label="导出全部为 JSON">
-          <IconDownload size={13} />
-          <span aria-hidden="true">导出 JSON</span>
-        </button>
-        <button
-          type="button"
-          className={`btn ghost ${clearArmed ? 'danger' : ''}`}
-          onClick={handleClearAll}
-          aria-label={
-            clearArmed ? '确认清空全部片段（可在回收站恢复）' : '清空全部片段（可在回收站恢复）'
-          }
-          disabled={entries.length === 0}
-        >
-          {clearArmed ? '确认清空？' : '清空全部'}
-        </button>
-      </footer>
-
-      {cloudMode ? (
-        <span className="history-note">
-          已登录 · 同步到自托管服务器 · 敏感条目请在详情页设为「不同步」
-        </span>
-      ) : (
-        <span className="history-note">仅保存在本浏览器 · 不上传</span>
+            {listBody}
+          </section>
+          {isDesktop && <section className="library-preview">{previewBody}</section>}
+        </>
       )}
 
-      {/* 删除进回收站：命令与 Prompt 一视同仁，先弹窗确认再落库 */}
+      {/* 删除进回收站：统一确认框，保留天数来自部署配置 */}
       {pendingDelete !== null && (
         <ConfirmDialog
           title={`删除「${pendingDelete.title}」？`}
-          message={`这条${pendingDelete.kind === 'prompt' ? 'Prompt' : '命令'}会移入回收站，30 天内仍可恢复。`}
+          message={`这条${pendingDelete.kind === 'prompt' ? ' Prompt ' : '命令'}会移入回收站，${retentionDays} 天内仍可恢复。`}
           confirmLabel="移入回收站"
           confirmAriaLabel={`确认删除「${pendingDelete.title}」`}
-          onConfirm={() => {
-            onDeleteEntry(pendingDelete.id)
-            setPendingDelete(null)
-          }}
+          onConfirm={confirmDelete}
           onClose={() => setPendingDelete(null)}
+          onClosed={afterDeleteDialog}
+        />
+      )}
+
+      {/* 清空片段库 = 全部移入回收站（可恢复） */}
+      {pendingClear !== null && (
+        <ConfirmDialog
+          title="清空片段库？"
+          message={`会把 ${pendingClear.length} 条片段全部移入回收站，${retentionDays} 天内仍可恢复。${activeCollectionId !== null ? '范围包括所有收藏夹。' : ''}`}
+          confirmLabel="全部移入回收站"
+          confirmAriaLabel={`确认把 ${pendingClear.length} 条片段全部移入回收站`}
+          onConfirm={() => {
+            setPendingClear(null)
+            onClearAll(pendingClear)
+          }}
+          onClose={() => setPendingClear(null)}
         />
       )}
 

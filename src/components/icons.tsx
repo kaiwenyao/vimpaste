@@ -2,7 +2,7 @@ import type { SVGProps } from 'react'
 
 /**
  * 统一的线性图标集：24 视窗、currentColor 描边，随按钮文字颜色与主题变量变化。
- * 描边宽度 2.75 取自设计稿——比常见图标粗一档，才压得住大圆角与暖色底。
+ * 描边宽度统一为 2（勾与叉在小尺寸下略加粗以保证清晰），低装饰的界面里图标只做辨认、不抢眼。
  * 全部 aria-hidden，可访问名称由所在按钮的 aria-label 提供。
  */
 
@@ -15,7 +15,7 @@ function base({ size = 15, ...rest }: IconProps): SVGProps<SVGSVGElement> {
     viewBox: '0 0 24 24',
     fill: 'none',
     stroke: 'currentColor',
-    strokeWidth: 2.75,
+    strokeWidth: 2,
     strokeLinecap: 'round',
     strokeLinejoin: 'round',
     'aria-hidden': true,
@@ -82,7 +82,7 @@ export function IconGithub({ size = 15, ...rest }: IconProps) {
 
 export function IconClose(props: IconProps) {
   return (
-    <svg {...base({ strokeWidth: 3, ...props })}>
+    <svg {...base({ strokeWidth: 2.25, ...props })}>
       <path d="M18 6 6 18M6 6l12 12" />
     </svg>
   )
@@ -123,7 +123,7 @@ export function IconCopy(props: IconProps) {
 
 export function IconCheck(props: IconProps) {
   return (
-    <svg {...base({ strokeWidth: 3.2, ...props })}>
+    <svg {...base({ strokeWidth: 2.5, ...props })}>
       <path d="m4 12 5 5L20 6" />
     </svg>
   )
@@ -265,6 +265,55 @@ export function IconArrowDown(props: IconProps) {
   return (
     <svg {...base(props)}>
       <path d="M12 4v15M6 13l6 6 6-6" />
+    </svg>
+  )
+}
+
+export function IconChevronDown(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  )
+}
+
+/** 「⋯」：更多操作 */
+export function IconMore(props: IconProps) {
+  return (
+    <svg {...base(props)} fill="currentColor" stroke="none">
+      <circle cx="5" cy="12" r="1.8" />
+      <circle cx="12" cy="12" r="1.8" />
+      <circle cx="19" cy="12" r="1.8" />
+    </svg>
+  )
+}
+
+/** 侧栏面板：「属性」「填充变量」的入口 */
+export function IconPanel(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16" />
+    </svg>
+  )
+}
+
+/** 剪贴板：「粘贴内容」 */
+export function IconClipboard(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="5" y="4" width="14" height="17" rx="2" />
+      <path d="M9 4V3h6v1M9 10h6M9 14h6" />
+    </svg>
+  )
+}
+
+/** 撤销 / 恢复 */
+export function IconUndo(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10a6 6 0 0 1 0 12h-3" />
     </svg>
   )
 }

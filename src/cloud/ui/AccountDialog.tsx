@@ -105,12 +105,18 @@ export function AccountDialog({
           {mode === 'register' && (
             <label className="account-field">
               <span>显示名（可选）</span>
-              <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
+              <input
+                type="text"
+                className="input"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
             </label>
           )}
           <label className="account-field">
             <span>邮箱</span>
             <input
+              className="input"
               type="email"
               required
               autoComplete="email"
@@ -121,6 +127,7 @@ export function AccountDialog({
           <label className="account-field">
             <span>密码</span>
             <input
+              className="input"
               type="password"
               required
               minLength={8}
@@ -156,12 +163,12 @@ export function AccountDialog({
         <div className="account-merge">
           <p>
             本机有 <strong>{pendingSession?.localUnsynced.length ?? 0}</strong>{' '}
-            条历史记录，合并到云端后可在所有设备上使用。
+            条只在这台设备上的片段，合并后可在所有设备上使用。
           </p>
-          <p className="account-hint">标记为「不同步」的条目不会上传。</p>
+          <p className="account-hint">标为「仅本机」的条目不会上传。</p>
           <div className="account-actions">
             <button type="button" className="btn primary" onClick={() => handleMergeChoice(true)}>
-              合并到云端
+              合并到我的服务器
             </button>
             <button type="button" className="btn ghost" onClick={() => handleMergeChoice(false)}>
               暂不合并
@@ -193,7 +200,7 @@ export function AccountDialog({
             >
               立即同步
             </button>
-            <button type="button" className="btn ghost danger" onClick={() => void handleLogout()}>
+            <button type="button" className="btn destructive" onClick={() => void handleLogout()}>
               退出登录
             </button>
           </div>

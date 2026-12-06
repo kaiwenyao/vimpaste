@@ -1,0 +1,44 @@
+/* 同源字体：只打包拉丁子集（Inter / JetBrains Mono 的 wght 可变轴，Latin woff2），
+   中文回退到系统的苹方 / 微软雅黑 / Noto Sans SC。
+
+   应用不加载任何远程资源（CSP font-src 'self'），所以字体文件随构建产物一起发布。
+   字体文件来自 npm 包 @fontsource-variable/*（SIL Open Font License 1.1）；
+   unicode-range 限定拉丁区，中文字符不会触发这些字体，也不会多发一个请求。
+   font-display: swap —— 字体没就位之前先用系统字体显示，不阻塞首屏。 */
+
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')
+    format('woff2-variations');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2')
+    format('woff2-variations');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* 真斜体只给代码注释用（不用浏览器合成的假斜体） */
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: italic;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-italic.woff2')
+    format('woff2-variations');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}

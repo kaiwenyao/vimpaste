@@ -18,7 +18,13 @@ import type { Extension } from '@codemirror/state'
 import type { LangId } from '../detection/language'
 import { loadCmLanguage } from './cmLanguage'
 import { type EditorMode } from './editorMode'
-import { editorKindFacet, placeholderField, placeholderHighlight, placeholderRanges } from './placeholderField'
+import {
+  editorKindFacet,
+  currentPlaceholderField,
+  placeholderField,
+  placeholderHighlight,
+  placeholderRanges,
+} from './placeholderField'
 import { markdownLite } from './markdownLite'
 import { vimpasteSyntax, vimpasteTheme } from './theme'
 import { attachVimModeTracking, registerPlaceholderNavigation } from './vimSetup'
@@ -37,6 +43,8 @@ export interface EditorApi {
   setLanguage(id: LangId): Promise<void>
   /** 切换 command / prompt：prompt 开软换行、固定 markdown 轻高亮、占位符走 {{变量}} 规则 */
   setKind(kind: SnippetKind): Promise<void>
+  /** 命令的长行折行：默认横向滚动（内容不变）；prompt 始终折行，不受这里影响 */
+  setLineWrap(wrap: boolean): void
   setDoc(text: string): void
   destroy(): void
 }
@@ -75,6 +83,7 @@ export function createEditor(
   const wrapCompartment = new Compartment()
 
   const initialKind: SnippetKind = options.kind ?? 'command'
+  let currentLineWrap = false
 
   const updateListener = EditorView.updateListener.of((u) => {
     if (u.docChanged) {
@@ -99,6 +108,7 @@ export function createEditor(
     crosshairCursor(),
     bracketMatching(),
     placeholderField,
+    currentPlaceholderField,
     placeholderHighlight,
     search({ top: true }),
     vimpasteTheme,
@@ -147,18 +157,33 @@ export function createEditor(
       currentKind = kind
       // prompt 固定 plaintext/markdown；command 回到当前识别语言
       const langForKind: LangId =
-        kind === 'prompt' ? (currentLangId === 'markdown' ? 'markdown' : 'plaintext') : currentLangId
+        kind === 'prompt'
+          ? currentLangId === 'markdown'
+            ? 'markdown'
+            : 'plaintext'
+          : currentLangId
       const ext = await languageExtensionFor(kind, langForKind)
       if (!view.dom.isConnected) return
       view.dispatch({
         effects: [
           kindCompartment.reconfigure(editorKindFacet.of(kind)),
-          wrapCompartment.reconfigure(kind === 'prompt' ? EditorView.lineWrapping : []),
+          wrapCompartment.reconfigure(
+            kind === 'prompt' || currentLineWrap ? EditorView.lineWrapping : [],
+          ),
           languageCompartment.reconfigure(ext ? [ext] : []),
         ],
       })
       // 类型切换会更换占位符规则（facet 已重算），重新上报计数给工具栏
       callbacks.onPlaceholderCount(placeholderRanges(view.state).length)
+    },
+    setLineWrap(wrap) {
+      if (wrap === currentLineWrap) return
+      currentLineWrap = wrap
+      view.dispatch({
+        effects: wrapCompartment.reconfigure(
+          currentKind === 'prompt' || wrap ? EditorView.lineWrapping : [],
+        ),
+      })
     },
     setDoc(text) {
       view.dispatch({

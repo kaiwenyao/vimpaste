@@ -1,7 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { LocalSnippetStore } from '../../src/storage/SnippetStore'
-import { LOCAL_SNIPPET_STORAGE, cloudCacheStorage, RestoreCapError } from '../../src/storage/snippets'
+import {
+  LocalSnippetStore,
+  StorageWriteError,
+  type UpsertResult,
+} from '../../src/storage/SnippetStore'
+import {
+  LOCAL_SNIPPET_STORAGE,
+  cloudCacheStorage,
+  RestoreCapError,
+} from '../../src/storage/snippets'
 import type { Snippet } from '../../src/storage/snippets'
+
+// 结果类型的形状是界面契约的一部分：失败只有这三种原因，成功必带落盘条目
+const _typeCheck: UpsertResult | null = null
+void _typeCheck
 
 const CLOUD_CACHE_STORAGE = cloudCacheStorage(7)
 const CLOUD_CACHE_STORAGE_KEY = CLOUD_CACHE_STORAGE.key
@@ -63,7 +75,16 @@ describe('LocalSnippetStore（SnippetStore 抽象的本地实现）', () => {
   it('构造时从既有存储恢复（模拟刷新后重挂载）', () => {
     localStorage.setItem(
       'vimpaste.history.v1',
-      JSON.stringify([{ id: 'old', title: '旧', content: 'echo old', langId: 'shell', createdAt: 1, updatedAt: 2 }]),
+      JSON.stringify([
+        {
+          id: 'old',
+          title: '旧',
+          content: 'echo old',
+          langId: 'shell',
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      ]),
     )
     const store = new LocalSnippetStore(LOCAL_SNIPPET_STORAGE)
     expect(store.current()[0]).toMatchObject({ id: 'old', kind: 'command' })
@@ -198,7 +219,10 @@ describe('LocalSnippetStore（回收站：墓碑保留 30 天）', () => {
     store.upsert(snippet({ id: 'keep-old', updatedAt: 2 }))
 
     expect(() => store.restore('trashed')).toThrow(RestoreCapError)
-    const alive = store.current().filter((s) => s.deletedAt == null).map((s) => s.id)
+    const alive = store
+      .current()
+      .filter((s) => s.deletedAt == null)
+      .map((s) => s.id)
     expect(alive.sort()).toEqual(['keep-new', 'keep-old'])
     expect(store.trashEntries().map((s) => s.id)).toEqual(['trashed'])
     expect(store.trashEntries()[0].content).toBe('keep-me')
@@ -211,10 +235,9 @@ describe('LocalSnippetStore（回收站：墓碑保留 30 天）', () => {
     store.upsert(snippet({ id: 'b', updatedAt: 2 }))
     store.upsert(snippet({ id: 'c', updatedAt: 3 }))
     expect(store.current().map((s) => s.id)).toEqual(['c', 'b'])
-    expect(JSON.parse(localStorage.getItem(storage.key) ?? '[]').map((s: { id: string }) => s.id)).toEqual([
-      'c',
-      'b',
-    ])
+    expect(
+      JSON.parse(localStorage.getItem(storage.key) ?? '[]').map((s: { id: string }) => s.id),
+    ).toEqual(['c', 'b'])
   })
 
   it('存储彻底写失败时不把内存快照换成空列表', () => {
@@ -230,5 +253,171 @@ describe('LocalSnippetStore（回收站：墓碑保留 30 天）', () => {
     } finally {
       setItem.mockRestore()
     }
+  })
+})
+
+describe('LocalSnippetStore（保存结果以实际落盘为准）', () => {
+  const KEY = 'vimpaste.history.v1'
+  const onUpsert = vi.fn()
+
+  function newStore() {
+    onUpsert.mockClear()
+    return new LocalSnippetStore(LOCAL_SNIPPET_STORAGE, { onUpsert })
+  }
+
+  function failWrites() {
+    return vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError')
+    })
+  }
+
+  it('upsert 成功：返回落盘的条目，evicted 为空，写透钩子触发一次', () => {
+    const store = newStore()
+    const result = store.upsert(snippet({ id: 'a', content: 'echo hi' }))
+    expect(result).toMatchObject({ ok: true, evicted: [] })
+    expect(result.ok && result.snippet.id).toBe('a')
+    expect(JSON.parse(localStorage.getItem(KEY) ?? '[]')[0].id).toBe('a')
+    expect(onUpsert).toHaveBeenCalledTimes(1)
+  })
+
+  it('内容为空直接拒绝：不碰存储、不触发钩子', () => {
+    const store = newStore()
+    expect(store.upsert(snippet({ id: 'a', content: '' }))).toEqual({ ok: false, reason: 'empty' })
+    expect(localStorage.getItem(KEY)).toBeNull()
+    expect(onUpsert).not.toHaveBeenCalled()
+  })
+
+  it('超过单条上限直接拒绝：内容一个字都不落盘', () => {
+    const store = newStore()
+    const tooLong = snippet({ id: 'big', content: 'x'.repeat(100_001) })
+    expect(store.upsert(tooLong)).toEqual({ ok: false, reason: 'too-long' })
+    expect(localStorage.getItem(KEY)).toBeNull()
+    expect(store.current()).toHaveLength(0)
+    expect(onUpsert).not.toHaveBeenCalled()
+  })
+
+  it('写盘失败：返回 storage，内存与磁盘都停在写入之前，也不触发写透钩子', () => {
+    const store = newStore()
+    store.upsert(snippet({ id: 'a', content: 'keep' }))
+    const diskBefore = localStorage.getItem(KEY)
+    onUpsert.mockClear()
+
+    const setItem = failWrites()
+    try {
+      expect(store.upsert(snippet({ id: 'b', content: 'new' }))).toEqual({
+        ok: false,
+        reason: 'storage',
+      })
+    } finally {
+      setItem.mockRestore()
+    }
+    // 界面据此只能说「没存上」：这条新内容在内存和磁盘上都不存在
+    expect(store.current().map((s) => s.id)).toEqual(['a'])
+    expect(localStorage.getItem(KEY)).toBe(diskBefore)
+    expect(onUpsert).not.toHaveBeenCalled()
+  })
+
+  it('写盘失败不会为了给新条目腾地方而挤掉已有条目', () => {
+    const store = newStore()
+    store.upsert(snippet({ id: 'old-1', content: 'a' }))
+    store.upsert(snippet({ id: 'old-2', content: 'b' }))
+    const setItem = failWrites()
+    try {
+      store.upsert(snippet({ id: 'new', content: 'c'.repeat(1000) }))
+    } finally {
+      setItem.mockRestore()
+    }
+    expect(
+      store
+        .current()
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(['old-1', 'old-2'])
+  })
+
+  it('写盘失败后存储恢复：再次 upsert 正常落盘', () => {
+    const store = newStore()
+    const setItem = failWrites()
+    try {
+      store.upsert(snippet({ id: 'a' }))
+    } finally {
+      setItem.mockRestore()
+    }
+    expect(store.upsert(snippet({ id: 'a' })).ok).toBe(true)
+    expect(store.current().map((s) => s.id)).toEqual(['a'])
+  })
+
+  it('片段库已满：evictionCandidate 指出将被挤掉的那一条；未满时为 null', () => {
+    const storage = { key: 'vimpaste.cap.preview', maxEntries: 2, maxTrashEntries: 2 }
+    const store = new LocalSnippetStore(storage)
+    expect(store.evictionCandidate()).toBeNull()
+
+    store.upsert(snippet({ id: 'older', content: 'a', updatedAt: 1 }))
+    expect(store.evictionCandidate()).toBeNull()
+
+    store.upsert(snippet({ id: 'newer', content: 'b', updatedAt: 2 }))
+    // 满了：再存一条新的，最早更新的「older」会被清退
+    expect(store.evictionCandidate()?.id).toBe('older')
+    // 墓碑不占在用名额：删掉一条后就不满了
+    store.trash('newer')
+    expect(store.evictionCandidate()).toBeNull()
+  })
+
+  it('片段库已满时保存新条目：最早的在用条目被清退，结果里如实报告', () => {
+    const storage = { key: 'vimpaste.cap.evict', maxEntries: 2, maxTrashEntries: 2 }
+    const store = new LocalSnippetStore(storage)
+    store.upsert(snippet({ id: 'older', title: '最早的', content: 'a', updatedAt: 1 }))
+    store.upsert(snippet({ id: 'newer', content: 'b', updatedAt: 2 }))
+
+    const result = store.upsert(snippet({ id: 'fresh', content: 'c', updatedAt: 3 }))
+    expect(result.ok).toBe(true)
+    expect(result.ok && result.evicted.map((s) => s.id)).toEqual(['older'])
+    expect(
+      store
+        .current()
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(['fresh', 'newer'])
+  })
+
+  it('更新已有条目不触发清退（即使在用条目已满）', () => {
+    const storage = { key: 'vimpaste.cap.update', maxEntries: 2, maxTrashEntries: 2 }
+    const store = new LocalSnippetStore(storage)
+    store.upsert(snippet({ id: 'a', content: 'a', updatedAt: 1 }))
+    store.upsert(snippet({ id: 'b', content: 'b', updatedAt: 2 }))
+    const result = store.upsert(snippet({ id: 'a', content: 'a2', updatedAt: 3 }))
+    expect(result).toMatchObject({ ok: true, evicted: [] })
+    expect(
+      store
+        .current()
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(['a', 'b'])
+  })
+
+  it('写盘失败时 trash / restore / purge 不改内存，并如实返回失败', () => {
+    const store = newStore()
+    store.upsert(snippet({ id: 'live', content: 'keep' }))
+    store.upsert(snippet({ id: 'a' }))
+    const setItem = failWrites()
+    try {
+      expect(store.trash('a')).toBe(false)
+      expect(store.current().find((s) => s.id === 'a')?.deletedAt).toBeNull()
+    } finally {
+      setItem.mockRestore()
+    }
+    store.trash('a')
+    const diskBefore = localStorage.getItem(KEY)
+    const fail = failWrites()
+    try {
+      expect(() => store.restore('a')).toThrow(StorageWriteError)
+      expect(store.trashEntries()).toHaveLength(1)
+      // 还有一条在用条目，所以这次写入必须真的落盘（而不是只删键）：失败则墓碑原地不动
+      store.purge('a')
+      expect(store.trashEntries()).toHaveLength(1)
+    } finally {
+      fail.mockRestore()
+    }
+    expect(localStorage.getItem(KEY)).toBe(diskBefore)
   })
 })

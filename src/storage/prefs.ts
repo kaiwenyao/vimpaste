@@ -1,6 +1,6 @@
 /**
  * 非敏感偏好存储：只允许保存显式白名单内的偏好
- * （编辑器键位、字号、颜色主题、提示关闭状态）。
+ * （编辑器键位、字号、颜色主题、提示关闭状态、命令长行折行、是否记住变量填写值）。
  * 编辑器内容绝不写入 localStorage / sessionStorage / IndexedDB / URL / 日志。
  */
 
@@ -14,6 +14,13 @@ export interface Prefs {
   fontSize: number
   hintDismissed: boolean
   theme: ThemeId
+  /**
+   * 在这台设备记住 Prompt 变量填过的值。默认关闭：填进去的常是给具体项目的细节，
+   * 属于「仅本地」的数据，由用户显式开启（开启时界面说明只存在本机，并提供清除入口）。
+   */
+  rememberVarValues: boolean
+  /** 命令的长行自动折行（默认关闭：长命令横向滚动，绝不改变内容） */
+  lineWrap: boolean
 }
 
 const STORAGE_KEY = 'vimpaste.prefs.v1'
@@ -23,6 +30,18 @@ export const DEFAULT_PREFS: Prefs = {
   fontSize: 14,
   hintDismissed: false,
   theme: DEFAULT_THEME,
+  rememberVarValues: false,
+  lineWrap: false,
+}
+
+/** 新用户首开的主题：跟随系统明暗（没有 matchMedia 或深色偏好时用默认深色） */
+export function preferredTheme(): ThemeId {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return DEFAULT_THEME
+  try {
+    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : DEFAULT_THEME
+  } catch {
+    return DEFAULT_THEME
+  }
 }
 
 function sanitize(raw: unknown): Prefs {
@@ -40,17 +59,20 @@ function sanitize(raw: unknown): Prefs {
       typeof source.hintDismissed === 'boolean'
         ? source.hintDismissed
         : DEFAULT_PREFS.hintDismissed,
-    theme: isThemeId(source.theme) ? source.theme : DEFAULT_PREFS.theme,
+    // 已有的主题选择直接映射到对应的新配色；从没选过时跟随系统明暗
+    theme: isThemeId(source.theme) ? source.theme : preferredTheme(),
+    rememberVarValues: source.rememberVarValues === true,
+    lineWrap: source.lineWrap === true,
   }
 }
 
 export function loadPrefs(): Prefs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { ...DEFAULT_PREFS }
+    if (!raw) return { ...DEFAULT_PREFS, theme: preferredTheme() }
     return sanitize(JSON.parse(raw))
   } catch {
-    return { ...DEFAULT_PREFS }
+    return { ...DEFAULT_PREFS, theme: preferredTheme() }
   }
 }
 

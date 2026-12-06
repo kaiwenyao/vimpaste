@@ -676,3 +676,124 @@ describe('SyncEngine 回收站（恢复 / 彻底删除 / 清空）', () => {
     engine.stop()
   })
 })
+
+/**
+ * 首次保存选择去向（plan：登录版首存同时展示「仅本机」「同步到我的服务器」）。
+ * 接线与 session.ts 一致：store 写入 → 写透钩子 → 同步队列。
+ * 「仅本机」的承诺是「从创建起就不发送正文」，所以第一条写入的形状就必须带 localOnly。
+ */
+describe('首次保存的去向：仅本机 / 同步到我的服务器', () => {
+  const LOCAL_ID = '33333333-3333-4333-8333-333333333333'
+  const SYNC_ID = '44444444-4444-4444-8444-444444444444'
+
+  function makeWiredEngine() {
+    const store = new LocalSnippetStore(cloudCacheStorage(7), {
+      onUpsert: (s) => {
+        if (!engine.remoteWrite) engine.enqueueUpsert(s)
+      },
+      onRemove: (id) => {
+        if (!engine.remoteWrite) engine.enqueueDelete(id)
+      },
+    })
+    const engine = new SyncEngine({ store, onStatus: () => {}, queueKey: QUEUE_KEY })
+    // 服务端确认每一批上行
+    syncMock.mockImplementation(async (_since: number, changes: ApiSnippet[]) => ({
+      applied: changes.map((c) => c.id),
+      conflicts: [],
+      pulled: [],
+      now: Date.now(),
+    }))
+    return { store, engine }
+  }
+
+  /** 本轮 flush 里随请求体上行的全部条目 id */
+  function pushedIds(): string[] {
+    return syncMock.mock.calls
+      .flatMap(([, changes]) => (changes ?? []) as ApiSnippet[])
+      .map((c) => c.id)
+  }
+
+  it('「仅本机」从创建起就不进同步队列：队列里没有它、请求体里也没有它', async () => {
+    const { store, engine } = makeWiredEngine()
+
+    const result = store.upsert(
+      snippet({
+        id: LOCAL_ID,
+        content: 'sk-only-on-this-device',
+        localOnly: true,
+        syncState: 'local',
+      }),
+    )
+    expect(result.ok).toBe(true)
+    // 写入之后、任何同步之前：队列里就没有这条
+    expect(loadQueue(QUEUE_KEY).upserts).toHaveLength(0)
+
+    await engine.flush()
+
+    expect(pushedIds()).not.toContain(LOCAL_ID)
+    expect(JSON.stringify(syncMock.mock.calls)).not.toContain('sk-only-on-this-device')
+    // 条目留在本机，状态是「仅本机」
+    expect(store.current().find((s) => s.id === LOCAL_ID)).toMatchObject({
+      localOnly: true,
+      syncState: 'local',
+      content: 'sk-only-on-this-device',
+    })
+    engine.stop()
+  })
+
+  it('仅本机条目之后的修改与删除都不发往服务器（连 id 都不离开浏览器）', async () => {
+    const { store, engine } = makeWiredEngine()
+    store.upsert(snippet({ id: LOCAL_ID, localOnly: true, syncState: 'local' }))
+
+    store.upsert(
+      snippet({ id: LOCAL_ID, content: '改过的内容', localOnly: true, syncState: 'local' }),
+    )
+    expect(store.trash(LOCAL_ID)).toBe(true)
+    await engine.flush()
+
+    expect(pushedIds()).not.toContain(LOCAL_ID)
+    expect(deleteSnippetMock).not.toHaveBeenCalled()
+    expect(loadQueue(QUEUE_KEY)).toEqual({
+      upserts: [],
+      deletes: [],
+      lastSyncAt: expect.any(Number),
+    })
+    engine.stop()
+  })
+
+  it('「同步到我的服务器」：创建即入队，并随下一轮推送上行、服务器确认后标为已同步', async () => {
+    const { store, engine } = makeWiredEngine()
+
+    store.upsert(
+      snippet({ id: SYNC_ID, content: 'sync-me', localOnly: false, syncState: 'pending' }),
+    )
+    // 落盘后立即在队列里（防抖窗口内刷新也不丢）
+    expect(loadQueue(QUEUE_KEY).upserts.map((s) => s.id)).toEqual([SYNC_ID])
+
+    await engine.flush()
+
+    expect(pushedIds()).toContain(SYNC_ID)
+    expect(store.current().find((s) => s.id === SYNC_ID)?.syncState).toBe('synced')
+    expect(loadQueue(QUEUE_KEY).upserts).toHaveLength(0)
+    engine.stop()
+  })
+
+  it('写盘失败的保存不会入队：没存上的内容不可能被推上服务器', async () => {
+    const { store, engine } = makeWiredEngine()
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError')
+    })
+    try {
+      expect(store.upsert(snippet({ id: SYNC_ID, syncState: 'pending' }))).toEqual({
+        ok: false,
+        reason: 'storage',
+      })
+    } finally {
+      setItem.mockRestore()
+    }
+    expect(loadQueue(QUEUE_KEY).upserts).toHaveLength(0)
+    await engine.flush()
+    expect(pushedIds()).not.toContain(SYNC_ID)
+    engine.stop()
+  })
+})
