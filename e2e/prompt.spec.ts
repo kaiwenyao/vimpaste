@@ -53,10 +53,11 @@ test.describe('Prompt 类型片段', () => {
     // 先手动保存入库
     await saveViaToolbar(page)
 
-    // 变量面板随内容出现：没填完时「填充并复制」不可用；变量记忆默认关闭
+    // 变量面板随内容出现：没填完也能「填充并复制」（未填的默认保留原占位符）；变量记忆默认关闭
     const vars = await openVarsPanel(page)
     await expect(vars.getByRole('textbox', { name: '变量 语言 的值' })).toBeVisible()
-    await expect(vars.getByRole('button', { name: '填充并复制' })).toBeDisabled()
+    await expect(vars.getByRole('button', { name: '填充并复制' })).toBeEnabled()
+    await expect(vars.getByRole('radio', { name: /保留原占位符/ })).toBeChecked()
     await expect(vars.getByRole('switch', { name: '在这台设备记住填写的值' })).not.toBeChecked()
     // 复制前可预览替换结果
     await vars.getByText('预览替换结果').click()

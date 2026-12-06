@@ -63,6 +63,15 @@ export const vimpasteTheme = EditorView.theme({
     textDecorationColor: 'var(--pending-line-strong)',
     textDecorationThickness: '2px',
   },
+  /*
+   * 「填充变量」面板聚焦的字段：这个字段在正文里的所有出现位置一起高亮。
+   * 同样只改底色与下划线，不加 padding、不改字重——宽度与行高保持稳定。
+   */
+  '.cm-vp-placeholder.cm-vp-focused': {
+    backgroundColor: 'var(--accent-soft)',
+    textDecorationColor: 'var(--accent)',
+    textDecorationThickness: '2px',
+  },
   '.cm-panels': {
     backgroundColor: 'var(--bg-chrome)',
     color: 'var(--text)',

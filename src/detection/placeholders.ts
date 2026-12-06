@@ -189,6 +189,14 @@ export function findPromptPlaceholders(text: string): PromptPlaceholderMatch[] {
   return matches
 }
 
+/**
+ * 「填充变量」的字段键：{{变量}} 统一成 `{{名字}}`（`{{ 名字 }}` 与 `{{名字}}` 是同一个字段），
+ * [请填写…] / 【主题】 取原文。命令占位符的键就是占位文本本身（见 detection/variables.ts）。
+ */
+export function promptFieldKey(match: PromptPlaceholderMatch): string {
+  return match.kind === 'variable' && match.name ? `{{${match.name}}}` : match.text
+}
+
 /** 用 values 里的值替换 {{变量}}；没有值的变量保持原样——绝不破坏模板 */
 export function fillPromptTemplate(text: string, values: Record<string, string>): string {
   return text.replace(PROMPT_VARIABLE_RE, (full, rawName: string) => {

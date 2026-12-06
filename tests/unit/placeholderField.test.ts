@@ -11,9 +11,11 @@ import {
   currentPlaceholderField,
   currentPlaceholderIndex,
   editorKindFacet,
+  focusedFieldState,
   placeholderDecorations,
   placeholderField,
   placeholderRanges,
+  setFocusedField,
 } from '../../src/editor/placeholderField'
 
 const K3S =
@@ -23,7 +25,12 @@ function stateFor(doc: string, pos: number, kind: 'command' | 'prompt' = 'comman
   return EditorState.create({
     doc,
     selection: { anchor: pos },
-    extensions: [editorKindFacet.of(kind), placeholderField, currentPlaceholderField],
+    extensions: [
+      editorKindFacet.of(kind),
+      placeholderField,
+      currentPlaceholderField,
+      focusedFieldState,
+    ],
   })
 }
 
@@ -115,5 +122,32 @@ describe('占位符装饰：两档样式，不改文本', () => {
       [lang.start, lang.end, 'cm-vp-placeholder cm-vp-current'],
       [prose.start, prose.end, 'cm-vp-placeholder'],
     ])
+  })
+})
+
+describe('聚焦字段：这个字段的所有出现位置一起高亮，文本不变', () => {
+  it('命令：同一个占位文本的全部出现位置都带 cm-vp-focused', () => {
+    const doc = "K3S_TOKEN='YOUR_TOKEN' sh -s - --token YOUR_TOKEN --server https://<HOST>"
+    const state = stateFor(doc, 0)
+    const focused = state.update({ effects: setFocusedField.of('YOUR_TOKEN') }).state
+    const classes = marks(focused).map(([, , cls]) => cls)
+    expect(classes.filter((c) => c.includes('cm-vp-focused'))).toHaveLength(2)
+    expect(classes[classes.length - 1]).not.toContain('cm-vp-focused')
+    // 文本逐字不变
+    expect(focused.doc.toString()).toBe(doc)
+  })
+
+  it('Prompt：{{ 名字 }} 与 {{名字}} 是同一个字段，一起高亮', () => {
+    const doc = '请用 {{ 语言 }} 写，面向 {{语言}}。背景：[请填写背景]'
+    const state = stateFor(doc, 0, 'prompt')
+    const focused = state.update({ effects: setFocusedField.of('{{语言}}') }).state
+    expect(marks(focused).filter(([, , cls]) => cls.includes('cm-vp-focused'))).toHaveLength(2)
+  })
+
+  it('取消聚焦后不再有 cm-vp-focused', () => {
+    const state = stateFor(K3S, 0)
+    const on = state.update({ effects: setFocusedField.of('YOUR_TOKEN') }).state
+    const off = on.update({ effects: setFocusedField.of(null) }).state
+    expect(marks(off).some(([, , cls]) => cls.includes('cm-vp-focused'))).toBe(false)
   })
 })

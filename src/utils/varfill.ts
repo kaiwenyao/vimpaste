@@ -48,11 +48,16 @@ export function rememberVarValues(snippetId: string, values: Record<string, stri
   }
 }
 
+/** 旧版本按变量名（不带 {{}}）记录「记住的值」；新字段键带花括号，读取时兼容一次 */
+function legacyKey(key: string): string {
+  return key.startsWith('{{') && key.endsWith('}}') ? key.slice(2, -2) : key
+}
+
 /** 上次填过的值（当前条目）；无记录的变量返回空串 */
 export function lastVarValues(snippetId: string, names: string[]): Record<string, string> {
   const memory = loadMemory()
   const saved = memory[snippetId] ?? {}
-  return Object.fromEntries(names.map((name) => [name, saved[name] ?? '']))
+  return Object.fromEntries(names.map((name) => [name, saved[name] ?? saved[legacyKey(name)] ?? '']))
 }
 
 /** 上次值回填后仍有变量为空 → 表单不算完成 */

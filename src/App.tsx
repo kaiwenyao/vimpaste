@@ -25,7 +25,8 @@ import {
 import type { LangId } from './detection/language'
 import { detectLanguage } from './detection/language'
 import { LANGUAGES } from './detection/language'
-import { fillPromptTemplate, parsePromptVariables } from './detection/placeholders'
+import { collectFillFields, fillProgress, fillTemplate } from './detection/variables'
+import type { UnfilledStrategy } from './detection/variables'
 import type { EditorApi } from './editor/createEditor'
 import { isEditorMode, normalizeFontSize } from './editor/editorMode'
 import type { EditorMode } from './editor/editorMode'
@@ -178,6 +179,10 @@ export default function App() {
   const [hintDismissed, setHintDismissed] = useState(() => loadPrefs().hintDismissed)
   const [theme, setTheme] = useState<ThemePreference>(() => loadPrefs().theme)
   const [rememberVars, setRememberVars] = useState<boolean>(() => loadPrefs().rememberVarValues)
+  /** 「填充并复制」时未填变量的处理方式（非敏感偏好；不记任何填写的值） */
+  const [unfilledStrategy, setUnfilledStrategy] = useState<UnfilledStrategy>(
+    () => loadPrefs().unfilledStrategy,
+  )
   /** 命令的长行折行（偏好）：默认横向滚动，开了之后长命令在编辑器内折行显示 */
   const [lineWrap, setLineWrap] = useState<boolean>(() => loadPrefs().lineWrap)
   const [hasVarMemory, setHasVarMemory] = useState<boolean>(() => hasRememberedVarValues())
@@ -240,6 +245,11 @@ export default function App() {
     () => new Set<string>(),
   )
   const [varValues, setVarValues] = useState<Record<string, string>>({})
+  /** 打开「填充变量」面板时要把焦点交给哪个字段（通常是第一个未填的）；seq 变化即重新聚焦 */
+  const [varFocus, setVarFocus] = useState<{ key: string | null; seq: number }>({
+    key: null,
+    seq: 0,
+  })
   /** 有未保存修改时的继续动作：确认对话框背后的那一步（打开条目 / 新建…） */
   const [pendingNav, setPendingNav] = useState<(() => void) | null>(null)
 
@@ -263,6 +273,7 @@ export default function App() {
   const sessionRef = useRef<CloudSession | null>(null)
   const collectionsRef = useRef<ApiCollection[]>([])
   const rememberVarsRef = useRef(rememberVars)
+  const unfilledStrategyRef = useRef(unfilledStrategy)
   const varValuesRef = useRef(varValues)
   /** 从片段库跳回编辑器时是否自动聚焦（仅导航触发，刷新不聚焦） */
   const pendingFocusRef = useRef(false)
@@ -297,6 +308,9 @@ export default function App() {
   useEffect(() => {
     rememberVarsRef.current = rememberVars
   }, [rememberVars])
+  useEffect(() => {
+    unfilledStrategyRef.current = unfilledStrategy
+  }, [unfilledStrategy])
   useEffect(() => {
     varValuesRef.current = varValues
   }, [varValues])
@@ -522,8 +536,9 @@ export default function App() {
       theme,
       rememberVarValues: rememberVars,
       lineWrap,
+      unfilledStrategy,
     })
-  }, [editorMode, fontSize, hintDismissed, theme, rememberVars, lineWrap])
+  }, [editorMode, fontSize, hintDismissed, theme, rememberVars, lineWrap, unfilledStrategy])
 
   // 「跟随系统」：系统明暗一变就实时切换（只在这个偏好下监听）
   const [systemThemeId, setSystemThemeId] = useState<ThemeId>(() => resolveTheme('system'))
@@ -590,13 +605,15 @@ export default function App() {
     }
   }, [route.view, focusEditor])
 
-  // 变量全部删掉后，「填充变量」面板没有内容可填：收起
-  const promptVarNames = useMemo(
-    () => (isPrompt ? parsePromptVariables(content) : []),
-    [isPrompt, content],
+  // 「填充变量」的字段：命令占位符与 Prompt 变量共用同一套识别结果；
+  // 相同的占位文本合并成一个字段（填一次，所有出现位置一起替换）
+  const fillFields = useMemo(() => collectFillFields(content, editorKind), [content, editorKind])
+  const { filled: filledVars, unfilled: unfilledFields } = useMemo(
+    () => fillProgress(fillFields, varValues),
+    [fillFields, varValues],
   )
-  // 变量全部删掉后，「填充变量」面板没有内容可填：视为已收起
-  const activePanel = panel === 'vars' && promptVarNames.length === 0 ? null : panel
+  // 字段全部删掉后，「填充变量」面板没有内容可填：视为已收起
+  const activePanel = panel === 'vars' && fillFields.length === 0 ? null : panel
   // 内容改回上限以内：超限的失败说明随之收起（不留到下次超限时再冒出来）
   const [wasOverLimit, setWasOverLimit] = useState(overLimit)
   if (wasOverLimit !== overLimit) {
@@ -1492,14 +1509,17 @@ export default function App() {
 
   /**
    * 填充并复制：只影响复制出去的内容，模板原文不动。
+   * 命令与 Prompt 共用：已填的字段全部替换，未填的字段按偏好里的策略处理。
    * 失败时已填的值原样保留（它们在表单状态里），并提供重试与可选中的结果文本；
    * 变量记忆只在复制成功、且用户打开了「记住填写的值」时才写入本机。
    */
   const handleFillAndCopy = useCallback(async () => {
     const text = contentRef.current
-    if (editorKindRef.current !== 'prompt' || text.trim() === '') return
+    if (text.trim() === '') return
+    const fields = collectFillFields(text, editorKindRef.current)
+    if (fields.length === 0) return
     const values = varValuesRef.current
-    const filled = fillPromptTemplate(text, values)
+    const filled = fillTemplate(text, fields, values, unfilledStrategyRef.current)
     const channel = await copyText(filled)
     if (channel === 'failed') {
       setFillCopy({ state: 'err', text: filled })
@@ -1517,8 +1537,29 @@ export default function App() {
     showNotice({ text: '已复制填充后的内容', kind: 'ok', note: `${filled.length} 字符` })
   }, [showNotice])
 
-  const handleVarChange = useCallback((name: string, value: string) => {
-    setVarValues((prev) => ({ ...prev, [name]: value }))
+  /**
+   * 主按钮「填充并复制 · x/y」：全部填完时直接复制；
+   * 还有未填字段时打开面板并把焦点交给第一个未填的字段（面板里可以只填一部分就复制）。
+   */
+  const handleFillPrimary = useCallback(() => {
+    const fields = collectFillFields(contentRef.current, editorKindRef.current)
+    if (fields.length === 0) return
+    const { unfilled } = fillProgress(fields, varValuesRef.current)
+    if (unfilled.length === 0) {
+      void handleFillAndCopy()
+      return
+    }
+    setPanel('vars')
+    setVarFocus((prev) => ({ key: unfilled[0].key, seq: prev.seq + 1 }))
+  }, [handleFillAndCopy])
+
+  const handleVarChange = useCallback((key: string, value: string) => {
+    setVarValues((prev) => ({ ...prev, [key]: value }))
+  }, [])
+
+  /** 面板里聚焦某个字段：正文里它的所有出现位置一起高亮 */
+  const handleVarFieldFocus = useCallback((key: string | null) => {
+    editorRef.current?.setFocusedField(key)
   }, [])
 
   const handleRememberChange = useCallback((remember: boolean) => {
@@ -1530,15 +1571,16 @@ export default function App() {
     }
   }, [])
 
-  // 活动条目切换时恢复该条目各变量的上次填写值（仅本地记忆，默认关闭）。
+  // 活动条目切换时恢复该条目各字段上次填写值（仅本地记忆，默认关闭）。
   // 渲染期重置模式：只跟随 entry.id（内容变化不重置，避免清掉正在输入的值）
   const [varEntryId, setVarEntryId] = useState<string | null>(activeEntry?.id ?? null)
   if (varEntryId !== (activeEntry?.id ?? null)) {
     setVarEntryId(activeEntry?.id ?? null)
     const entry = activeEntry
-    const names =
-      entry && (entry.kind ?? 'command') === 'prompt' ? parsePromptVariables(entry.content) : []
-    setVarValues(lastVarValues(entry?.id ?? '', names))
+    const keys = entry
+      ? collectFillFields(entry.content, entry.kind ?? 'command').map((f) => f.key)
+      : []
+    setVarValues(lastVarValues(entry?.id ?? '', keys))
   }
 
   /** 空态里的「粘贴内容」：读剪贴板放进正文；读不到就把焦点交回正文，让用户用系统粘贴 */
@@ -1577,9 +1619,16 @@ export default function App() {
   }, [])
 
   const togglePanel = useCallback((which: EditorPanel) => {
-    setPanel((prev) => (prev === which ? null : which))
+    setPanel((prev) => {
+      const next = prev === which ? null : which
+      if (next !== 'vars') editorRef.current?.setFocusedField(null)
+      return next
+    })
   }, [])
-  const closePanel = useCallback(() => setPanel(null), [])
+  const closePanel = useCallback(() => {
+    setPanel(null)
+    editorRef.current?.setFocusedField(null)
+  }, [])
 
   // 收藏夹计数按全集算（不随当前筛选变化）：面板上的数字必须是「里面有多少条」
   const collectionCounts = useMemo(() => countByCollection(library), [library])
@@ -1701,7 +1750,10 @@ export default function App() {
         : evictToTrash
           ? `片段库已满（上限 ${store.maxEntries} 条）：保存后会把最久未更新的「${evictionPreview.entry.title}」移入回收站，${TRASH_RETENTION_DAYS} 天内可恢复。`
           : `片段库已满（上限 ${store.maxEntries} 条）：保存后会移除最早的「${evictionPreview.entry.title}」，无法恢复。`
-  const filledVars = promptVarNames.filter((n) => (varValues[n] ?? '').trim() !== '').length
+  /** 有可填字段（命令占位符或 Prompt 变量）：「填充变量」入口与主按钮才出现 */
+  const hasFillFields = fillFields.length > 0
+  /** Prompt 的主任务是「填充并复制」；命令的主按钮仍是「复制全部」 */
+  const promptFillPrimary = isPrompt && hasFillFields
   // 导航上常驻的隐私说明：匿名版 / 未登录都说清楚「内容只在这台设备」
   const navPrivacyLabel = cloudBuild && !loggedIn ? '未登录 · 仅本机' : PRIVACY_LOCAL
 
@@ -1759,13 +1811,17 @@ export default function App() {
     ) : (
       <VariablesPanel
         framed={framed}
-        template={content}
-        names={promptVarNames}
+        fields={fillFields}
         values={varValues}
         onChange={handleVarChange}
+        previewText={fillTemplate(content, fillFields, varValues, unfilledStrategy)}
         fillState={fillCopy}
         onFillAndCopy={() => void handleFillAndCopy()}
         onCopyTemplate={() => void handleCopy()}
+        unfilledStrategy={unfilledStrategy}
+        onUnfilledStrategyChange={setUnfilledStrategy}
+        onFieldFocus={handleVarFieldFocus}
+        focusRequest={varFocus}
         remember={rememberVars}
         onRememberChange={handleRememberChange}
         hasMemory={hasVarMemory}
@@ -1824,7 +1880,7 @@ export default function App() {
   /** 窄屏上下文行「⋯」里的入口：属性、变量、折行、清空（保存与复制在底部动作条） */
   const mobileMenu: MenuEntry[] = [
     { type: 'item', label: '属性', onSelect: () => setPanel('props') },
-    ...(isPrompt && promptVarNames.length > 0
+    ...(hasFillFields
       ? [{ type: 'item' as const, label: '填充变量', onSelect: () => setPanel('vars') }]
       : []),
     ...(isPrompt
@@ -1901,32 +1957,64 @@ export default function App() {
                   <IconSave size={15} />
                   <span aria-hidden="true">{saveLabel}</span>
                 </button>
-                <button
-                  type="button"
-                  className={`btn copy-btn ${copyTone}`}
-                  disabled={content.length === 0}
-                  onClick={() => void handleCopy()}
-                  aria-label="复制"
-                  title="复制全部内容（Ctrl/Cmd+Enter）"
-                >
-                  {copyFeedback === 'ok' ? <IconCheck size={15} /> : <IconCopy size={15} />}
-                  <span aria-hidden="true">{copyLabel}</span>
-                </button>
+                {promptFillPrimary ? (
+                  <>
+                    {/* Prompt 的主任务是「填充并复制」；复制原模板降为次要按钮 */}
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      aria-label="复制原模板"
+                      title="复制带占位符的模板原文（不替换变量）"
+                      disabled={content.length === 0}
+                      onClick={() => void handleCopy()}
+                    >
+                      <IconCopy size={15} />
+                      <span aria-hidden="true">复制原模板</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${fillCopy.state === 'ok' ? 'success' : 'primary'}`}
+                      aria-label={`填充并复制（已填写 ${filledVars}/${fillFields.length}）`}
+                      title={
+                        unfilledFields.length === 0
+                          ? '替换变量后复制，原文不变'
+                          : '还有未填的变量：打开面板，可以只填一部分就复制'
+                      }
+                      onClick={handleFillPrimary}
+                    >
+                      <span aria-hidden="true">
+                        填充并复制 · {filledVars}/{fillFields.length}
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className={`btn copy-btn ${copyTone}`}
+                    disabled={content.length === 0}
+                    onClick={() => void handleCopy()}
+                    aria-label="复制"
+                    title="复制全部内容（Ctrl/Cmd+Enter）"
+                  >
+                    {copyFeedback === 'ok' ? <IconCheck size={15} /> : <IconCopy size={15} />}
+                    <span aria-hidden="true">{copyLabel}</span>
+                  </button>
+                )}
               </>
             ) : (
               <>
                 {/* Prompt 显示变量完成度（点开填充面板）；命令显示占位符前后跳转 */}
-                {isPrompt && promptVarNames.length > 0 ? (
+                {promptFillPrimary ? (
                   <button
                     type="button"
                     className="ph-nav vars-chip"
-                    aria-label={`填充变量，已填写 ${filledVars}/${promptVarNames.length}`}
+                    aria-label={`填充变量，已填写 ${filledVars}/${fillFields.length}`}
                     onClick={() => setPanel('vars')}
                   >
                     <span aria-hidden="true">
                       {/* 很窄的屏幕上只留「已填/总数」（见 app.css） */}
                       <span className="vars-chip-word">变量 </span>
-                      {filledVars}/{promptVarNames.length}
+                      {filledVars}/{fillFields.length}
                     </span>
                   </button>
                 ) : (
@@ -1975,19 +2063,19 @@ export default function App() {
                     </>
                   )}
                   <span className="spacer" />
-                  {content !== '' && isPrompt && promptVarNames.length > 0 && (
+                  {hasFillFields && (
                     <button
                       type="button"
                       className={`btn ghost strip-toggle ${activePanel === 'vars' ? 'on' : ''}`}
                       aria-label="填充变量"
                       aria-pressed={activePanel === 'vars'}
-                      title="打开填充变量面板"
+                      title="打开填充变量面板（填充并复制不修改原文）"
                       onClick={() => togglePanel('vars')}
                     >
                       <IconPanel size={15} />
                       <span aria-hidden="true">填充变量</span>
                       <span className="strip-count" aria-hidden="true">
-                        {filledVars}/{promptVarNames.length}
+                        {filledVars}/{fillFields.length}
                       </span>
                     </button>
                   )}
@@ -2083,12 +2171,12 @@ export default function App() {
                   {saveState === 'saved' ? '保存' : editingExisting ? '保存修改' : '保存'}
                 </span>
               </button>
-              {isPrompt && promptVarNames.length > 0 ? (
+              {promptFillPrimary ? (
                 <button
                   type="button"
                   className="btn primary"
-                  aria-label={`填充并复制（已填写 ${filledVars}/${promptVarNames.length}）`}
-                  onClick={() => setPanel('vars')}
+                  aria-label={`填充并复制（已填写 ${filledVars}/${fillFields.length}）`}
+                  onClick={handleFillPrimary}
                 >
                   <span aria-hidden="true">填充并复制</span>
                 </button>

@@ -6,6 +6,8 @@
 
 import { isEditorMode, normalizeFontSize } from '../editor/editorMode'
 import type { EditorMode } from '../editor/editorMode'
+import { isUnfilledStrategy } from '../detection/variables'
+import type { UnfilledStrategy } from '../detection/variables'
 import { DEFAULT_THEME, isThemePreference } from '../theme/themes'
 import type { ThemePreference } from '../theme/themes'
 
@@ -22,6 +24,11 @@ export interface Prefs {
   rememberVarValues: boolean
   /** 命令的长行自动折行（默认关闭：长命令横向滚动，绝不改变内容） */
   lineWrap: boolean
+  /**
+   * 「填充并复制」时还有未填变量怎么办：keep = 保留原占位符（默认），blank = 留空。
+   * 只记策略，不记任何填写的值。
+   */
+  unfilledStrategy: UnfilledStrategy
 }
 
 const STORAGE_KEY = 'vimpaste.prefs.v1'
@@ -34,6 +41,7 @@ export const DEFAULT_PREFS: Prefs = {
   theme: DEFAULT_THEME,
   rememberVarValues: false,
   lineWrap: false,
+  unfilledStrategy: 'keep',
 }
 
 /**
@@ -50,6 +58,7 @@ export function preferredEditorMode(): EditorMode {
     return DEFAULT_PREFS.editorMode
   }
 }
+
 function sanitize(raw: unknown): Prefs {
   const source = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
   // 兼容旧版本：只存过 vimEnabled 布尔值时迁移为 editorMode
@@ -71,6 +80,9 @@ function sanitize(raw: unknown): Prefs {
     theme: isThemePreference(source.theme) ? source.theme : DEFAULT_THEME,
     rememberVarValues: source.rememberVarValues === true,
     lineWrap: source.lineWrap === true,
+    unfilledStrategy: isUnfilledStrategy(source.unfilledStrategy)
+      ? source.unfilledStrategy
+      : DEFAULT_PREFS.unfilledStrategy,
   }
 }
 
