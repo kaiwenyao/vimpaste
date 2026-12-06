@@ -809,6 +809,125 @@
   border-top: 1px solid var(--border);
 }
 
+/* ---------- 快速取用（Ctrl/Cmd+K） ---------- */
+
+.dialog.quick-access {
+  width: min(560px, 100%);
+}
+
+.quick-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-control);
+  color: var(--text-3);
+}
+
+.quick-field:focus-within {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  color: var(--text-2);
+}
+
+.quick-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-input);
+  outline: none;
+}
+
+.quick-field input::placeholder {
+  color: var(--text-3);
+}
+
+.quick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 第一行固定：新建命令 / 新建 Prompt */
+.quick-new-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.quick-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.quick-option.quick-new {
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}
+
+/* 选中项：高亮与左侧竖条（与片段库列表的选中态同一套语言） */
+.quick-option.active {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--text);
+}
+
+.quick-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quick-title {
+  font-weight: var(--fw-medium);
+}
+
+.quick-preview {
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.quick-empty {
+  padding: var(--space-3);
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  text-align: center;
+}
+
+.quick-hint {
+  margin: var(--space-3) 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.quick-hint kbd {
+  margin-right: 2px;
+}
+
 /* ---------- 窄屏：对话框占满宽度，菜单项加高到手指可点 ---------- */
 
 @media (max-width: 1023px) {

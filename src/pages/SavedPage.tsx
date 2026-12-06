@@ -1,8 +1,10 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { languageLabel } from '../detection/language'
 import type { Snippet, SnippetKind } from '../storage/snippets'
 import { isAutoTitle } from '../storage/snippets'
 import { formatRelativeTime } from '../utils/time'
+import { hasFillFields } from '../utils/fill'
+import { hasOpenDialog, hasOpenMenu, isTextEntry } from '../utils/focus'
 import type { ApiCollection, CollectionPatch } from '../cloud/api'
 import { nextColor } from '../utils/collections'
 import { CollectionFormDialog, ColorDot } from '../components/CollectionDialogs'
@@ -35,6 +37,8 @@ export interface SavedPageProps {
   onShowList: () => void
   onOpenInEditor: (id: string) => void
   onCopy: (entry: Snippet) => void
+  /** 有可填占位符时 y 走「填充并复制」；不传则一律直接复制原文 */
+  onFillAndCopy?: (entry: Snippet) => void
   onTogglePin: (id: string) => void
   onDeleteEntry: (id: string) => void
   onClearAll: (ids: readonly string[]) => void
@@ -93,6 +97,7 @@ export function SavedPage({
   onShowList,
   onOpenInEditor,
   onCopy,
+  onFillAndCopy,
   onTogglePin,
   onDeleteEntry,
   onClearAll,
@@ -114,11 +119,14 @@ export function SavedPage({
   onExport,
 }: SavedPageProps) {
   const [query, setQuery] = useState('')
+  /** 键盘选中的那一行（j / k / ↓ / ↑）；点击行、路由里的 detailId 都会同步它 */
+  const [kbdId, setKbdId] = useState<string | null>(null)
   /** 等待确认的删除 / 清空：入口只负责打开对话框，绝不直接落库 */
   const [pendingDelete, setPendingDelete] = useState<Snippet | null>(null)
   const [pendingClear, setPendingClear] = useState<readonly string[] | null>(null)
   /** 行内「新建收藏夹…」：创建成功后把这条片段移进新收藏夹 */
   const [createForEntry, setCreateForEntry] = useState<string | null>(null)
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLUListElement | null>(null)
   const listColRef = useRef<HTMLElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
@@ -174,12 +182,122 @@ export function SavedPage({
 
   const openRow = (id: string) => {
     openedFromList.current = id
+    setKbdId(id)
     onOpenDetail(id)
   }
   // 桌面右侧预览的条目：选中的那条；没选时预览列表里的第一条
   const selectedId = detailId ?? (isDesktop ? (ordered[0]?.id ?? null) : null)
   const previewEntry =
     selectedId !== null ? (ordered.find((e) => e.id === selectedId) ?? null) : null
+
+  /**
+   * 键盘与读屏眼里的「当前这一行」：键盘选中优先，其次是路由里的 detailId，最后落到列表第一条。
+   * 它只决定高亮、焦点与 aria-current；桌面右侧预览仍跟随 detailId（Enter / 点击才会改它）。
+   */
+  const activeRowId =
+    (kbdId !== null ? ordered.find((e) => e.id === kbdId)?.id : undefined) ??
+    (detailId !== null ? ordered.find((e) => e.id === detailId)?.id : undefined) ??
+    ordered[0]?.id ??
+    null
+  const activeIndex = activeRowId === null ? -1 : ordered.findIndex((e) => e.id === activeRowId)
+  const activeRow = activeIndex >= 0 ? ordered[activeIndex] : null
+
+  /** 把焦点交给某一行的主按钮，并让它滚进可视区（键盘移动选中项时用） */
+  const focusRow = (id: string) => {
+    const el = listRef.current?.querySelector<HTMLButtonElement>(
+      `.row[data-id="${attrValue(id)}"] .row-main`,
+    )
+    if (!el) return
+    el.focus({ preventScroll: true })
+    el.scrollIntoView({ block: 'nearest' })
+  }
+
+  const moveSelection = (delta: number) => {
+    if (ordered.length === 0) return
+    const from = activeIndex >= 0 ? activeIndex : 0
+    const next = ordered[Math.min(ordered.length - 1, Math.max(0, from + delta))]
+    if (!next) return
+    setKbdId(next.id)
+    focusRow(next.id)
+  }
+
+  const copyActiveRow = (entry: Snippet) => {
+    if (onFillAndCopy && hasFillFields(entry.kind ?? 'command', entry.content)) {
+      onFillAndCopy(entry)
+      return
+    }
+    onCopy(entry)
+  }
+
+  /**
+   * 片段库的键盘操作（焦点不在输入框里时）：
+   * / 聚焦搜索；j / k 与 ↓ / ↑ 移动选中项；Enter 预览（窄屏进详情）；
+   * y 复制（有占位符走「填充并复制」）；e 在编辑器中打开；Esc 从搜索框回到列表。
+   * 不接管任何带修饰键的组合，也不碰 CodeMirror / Vim 自己的按键处理。
+   */
+  useEffect(() => {
+    if (mobileDetail) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
+      // 对话框与菜单自己处理按键；片段库此时也不该抢
+      if (hasOpenDialog() || hasOpenMenu()) return
+      const root = rootRef.current
+      // 编辑器视图下片段库只是隐藏着（保持挂载）：那里的按键不归这里
+      if (!root || root.closest('[hidden]')) return
+      const target = e.target instanceof HTMLElement ? e.target : null
+
+      // Esc：从搜索框回到列表（焦点交给当前选中项）
+      if (e.key === 'Escape' && target === searchRef.current) {
+        e.preventDefault()
+        if (activeRowId !== null) focusRow(activeRowId)
+        else searchRef.current?.blur()
+        return
+      }
+      // 输入框里的字母属于内容：j / k / y / e / / 都不该被抢走
+      if (isTextEntry(target)) return
+      if (target?.closest('[role="menu"]')) return
+
+      switch (e.key) {
+        case '/':
+          e.preventDefault()
+          searchRef.current?.focus()
+          searchRef.current?.select()
+          return
+        case 'j':
+        case 'ArrowDown':
+          e.preventDefault()
+          moveSelection(1)
+          return
+        case 'k':
+        case 'ArrowUp':
+          e.preventDefault()
+          moveSelection(-1)
+          return
+        case 'Enter': {
+          // 焦点已经在按钮 / 链接上：回车是它们自己的激活，不重复触发
+          if (target?.closest('button, a, summary, [role^="menuitem"]')) return
+          if (!activeRow) return
+          e.preventDefault()
+          openRow(activeRow.id)
+          return
+        }
+        case 'y':
+          if (!activeRow) return
+          e.preventDefault()
+          copyActiveRow(activeRow)
+          return
+        case 'e':
+          if (!activeRow) return
+          e.preventDefault()
+          onOpenInEditor(activeRow.id)
+          return
+        default:
+          return
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
   const canMoveEntries = cloudMode && onMoveEntry !== undefined && onCreateCollection !== undefined
 
   const rowMenu = (entry: Snippet): MenuEntry[] => [
@@ -298,12 +416,14 @@ export function SavedPage({
         {ordered.map((entry) => {
           const kind = entry.kind ?? 'command'
           const collection = collections.find((c) => c.id === entry.collectionId) ?? null
-          const selected = entry.id === selectedId
+          const selected = entry.id === activeRowId
           return (
             <li key={entry.id} className={`row ${selected ? 'selected' : ''}`} data-id={entry.id}>
               <button
                 type="button"
                 className="row-main"
+                // roving tabindex：整个列表只占一个 Tab 停靠点，行内用 j / k 与方向键移动
+                tabIndex={selected ? 0 : -1}
                 aria-current={selected ? 'true' : undefined}
                 onClick={() => openRow(entry.id)}
               >
@@ -399,7 +519,7 @@ export function SavedPage({
   }
 
   return (
-    <div className={`page library ${mobileDetail ? 'is-detail' : ''}`}>
+    <div className={`page library ${mobileDetail ? 'is-detail' : ''}`} ref={rootRef}>
       {/* 窄屏：详情页占满整页，列表留在挂载状态里（回来时原样） */}
       {mobileDetail ? (
         <div className="library-detail-pane">
