@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { countWords, estimateTokens } from '../../src/utils/textStats'
 import {
+  clearVarValues,
+  hasRememberedVarValues,
   lastVarValues,
   missingVars,
   rememberVarValues,
@@ -49,5 +51,27 @@ describe('变量值记忆（仅本地语义）', () => {
   it('missingVars 列出未填写的变量', () => {
     expect(missingVars(['a', 'b'], { a: 'x' })).toEqual(['b'])
     expect(missingVars(['a'], { a: ' ' })).toEqual(['a'])
+  })
+})
+
+describe('变量值记忆的清除入口（默认关闭的可选功能）', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  it('没有记住任何值时 hasRememberedVarValues 为 false，且不留下存储键', () => {
+    expect(hasRememberedVarValues()).toBe(false)
+    expect(localStorage.getItem('vimpaste.varfill.v1')).toBeNull()
+  })
+
+  it('记住之后为 true；清除后读不回来、存储键被移除', () => {
+    rememberVarValues('s1', { 语言: 'Go' })
+    expect(hasRememberedVarValues()).toBe(true)
+
+    clearVarValues()
+
+    expect(hasRememberedVarValues()).toBe(false)
+    expect(localStorage.getItem('vimpaste.varfill.v1')).toBeNull()
+    expect(lastVarValues('s1', ['语言'])).toEqual({ 语言: '' })
   })
 })

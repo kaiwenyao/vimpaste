@@ -9,6 +9,7 @@ import { useId, useState } from 'react'
 import type { ApiCollection } from '../cloud/api'
 import { COLLECTION_COLORS, isSystemCollection, normalizeColor } from '../utils/collections'
 import { Dialog } from './Dialog'
+import { ConfirmDialog } from './ConfirmDialog'
 import { IconArrowDown, IconArrowUp, IconTrash } from './icons'
 
 /** 收藏夹颜色圆点：色值来自用户数据（#RRGGBB），不能用主题令牌（换主题会变色） */
@@ -113,7 +114,7 @@ export function CollectionFormDialog({
           <span className="collection-field-label">名称</span>
           <input
             id={nameId}
-            className="collection-field-input"
+            className="input collection-field-input"
             type="text"
             value={name}
             maxLength={64}
@@ -194,7 +195,7 @@ export function CollectionFormDialog({
             <span className="spacer" />
             <button
               type="button"
-              className="btn ghost danger"
+              className="btn ghost danger-text"
               aria-label="删除收藏夹"
               disabled={busy || system}
               onClick={() => extras.onRequestDelete()}
@@ -240,30 +241,25 @@ export function CollectionDeleteDialog({
   }
 
   return (
-    <Dialog open onClose={onClose} title={`删除收藏夹「${collection?.name ?? ''}」`}>
-      <p className="confirm-text">
-        {count > 0
-          ? `其中的 ${count} 条片段会变为未分类，片段本身不会被删除。`
-          : '这个收藏夹里还没有片段。'}
-      </p>
-      {error !== null && (
-        <p className="collection-error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="dialog-actions">
-        <button
-          type="button"
-          className="btn ghost danger"
-          disabled={busy}
-          onClick={() => void confirm()}
-        >
-          确认删除
-        </button>
-        <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>
-          取消
-        </button>
-      </div>
-    </Dialog>
+    <ConfirmDialog
+      title={`删除收藏夹「${collection?.name ?? ''}」`}
+      message={
+        <>
+          {count > 0
+            ? `其中的 ${count} 条片段会变为未分类，片段本身不会被删除。`
+            : '这个收藏夹里还没有片段。'}
+          {error !== null && (
+            <span className="inline-error" role="alert">
+              {error}
+            </span>
+          )}
+        </>
+      }
+      confirmLabel="删除收藏夹"
+      confirmAriaLabel={`确认删除收藏夹「${collection?.name ?? ''}」`}
+      busy={busy}
+      onConfirm={() => void confirm()}
+      onClose={onClose}
+    />
   )
 }

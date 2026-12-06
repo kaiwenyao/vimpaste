@@ -1,0 +1,937 @@
+/* 应用外壳与编辑器视图 —— 全局导航、上下文栏、编辑区、状态栏、窄屏动作条，
+   以及按需面板 / 空态 / 反馈条。
+   尺寸全部取自令牌（--nav-h / --bar-h / --strip-h / --status-h…），
+   桌面与窄屏只换令牌取值，结构不变。 */
+
+/* ---------- 全局导航：固定一行 ---------- */
+
+.app-nav {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--nav-h);
+  padding: 0 var(--space-2) 0 var(--space-3);
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-2);
+  margin-right: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-brand);
+  font-weight: var(--fw-strong);
+  letter-spacing: -0.01em;
+  cursor: pointer;
+}
+
+.brand:hover {
+  background: var(--bg-hover);
+}
+
+/* 品牌标记是一枚静态的 >_：提醒这是一个贴着终端用的编辑器，但不闪烁、不抢注意 */
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: var(--fw-strong);
+  line-height: 22px;
+}
+
+.brand-name {
+  line-height: 1;
+}
+
+.nav-links {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nav-link:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.nav-link[aria-current='page'] {
+  background: var(--bg-control);
+  color: var(--text);
+}
+
+.nav-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-link[aria-current='page'] .nav-count,
+.app-nav .nav-count {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.nav-account {
+  max-width: 180px;
+}
+
+/* ---------- 编辑器视图 ---------- */
+
+.editor-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-view[hidden] {
+  display: none;
+}
+
+.library-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.library-view[hidden] {
+  display: none;
+}
+
+/* 上下文栏：左边是「这是哪一条、存没存」，右边「保存」「复制」位置固定 */
+.context-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--bar-h);
+  padding: 0 var(--space-2) 0 var(--space-4);
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border);
+}
+
+.context-identity {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.context-identity .tag {
+  flex: none;
+}
+
+.ctx-title {
+  min-width: 0;
+  max-width: 60%;
+  font-weight: var(--fw-medium);
+  color: var(--text);
+}
+
+.ctx-state {
+  flex: none;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.ctx-state.dirty {
+  color: var(--text-2);
+}
+
+/* 有未保存的修改：一个圆点就够，不另起一条提示 */
+.ctx-state.dirty::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 1px;
+}
+
+.ctx-state.clean {
+  color: var(--success);
+}
+
+.ctx-state.pending {
+  color: var(--pending);
+}
+
+.ctx-state.danger {
+  color: var(--danger);
+}
+
+/* 保存 / 复制：定宽，文案在「已保存」「复制失败，重试」之间变化时按钮不挪位 */
+.context-bar .save-btn,
+.context-bar .copy-btn {
+  flex: none;
+  min-width: 124px;
+  justify-content: center;
+}
+
+.context-bar .copy-btn {
+  min-width: 140px;
+}
+
+.editor-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.editor-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 编辑条：紧贴正文的一行——语言、占位符导航、面板入口 */
+.editor-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--strip-h);
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.strip-lang {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.lang-mode {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-control);
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.lang-mode.manual {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.ph-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ph-count {
+  padding: 0 var(--space-1);
+  color: var(--pending);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 长行折行开关：编辑条上的一个不起眼的勾选框 */
+.strip-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.strip-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.lang-auto {
+  color: var(--accent-ink);
+}
+
+/* 窄屏上下文行里的「变量 2/6」：点开填充面板 */
+.vars-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--pending-bg);
+  color: var(--pending);
+  font-family: var(--font-ui);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.strip-toggle {
+  color: var(--text-2);
+}
+
+.strip-toggle:hover {
+  color: var(--text);
+}
+
+.strip-toggle.on {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.strip-count {
+  margin-left: 2px;
+  color: var(--text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.strip-toggle.on .strip-count {
+  color: var(--accent-ink);
+}
+
+/* 右侧停靠面板：独立滚动，只在用户打开后出现 */
+.side-panel {
+  flex: none;
+  width: var(--side-panel-w);
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+  background: var(--bg-chrome);
+}
+
+/* ---------- 面板（属性 / 填充变量）---------- */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.panel-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--strip-h);
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-title {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: var(--fw-strong);
+  color: var(--text);
+}
+
+.panel-title:focus {
+  outline: none;
+}
+
+.panel-meta {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+
+.panel-foot {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.panel-loose {
+  height: auto;
+  flex: 1;
+}
+
+.panel-meta-inline {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+
+.panel-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.panel-group .field-hint {
+  margin: 0;
+}
+
+.panel-details summary {
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.fill-preview {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 变量名用等宽：{{host}} 这类名字与正文里的写法对得上 */
+.var-name {
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  color: var(--accent-ink);
+}
+
+.panel-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-surface);
+  background: var(--danger-bg);
+  color: var(--text);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.panel-error p {
+  margin: 0;
+}
+
+.manual-copy {
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.props-times {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.props-times dt {
+  color: var(--text-3);
+}
+
+.props-times dd {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.limit-line {
+  margin: 0;
+}
+
+.limit-line.over {
+  color: var(--danger);
+}
+
+.warn-line {
+  margin: 0;
+  color: var(--pending);
+}
+
+/* ---------- 状态栏：细、等宽、低对比 ---------- */
+
+.statusbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--status-h);
+  padding: 0 var(--space-3) 0 var(--space-2);
+  background: var(--bg-chrome);
+  border-top: 1px solid var(--border);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.status-item {
+  flex: none;
+}
+
+.mode-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: 3px;
+  background: var(--bg-control);
+  color: var(--text-2);
+  font-weight: var(--fw-strong);
+  letter-spacing: 0.04em;
+}
+
+.mode-badge.mode-insert {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.mode-badge.mode-visual {
+  background: var(--pending-bg);
+  color: var(--pending);
+}
+
+.mode-badge.mode-replace {
+  background: var(--visual-bg);
+  color: var(--visual);
+}
+
+.mode-badge.mode-emacs {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+}
+
+.save-state-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.save-state.clean {
+  color: var(--success);
+}
+
+.save-state.dirty {
+  color: var(--text-2);
+}
+
+.privacy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+}
+
+/* ---------- 空态：只在空白编辑器里出现，不挡正文的点击 ---------- */
+
+.editor-empty {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: clamp(40px, 14vh, 140px) var(--space-4) var(--space-4);
+  pointer-events: none;
+}
+
+.editor-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 440px;
+  text-align: center;
+}
+
+.empty-title {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: var(--fw-strong);
+}
+
+.empty-desc {
+  margin: var(--space-2) 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+
+.empty-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-3) auto 0;
+  padding: 3px 4px 3px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-chrome);
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  pointer-events: auto;
+}
+
+.empty-privacy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: var(--space-4) 0 0;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+/* ---------- 浮动反馈条：唯一的状态播报源，浮在边缘，不改变正文高度 ---------- */
+
+.notice {
+  position: absolute;
+  z-index: 60;
+  left: 50%;
+  bottom: var(--space-3);
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: min(600px, calc(100% - var(--space-6)));
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-overlay);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  animation: notice-in 160ms ease-out;
+}
+
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.notice-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.notice.info .notice-mark {
+  background: var(--bg-control);
+  color: var(--text-2);
+}
+
+.notice.err {
+  border-color: var(--danger-border);
+}
+
+.notice.err .notice-mark {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.notice.err .notice-text {
+  color: var(--danger);
+}
+
+.notice-text {
+  font-weight: var(--fw-medium);
+}
+
+.notice-note {
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+
+.notice .btn {
+  flex: none;
+}
+
+/* 编辑器视图：反馈条停在状态栏上方；打开面板时以正文区（不含面板）为中心 */
+.app[data-view='editor'] .notice {
+  bottom: calc(var(--status-h) + var(--space-3));
+}
+
+.app:has(.side-panel) .notice {
+  left: calc((100% - var(--side-panel-w)) / 2);
+}
+
+.app:has(.editor-alert) .notice {
+  bottom: calc(var(--status-h) + 116px);
+}
+
+/*
+ * 片段库（桌面主从布局）：反馈条落在列表列的左下角，宽度不出这一列。
+ * 底部居中会压在预览区底边的「属性与同步详情」上；列表列的下方通常没有内容。
+ */
+@media (min-width: 1024px) {
+  .app:is([data-view='saved'], [data-view='detail']) .notice {
+    left: var(--space-4);
+    transform: none;
+    max-width: min(440px, calc(38% - var(--space-6)));
+    flex-wrap: wrap;
+    animation-name: notice-in-left;
+  }
+}
+
+@keyframes notice-in-left {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ---------- 保存失败的常驻提示：贴在编辑区底部，正文原地不动 ---------- */
+
+.editor-alert {
+  position: absolute;
+  z-index: 5;
+  left: var(--space-3);
+  right: var(--space-3);
+  bottom: var(--space-3);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-surface);
+  background: var(--danger-bg);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+
+.editor-alert-text {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-alert-text strong {
+  color: var(--danger);
+}
+
+.editor-alert-note {
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
+
+.editor-alert-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* ---------- 窄屏：底部动作条固定一行，面板变成贴底浮层 ---------- */
+
+.action-bar {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  .app-nav {
+    padding: 0 var(--space-1) 0 var(--space-2);
+  }
+
+  .brand {
+    margin-right: 0;
+    padding: 0 6px;
+    gap: 6px;
+    font-size: 15px;
+  }
+
+  .nav-link {
+    padding: 0 var(--space-2);
+  }
+
+  .context-bar {
+    padding: 0 var(--space-1) 0 var(--space-3);
+  }
+
+  .ctx-title {
+    max-width: 46%;
+  }
+
+  .editor-strip,
+  .status-detail,
+  /* 窄屏的保存状态在上下文行里已经有了，状态栏只留模式、光标与隐私说明 */
+  .statusbar .save-state {
+    display: none;
+  }
+
+  .ph-nav.compact .ph-count-word {
+    display: none;
+  }
+
+  .ph-nav.compact .btn.icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .vars-chip {
+    height: 36px;
+  }
+
+  .action-bar {
+    flex: none;
+    display: flex;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--border);
+    background: var(--bg-chrome);
+  }
+
+  .action-bar .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 52px;
+    font-size: 15px;
+  }
+
+  .side-panel {
+    display: none;
+  }
+
+  .panel-body {
+    padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .app[data-view='editor'] .notice {
+    bottom: calc(var(--action-bar-h) + env(safe-area-inset-bottom, 0px) + var(--space-3));
+  }
+
+  /* 320px 一类的很窄屏幕：上下文行只留「已填/总数」，标题「新建 Prompt」不被截成半截 */
+  @media (max-width: 360px) {
+    .vars-chip-word {
+      display: none;
+    }
+
+    .vars-chip {
+      padding: 0 var(--space-2);
+    }
+  }
+
+  .app:has(.editor-alert) .notice {
+    bottom: calc(var(--action-bar-h) + 140px);
+  }
+
+  /* 失败提示画在编辑区内部（动作条在它下面），贴着编辑区底边即可 */
+  .editor-alert {
+    left: var(--space-2);
+    right: var(--space-2);
+    bottom: var(--space-2);
+  }
+
+  /* 软键盘弹起：状态栏与反馈条让位给正文输入 */
+  html[data-keyboard] .statusbar,
+  html[data-keyboard] .notice {
+    display: none;
+  }
+}

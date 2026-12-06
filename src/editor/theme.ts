@@ -3,64 +3,85 @@ import { EditorView } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 
 /**
- * 编辑器主题：所有颜色都通过 CSS 变量引用，
- * 由 global.css 中 html[data-theme] 的主题块提供，切换主题无需重建编辑器。
+ * 编辑器主题：所有颜色都通过 CSS 变量引用，由 tokens.css 的主题块提供，切换主题无需重建编辑器。
+ * 字号与行高同样走变量（--ed-font / --ed-line-height，由 .editor-host 按类型给出）：
+ * 命令 14/22、Prompt 16/26，随用户的字号偏好等比缩放。
  */
 export const vimpasteTheme = EditorView.theme({
   '&': {
     height: '100%',
-    fontSize: 'var(--editor-font-size, 14px)',
-    backgroundColor: 'var(--bg-editor)',
+    fontSize: 'var(--ed-font, 14px)',
+    backgroundColor: 'var(--bg-surface)',
     color: 'var(--text)',
   },
+  '.cm-scroller': {
+    overflow: 'auto',
+    lineHeight: 'var(--ed-line-height, 22px)',
+    fontFamily: 'inherit',
+  },
   '.cm-content': {
-    fontFamily: 'var(--font-mono)',
     caretColor: 'var(--accent)',
     paddingBottom: '40vh',
   },
-  '.cm-line': { padding: '0 12px' },
-  '.cm-scroller': { overflow: 'auto', lineHeight: '1.8' },
+  '.cm-line': { padding: '0 var(--space-4)' },
   '&.cm-focused': { outline: 'none' },
   '.cm-gutters': {
-    backgroundColor: 'var(--bg-control)',
-    color: 'var(--muted-2)',
+    backgroundColor: 'var(--bg-surface)',
+    color: 'var(--text-3)',
     border: 'none',
-    paddingRight: '4px',
-    fontSize: '0.86em',
+    borderRight: '1px solid var(--border)',
+    paddingRight: 'var(--space-2)',
+    fontSize: 'var(--fs-meta)',
+    lineHeight: 'var(--ed-line-height, 22px)',
+    fontWeight: '400',
   },
+  '.cm-lineNumbers .cm-gutterElement': { padding: `0 8px 0 12px`, minWidth: 28 },
   '.cm-activeLine': { backgroundColor: 'var(--active-line)' },
-  '.cm-activeLineGutter': { backgroundColor: 'var(--active-line-gutter)', color: 'var(--text)' },
+  '.cm-activeLineGutter': { backgroundColor: 'var(--active-line-gutter)', color: 'var(--text-2)' },
   '.cm-selectionBackground, .cm-content ::selection': {
     backgroundColor: 'var(--sel) !important',
   },
   '.cm-cursor, .cm-dropCursor': { borderLeft: '2px solid var(--accent)' },
-  /* 占位符做成实心色块 + 一道底边阴影：不用等宽虚线也能一眼扫到（设计稿 1a） */
+  /*
+   * 占位符分两档，是整个界面唯一的高亮记号：
+   *   当前占位符 = 底色 + 实下划线；其余 = 一道细下划线。
+   * 两种样式都不加 padding、不改字重——字符宽度与行高保持稳定，跳转替换时光标不会跳。
+   */
   '.cm-vp-placeholder': {
-    backgroundColor: 'var(--ph-bg)',
-    color: 'var(--ph-ink)',
-    boxShadow: '0 2px 0 var(--ph-border)',
-    borderRadius: '5px',
-    padding: '1px 3px',
-    fontWeight: '500',
+    color: 'var(--pending)',
+    backgroundColor: 'transparent',
+    textDecorationLine: 'underline',
+    textDecorationColor: 'var(--pending-line)',
+    textDecorationThickness: '1px',
+    textUnderlineOffset: '3px',
+    padding: '0',
+    borderRadius: '0',
+    fontWeight: 'inherit',
+  },
+  '.cm-vp-placeholder.cm-vp-current': {
+    backgroundColor: 'var(--pending-bg)',
+    textDecorationColor: 'var(--pending-line-strong)',
+    textDecorationThickness: '2px',
   },
   '.cm-panels': {
-    backgroundColor: 'var(--bg-panel)',
+    backgroundColor: 'var(--bg-chrome)',
     color: 'var(--text)',
     border: 'none',
+    borderBottom: '1px solid var(--border)',
     fontFamily: 'var(--font-ui)',
-    fontSize: '12.5px',
+    fontSize: '13px',
   },
   '.cm-panels input, .cm-panels button, .cm-panels select': {
     background: 'var(--bg-control)',
     color: 'var(--text)',
-    border: '1px solid var(--border)',
-    borderRadius: 'var(--radius-pill)',
-    padding: '4px 12px',
+    border: '1px solid var(--border-strong)',
+    borderRadius: 'var(--radius-control)',
+    padding: '4px 8px',
     fontFamily: 'var(--font-ui)',
   },
-  '.cm-panels label': { color: 'var(--muted)' },
+  '.cm-panels label': { color: 'var(--text-2)' },
   '.cm-panel.cm-search .cm-textfield': { minWidth: '14em' },
-  '.cm-panel button[name=close]': { color: 'var(--muted)' },
+  '.cm-panel button[name=close]': { color: 'var(--text-2)' },
   '.cm-searchMatch': { backgroundColor: 'var(--search)' },
   '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'var(--search-active)' },
   '.cm-matchingBracket': {
@@ -69,16 +90,16 @@ export const vimpasteTheme = EditorView.theme({
   },
   '.cm-nonmatchingBracket': { outline: '1px solid var(--danger)' },
   '.cm-tooltip': {
-    backgroundColor: 'var(--bg-panel)',
+    backgroundColor: 'var(--bg-raised)',
     border: '1px solid var(--border)',
-    borderRadius: 'var(--radius-md)',
+    borderRadius: 'var(--radius-surface)',
     color: 'var(--text)',
   },
   '.cm-foldPlaceholder': {
     backgroundColor: 'var(--bg-control)',
     border: '1px solid var(--border)',
-    borderRadius: 'var(--radius-pill)',
-    color: 'var(--muted)',
+    borderRadius: 'var(--radius-control)',
+    color: 'var(--text-2)',
   },
 })
 
@@ -103,8 +124,12 @@ export const vimpasteHighlightStyle = HighlightStyle.define([
   { tag: t.attributeName, color: 'var(--syn-attr)' },
   { tag: [t.meta, t.processingInstruction], color: 'var(--syn-meta)' },
   { tag: t.link, color: 'var(--syn-link)', textDecoration: 'underline' },
-  { tag: t.heading, color: 'var(--syn-heading)', fontWeight: 'bold' },
+  { tag: t.heading, color: 'var(--syn-heading)', fontWeight: '600' },
   { tag: t.invalid, color: 'var(--syn-invalid)' },
+  // Prompt（Markdown 轻高亮）：代码段与变量名用等宽，引用弱化
+  { tag: t.monospace, fontFamily: 'var(--font-mono)', color: 'var(--syn-string)' },
+  { tag: t.strong, fontWeight: '600' },
+  { tag: t.quote, color: 'var(--syn-comment)' },
 ])
 
 export const vimpasteSyntax = syntaxHighlighting(vimpasteHighlightStyle)

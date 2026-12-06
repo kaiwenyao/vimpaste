@@ -1,15 +1,30 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CodeMirrorEditor } from './components/CodeMirrorEditor'
-import { EntryMetaBar, NewSnippetBar, VariableFillBar } from './components/EntryBar'
+import { AppNav } from './components/AppNav'
+import type { AccountNavState } from './components/AppNav'
+import { ConfirmDialog } from './components/ConfirmDialog'
+import { Dialog } from './components/Dialog'
+import { EmptyState } from './components/EmptyState'
+import { PropertiesPanel, VariablesPanel } from './components/EditorPanels'
+import type { FillCopyState } from './components/EditorPanels'
+import { Notice, SaveAlert } from './components/Notice'
+import type { NoticeState, SaveFailure } from './components/Notice'
 import { HelpDialog } from './components/HelpDialog'
 import { SettingsDialog } from './components/SettingsDialog'
 import { StatusBar } from './components/StatusBar'
-import type { CloudStatusView } from './components/StatusBar'
-import { Toolbar } from './components/Toolbar'
-import { IconCheck, IconClose } from './components/icons'
-import { Dialog } from './components/Dialog'
+import { Menu } from './components/Menu'
+import type { MenuEntry } from './components/Menu'
+import {
+  IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
+  IconCopy,
+  IconPanel,
+  IconSave,
+} from './components/icons'
 import type { LangId } from './detection/language'
-import { detectLanguage, languageLabel } from './detection/language'
+import { detectLanguage } from './detection/language'
+import { LANGUAGES } from './detection/language'
 import { fillPromptTemplate, parsePromptVariables } from './detection/placeholders'
 import type { EditorApi } from './editor/createEditor'
 import { isEditorMode, normalizeFontSize } from './editor/editorMode'
@@ -19,18 +34,19 @@ import type { CloudSession } from './cloud/session'
 import type { SyncStatus } from './cloud/sync'
 import type { ApiCollection, ApiSnippet, CollectionPatch } from './cloud/api'
 import { countByCollection, planCollectionMove } from './utils/collections'
-import type { Snippet, SnippetKind } from './storage/snippets'
+import type { Snippet, SnippetKind, SnippetSyncState } from './storage/snippets'
 import {
   LOCAL_SNIPPET_STORAGE,
-  MAX_TAGS_PER_SNIPPET,
   MAX_TAG_CHARS,
+  MAX_TAGS_PER_SNIPPET,
+  SNIPPET_MAX_CHARS,
   SNIPPET_NOTE_MAX_CHARS,
   SNIPPET_TITLE_MAX_CHARS,
   TRASH_RETENTION_DAYS,
   trashedSnippets,
 } from './storage/snippets'
 import { LocalSnippetStore } from './storage/SnippetStore'
-import type { SnippetStore } from './storage/SnippetStore'
+import type { SnippetStore, UpsertFailure, UpsertResult } from './storage/SnippetStore'
 import { loadPrefs, savePrefs } from './storage/prefs'
 import { createHistoryId, deriveTitle } from './storage/history'
 import { SAVED_PATH, TRASH_PATH, navigate, useHashRoute } from './router'
@@ -43,33 +59,37 @@ import { isThemeId } from './theme/themes'
 import type { ThemeId } from './theme/themes'
 import { copyText } from './utils/clipboard'
 import { countWords, estimateTokens } from './utils/textStats'
-import { lastVarValues, rememberVarValues } from './utils/varfill'
+import {
+  clearVarValues,
+  hasRememberedVarValues,
+  lastVarValues,
+  rememberVarValues,
+} from './utils/varfill'
 import { formatRelativeTime } from './utils/time'
+import { useIsDesktop, useViewportHeight } from './hooks/useMediaQuery'
 
 const DETECT_DEBOUNCE_MS = 400
-const CLEAR_ARM_MS = 4000
-const TOAST_MS = 2200
-/** 复制反馈（按钮变绿 + 编辑器描边 + 确认条）同进同出的停留时长 */
+/** 普通反馈的停留时长；带后续动作（撤销）的反馈停得更久 */
+const TOAST_MS = 2600
+const TOAST_WITH_ACTIONS_MS = 7000
+/** 复制成功后按钮原位显示「已复制」的时长 */
 const COPY_FEEDBACK_MS = 3000
 /** 标签页标题基线：与 index.html 的 <title> 一致，未保存时前面加 ● 标记 */
 const BASE_TITLE = 'VimPaste — 支持 Vim 的临时代码编辑器'
 /** 未保存标记：浏览器标签页上提示「这里还有没入库的内容」 */
 const DIRTY_MARK = '●'
+/** 匿名版 / 未登录时右下角的隐私说明 */
+const PRIVACY_LOCAL = '仅本机 · 不上传'
+const KIND_LABEL: Record<SnippetKind, string> = { command: '命令', prompt: 'Prompt' }
 
-interface ToastState {
-  text: string
-  kind: 'ok' | 'info' | 'err'
-}
+type EditorPanel = 'props' | 'vars'
 
-/** 复制结果：text 是无障碍播报的主句，note 是仅供视觉的补充（字符数、是否入库） */
-interface CopyFeedback {
-  kind: 'ok' | 'err'
-  text: string
-  note: string
-}
+/** 编辑器当前这份内容的保存状态（只看这一条，不混入全库同步） */
+type EditorSaveState = 'empty' | 'unsaved' | 'saved' | 'too-long'
 
-/** 新片段保存前的类型选择：after 是选完并入库之后要继续的导航（「保存并继续」） */
-interface KindSaveRequest {
+/** 新片段入库前的确认：登录版先选去向，片段库满了先告知会清退哪一条 */
+interface SaveRequest {
+  /** 保存成功之后要继续的动作（「保存并继续」）；写失败时不会执行 */
   after: (() => void) | null
 }
 
@@ -101,7 +121,45 @@ function defaultCollectionId(collections: ApiCollection[]): number | null {
   return collections.find((c) => c.name === 'default')?.id ?? null
 }
 
+/** 标签清洗：去空白、去重、截断，与服务端 schema（≤ 20 个、单个 ≤ 64 字符）对齐 */
+function sanitizeTags(raw: string[]): string[] {
+  return [
+    ...new Set(
+      raw
+        .map((t) => t.trim())
+        .filter((t) => t !== '')
+        .map((t) => (t.length > MAX_TAG_CHARS ? t.slice(0, MAX_TAG_CHARS) : t)),
+    ),
+  ].slice(0, MAX_TAGS_PER_SNIPPET)
+}
+
+/**
+ * 已保存片段的去向说明。登录版里当前条目只可能是这四种之一：
+ * 仅本机 / 待同步 / 已同步 / 同步失败（同步引擎停摆时还挂着待同步，就是失败了）。
+ */
+function entrySyncLabel(entry: Snippet, syncPaused: boolean): string {
+  if (entry.localOnly) return '仅本机'
+  if (entry.syncState === 'synced') return '已同步'
+  if (entry.syncState === 'pending') return syncPaused ? '同步失败' : '待同步'
+  return '仅本机'
+}
+
+/** 把一段文本当作文件下载到本地（保存失败时的兜底出路，不经过网络） */
+function downloadText(text: string, filename: string): void {
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export default function App() {
+  /** 云端构建（VITE_CLOUD_ENABLED）：有账号、同步与「保存去向」这回事 */
+  const cloudBuild = import.meta.env.VITE_CLOUD_ENABLED === 'true'
   const editorRef = useRef<EditorApi | null>(null)
   const [content, setContent] = useState('')
   const [langId, setLangId] = useState<LangId>('plaintext')
@@ -112,6 +170,10 @@ export default function App() {
   const [fontSize, setFontSize] = useState<number>(() => loadPrefs().fontSize)
   const [hintDismissed, setHintDismissed] = useState(() => loadPrefs().hintDismissed)
   const [theme, setTheme] = useState<ThemeId>(() => loadPrefs().theme)
+  const [rememberVars, setRememberVars] = useState<boolean>(() => loadPrefs().rememberVarValues)
+  /** 命令的长行折行（偏好）：默认横向滚动，开了之后长命令在编辑器内折行显示 */
+  const [lineWrap, setLineWrap] = useState<boolean>(() => loadPrefs().lineWrap)
+  const [hasVarMemory, setHasVarMemory] = useState<boolean>(() => hasRememberedVarValues())
   const [store, setStore] = useState<SnippetStore>(
     () => new LocalSnippetStore(LOCAL_SNIPPET_STORAGE),
   )
@@ -119,22 +181,33 @@ export default function App() {
   /**
    * 当前正在编辑的片段 id；null = 编辑器里是「新片段」。
    * 不变量：只有显式动作会改它（清空编辑器 / 新建命令或 Prompt / 从片段库打开另一条 /
-   * 删除当前条目 / 清空片段库）；输入、粘贴、撤销等内容编辑永远不改变身份。
+   * 删除当前条目 / 清空片段库 / 切换账号片段库）。输入、粘贴、撤销——包括把正文删到空——永远不改变身份：
+   * 已保存片段的正文删光再重输，保存的仍是这一条。
    */
   const [activeEntryId, setActiveEntryId] = useState<string | null>(null)
   const [editorKind, setEditorKind] = useState<SnippetKind>('command')
-  /** 新片段的标题/备注草稿：仅在新片段（未关联条目）阶段收集，随下一次保存入库 */
+  /** 新片段的标题/备注/标签/收藏夹草稿：随下一次保存一起入库 */
   const [newTitle, setNewTitle] = useState('')
   const [newNote, setNewNote] = useState('')
-  /** 新片段的目标收藏夹草稿：'auto' = 未选择（保存时落 default 收藏夹） */
+  const [newTags, setNewTags] = useState('')
   const [newCollectionId, setNewCollectionId] = useState<number | null | 'auto'>('auto')
   const [kindFilter, setKindFilter] = useState<SnippetKindFilter>('all')
   const [vimMode, setVimMode] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
-  const [clearArmed, setClearArmed] = useState(false)
-  const [toast, setToast] = useState<ToastState | null>(null)
-  const [copyFeedback, setCopyFeedback] = useState<CopyFeedback | null>(null)
+  const [notice, setNotice] = useState<NoticeState | null>(null)
+  /** null=空闲；ok=刚复制成功；err=上次复制失败（按钮原位提示可重试） */
+  const [copyFeedback, setCopyFeedback] = useState<'ok' | 'err' | null>(null)
+  /** 「填充并复制」的实际结果：失败时带着替换后的文本，供手动复制 */
+  const [fillCopy, setFillCopy] = useState<FillCopyState>({ state: 'idle' })
+  /** 保存失败的常驻提示：内容还在编辑器里，提示里直接给复制 / 下载 / 重试 */
+  const [saveFailure, setSaveFailure] = useState<SaveFailure | null>(null)
+  /** 按需打开的面板：属性 / 填充变量 */
+  const [panel, setPanel] = useState<EditorPanel | null>(null)
+  const [saveRequest, setSaveRequest] = useState<SaveRequest | null>(null)
+  /** 保存去向对话框里选中的去向（登录版首次保存） */
+  const [saveLocalOnly, setSaveLocalOnly] = useState(false)
+  const [clearConfirm, setClearConfirm] = useState(false)
   // 云端（VITE_CLOUD_ENABLED）状态；匿名构建恒为 null / idle
   const [cloudUser, setCloudUser] = useState<{ email: string } | null>(null)
   const [cloudSession, setCloudSession] = useState<CloudSession | null>(null)
@@ -153,7 +226,7 @@ export default function App() {
   } | null>(null)
   const [trashError, setTrashError] = useState<string | null>(null)
   /**
-   * 仍存活且标为「仅本地」的条目 id：服务端上它们只剩墓碑（其它设备的删除信号），
+   * 仍存活且标为「仅本机」的条目 id：服务端上它们只剩墓碑（其它设备的删除信号），
    * 但本机没删它们，因此不进回收站。
    */
   const [localOnlyAliveIds, setLocalOnlyAliveIds] = useState<ReadonlySet<string>>(
@@ -162,12 +235,12 @@ export default function App() {
   const [varValues, setVarValues] = useState<Record<string, string>>({})
   /** 有未保存修改时的继续动作：确认对话框背后的那一步（打开条目 / 新建…） */
   const [pendingNav, setPendingNav] = useState<(() => void) | null>(null)
-  /** 新片段入库前等待用户选择命令或 Prompt；null = 对话框关闭 */
-  const [pendingKindSave, setPendingKindSave] = useState<KindSaveRequest | null>(null)
 
   const toastTimer = useRef(0)
-  const clearTimer = useRef(0)
   const copyTimer = useRef(0)
+  const firstVarFieldRef = useRef<HTMLInputElement | null>(null)
+  const stayRef = useRef<HTMLButtonElement | null>(null)
+  const cancelSaveRef = useRef<HTMLButtonElement | null>(null)
 
   // 保存/守卫需要读取最新值，用 ref 镜像状态（回调里避免闭包过期）
   const libraryRef = useRef(library)
@@ -177,17 +250,28 @@ export default function App() {
   const editorKindRef = useRef(editorKind)
   const newTitleRef = useRef('')
   const newNoteRef = useRef('')
+  const newTagsRef = useRef('')
   const newCollectionRef = useRef<number | null | 'auto'>('auto')
   const storeRef = useRef(store)
   const sessionRef = useRef<CloudSession | null>(null)
   const collectionsRef = useRef<ApiCollection[]>([])
+  const rememberVarsRef = useRef(rememberVars)
+  const varValuesRef = useRef(varValues)
   /** 从片段库跳回编辑器时是否自动聚焦（仅导航触发，刷新不聚焦） */
   const pendingFocusRef = useRef(false)
-  const pendingKindSaveRef = useRef<KindSaveRequest | null>(null)
+  const pendingSaveRef = useRef<SaveRequest | null>(null)
+  /**
+   * 云端会话恢复期间收到的保存请求。恢复完成前不知道用户登没登录，
+   * 也就不知道该不该问「仅本机 / 同步」——先挂起，恢复后按真正的登录状态重新走一遍。
+   */
+  const restorePendingRef = useRef(cloudBuild)
+  const deferredSaveRef = useRef<{ after: (() => void) | null } | null>(null)
+  const requestSaveRef = useRef<(after: (() => void) | null) => void>(() => {})
 
-  useEffect(() => {
-    libraryRef.current = library
-  }, [library])
+  const isDesktop = useIsDesktop()
+  const isDesktopRef = useRef(isDesktop)
+  useViewportHeight()
+
   useEffect(() => {
     langIdRef.current = langId
   }, [langId])
@@ -198,42 +282,53 @@ export default function App() {
     editorKindRef.current = editorKind
   }, [editorKind])
   useEffect(() => {
-    storeRef.current = store
-  }, [store])
-  useEffect(() => {
     sessionRef.current = cloudSession
   }, [cloudSession])
   useEffect(() => {
     collectionsRef.current = collections
   }, [collections])
-
-  // store 换绑（登录 / 登出）或条目变化：同步快照到 React 状态（墓碑不进片段库列表）
   useEffect(() => {
-    // 打开应用 / 换绑 store 时先清掉到期墓碑：本地路径没有定时任务，
-    // 惰性清理是「30 天后自动删除」在本地的落地方式（服务端另有每日硬删任务）
+    rememberVarsRef.current = rememberVars
+  }, [rememberVars])
+  useEffect(() => {
+    varValuesRef.current = varValues
+  }, [varValues])
+  useEffect(() => {
+    isDesktopRef.current = isDesktop
+  }, [isDesktop])
+
+  const applySnippets = useCallback((list: Snippet[]) => {
+    libraryRef.current = alive(list)
+    setLibrary(libraryRef.current)
+    setTrashedLocal(trashedSnippets(list))
+    setLocalOnlyAliveIds(
+      new Set(list.filter((s) => s.localOnly === true && s.deletedAt == null).map((s) => s.id)),
+    )
+  }, [])
+
+  // 打开应用 / 换绑 store 时进行本机的惰性清理，并订阅当前片段库的快照。
+  useEffect(() => {
     store.purgeExpired()
-    const apply = (list: Snippet[]) => {
-      libraryRef.current = alive(list)
-      setLibrary(libraryRef.current)
-      setTrashedLocal(trashedSnippets(list))
-      setLocalOnlyAliveIds(
-        new Set(list.filter((s) => s.localOnly === true && s.deletedAt == null).map((s) => s.id)),
-      )
-    }
-    apply(store.current())
-    return store.subscribe(apply)
-  }, [store])
+    applySnippets(store.current())
+    return store.subscribe((list) => {
+      if (storeRef.current === store) applySnippets(list)
+    })
+  }, [store, applySnippets])
 
   /** 活动条目（编辑器里打开的那条） */
   const activeEntry = library.find((e) => e.id === activeEntryId) ?? null
+  const isPrompt = editorKind === 'prompt'
+  const loggedIn = cloudUser !== null
 
-  // —— 新片段的标题/备注草稿 ——（refs 供 commitSnapshot 读取，避免闭包过期）
+  // —— 新片段的草稿元信息 ——（refs 供保存时读取，避免闭包过期）
   const resetNewMeta = useCallback(() => {
     newTitleRef.current = ''
     newNoteRef.current = ''
+    newTagsRef.current = ''
     newCollectionRef.current = 'auto'
     setNewTitle('')
     setNewNote('')
+    setNewTags('')
     setNewCollectionId('auto')
   }, [])
   const handleNewTitleChange = useCallback((title: string) => {
@@ -244,47 +339,113 @@ export default function App() {
     newNoteRef.current = note
     setNewNote(note)
   }, [])
+  const handleNewTagsChange = useCallback((tags: string) => {
+    newTagsRef.current = tags
+    setNewTags(tags)
+  }, [])
   const handleNewCollectionChange = useCallback((collectionId: number | null) => {
     newCollectionRef.current = collectionId
     setNewCollectionId(collectionId)
   }, [])
 
+  /** 片段身份属于原片段库。换库时保留编辑中的正文和属性，后续保存按新草稿处理。 */
+  const bindStore = useCallback(
+    (nextStore: SnippetStore) => {
+      if (activeEntryIdRef.current !== null) {
+        const previous = libraryRef.current.find((entry) => entry.id === activeEntryIdRef.current)
+        activeEntryIdRef.current = null
+        setActiveEntryId(null)
+        if (previous) {
+          handleNewTitleChange(previous.title)
+          handleNewNoteChange(previous.note ?? '')
+          handleNewTagsChange((previous.tags ?? []).join(', '))
+        }
+      }
+      newCollectionRef.current = 'auto'
+      setNewCollectionId('auto')
+      storeRef.current = nextStore
+      applySnippets(nextStore.current())
+      setStore(nextStore)
+    },
+    [applySnippets, handleNewTitleChange, handleNewNoteChange, handleNewTagsChange],
+  )
+
   // —— 手动保存模型 ——
-  // 内容只有点「保存」（或 Ctrl/Cmd+S）才进片段库：非空且与活动条目不一致即为未保存
-  const dirty = content.trim() !== '' && (activeEntry === null || activeEntry.content !== content)
+  // 内容只有点「保存」（或 Ctrl/Cmd+S）才进片段库
+  const overLimit = content.length > SNIPPET_MAX_CHARS
+  const savedMatch = activeEntry !== null && activeEntry.content === content
+  const saveState: EditorSaveState = overLimit
+    ? 'too-long'
+    : content.trim() === ''
+      ? 'empty'
+      : savedMatch
+        ? 'saved'
+        : 'unsaved'
+  /** 有未保存的修改（空编辑器不算：已保存的片段不受影响，离开也不会丢东西） */
+  const dirty = content.trim() !== '' && !savedMatch
   const computeDirty = useCallback((): boolean => {
     const text = contentRef.current
     if (text.trim() === '') return false
     const active = libraryRef.current.find((e) => e.id === activeEntryIdRef.current)
     return !active || active.content !== text
   }, [])
+  /** 有内容可保存（超过上限时也可点：点了会得到带出路的失败说明） */
+  const canSave = saveState === 'unsaved' || saveState === 'too-long'
+  /** 同步引擎停摆（断网 / 服务端不可达）时还挂着待同步，对用户来说就是「同步失败」 */
+  const syncPaused = syncStatus.state === 'paused'
+  const entrySync = activeEntry && loggedIn ? entrySyncLabel(activeEntry, syncPaused) : null
 
-  // —— 视图路由（#/ 编辑器 · #/saved 片段库 · #/saved/:id 详情）——
+  // —— 视图路由（#/ 编辑器 · #/saved 片段库 · #/saved/:id 详情 · #/trash 回收站）——
   const route = useHashRoute()
 
-  const showToast = useCallback((text: string, kind: ToastState['kind']) => {
+  /** 把焦点交给编辑器（仅桌面：窄屏上只在用户主动触碰正文时才唤起软键盘） */
+  const focusEditor = useCallback(() => {
+    if (isDesktopRef.current) editorRef.current?.view.focus()
+  }, [])
+
+  const showNotice = useCallback((next: NoticeState) => {
     window.clearTimeout(toastTimer.current)
-    setToast({ text, kind })
-    toastTimer.current = window.setTimeout(() => setToast(null), TOAST_MS)
+    setNotice(next)
+    if (next.sticky) return
+    toastTimer.current = window.setTimeout(
+      () => setNotice(null),
+      next.actions && next.actions.length > 0 ? TOAST_WITH_ACTIONS_MS : TOAST_MS,
+    )
+  }, [])
+  const dismissNotice = useCallback(() => {
+    window.clearTimeout(toastTimer.current)
+    setNotice(null)
   }, [])
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), [])
-  useEffect(() => () => window.clearTimeout(clearTimer.current), [])
   useEffect(() => () => window.clearTimeout(copyTimer.current), [])
 
   // 云端会话静默恢复（VITE_CLOUD_ENABLED 构建；匿名构建整段摇掉）
   useEffect(() => {
     if (import.meta.env.VITE_CLOUD_ENABLED !== 'true') return
     let disposed = false
+    /** 恢复期间挂起的保存：这时登录状态已定，按它重新走一遍保存入口 */
+    const resumeDeferredSave = () => {
+      if (disposed) return
+      restorePendingRef.current = false
+      const deferred = deferredSaveRef.current
+      deferredSaveRef.current = null
+      if (deferred) requestSaveRef.current(deferred.after)
+    }
     void (async () => {
-      const { restoreSession } = await import('./cloud/session')
-      const session = await restoreSession({ onStatus: setSyncStatus })
-      if (disposed || !session) return
-      sessionRef.current = session
-      setCloudSession(session)
-      setCloudUser(session.user)
-      setSyncStatus(session.engine.currentStatus())
-      setStore(session.store)
+      try {
+        const { restoreSession } = await import('./cloud/session')
+        const session = await restoreSession({ onStatus: setSyncStatus })
+        if (disposed || !session) return
+        sessionRef.current = session
+        setCloudSession(session)
+        setCloudUser(session.user)
+        setSyncStatus(session.engine.currentStatus())
+        // 挂起的保存紧接着就要用新片段库，不能等下一次提交。
+        bindStore(session.store)
+      } finally {
+        resumeDeferredSave()
+      }
       const { cloudApi } = await import('./cloud/api')
       try {
         setCollections(await cloudApi.collections())
@@ -296,7 +457,7 @@ export default function App() {
       disposed = true
       sessionRef.current?.engine.stop()
     }
-  }, [])
+  }, [bindStore])
 
   // 语言自动检测：防抖；用户手动选择后本次内容不再自动覆盖；prompt 类型关闭识别（§8）
   useEffect(() => {
@@ -310,6 +471,8 @@ export default function App() {
   // 编辑器类型（command / prompt）切换到编辑器实例
   useEffect(() => {
     void editorRef.current?.setKind(editorKind)
+    // 换了字体（等宽 / 无衬线）要重新量字宽，否则光标与折行会错位
+    editorRef.current?.view.requestMeasure()
   }, [editorKind])
 
   // 语法高亮跟随语言：识别或手动选择变化时把对应语言包装进编辑器
@@ -317,6 +480,11 @@ export default function App() {
   useEffect(() => {
     void editorRef.current?.setLanguage(langId)
   }, [langId])
+
+  // 长行折行跟随偏好（prompt 始终折行，编辑器内部按类型处理）
+  useEffect(() => {
+    editorRef.current?.setLineWrap(lineWrap)
+  }, [lineWrap])
 
   // 应用编辑器键位模式到编辑器实例（编辑器内部对未变化的 mode 提前返回）
   useEffect(() => {
@@ -331,8 +499,10 @@ export default function App() {
       fontSize,
       hintDismissed,
       theme,
+      rememberVarValues: rememberVars,
+      lineWrap,
     })
-  }, [editorMode, fontSize, hintDismissed, theme])
+  }, [editorMode, fontSize, hintDismissed, theme, rememberVars, lineWrap])
 
   // 颜色主题：同步到 <html data-theme>，样式全部由 CSS 变量驱动
   useEffect(() => {
@@ -364,19 +534,42 @@ export default function App() {
     document.documentElement.style.setProperty('--editor-font-size', `${fontSize}px`)
   }, [fontSize])
 
+  // 视图切走时收起面板：窄屏面板渲染在 body 上，不会跟着编辑器视图一起隐藏。
+  // 渲染期同步派生（React 认可的「按上一轮状态重置」写法），不多一次 effect
+  const [panelRoute, setPanelRoute] = useState(route.view)
+  if (panelRoute !== route.view) {
+    setPanelRoute(route.view)
+    setPanel(null)
+  }
+
   // 从片段库/详情页回到编辑器：视图重新可见后重测量并按需聚焦
   useEffect(() => {
     if (route.view !== 'editor') return
     editorRef.current?.view.requestMeasure()
     if (pendingFocusRef.current) {
       pendingFocusRef.current = false
-      editorRef.current?.view.focus()
+      focusEditor()
     }
-  }, [route.view])
+  }, [route.view, focusEditor])
+
+  // 变量全部删掉后，「填充变量」面板没有内容可填：收起
+  const promptVarNames = useMemo(
+    () => (isPrompt ? parsePromptVariables(content) : []),
+    [isPrompt, content],
+  )
+  // 变量全部删掉后，「填充变量」面板没有内容可填：视为已收起
+  const activePanel = panel === 'vars' && promptVarNames.length === 0 ? null : panel
+  // 内容改回上限以内：超限的失败说明随之收起（不留到下次超限时再冒出来）
+  const [wasOverLimit, setWasOverLimit] = useState(overLimit)
+  if (wasOverLimit !== overLimit) {
+    setWasOverLimit(overLimit)
+    if (!overLimit && saveFailure?.reason === 'too-long') setSaveFailure(null)
+  }
 
   const handleReady = useCallback((api: EditorApi) => {
     editorRef.current = api
-    api.view.focus()
+    // 窄屏不自动聚焦：软键盘只在用户主动触碰正文时出现
+    if (isDesktopRef.current) api.view.focus()
     window.__vimpaste = {
       getDoc: () => api.view.state.doc.toString(),
       setDoc: (text: string) => api.setDoc(text),
@@ -391,25 +584,19 @@ export default function App() {
     }
   }, [])
 
-  const handleDocChanged = useCallback(
-    (text: string) => {
-      contentRef.current = text
-      setContent(text)
-      // 一旦继续编辑，「已复制」的三处反馈立即收起——绿色描边不能停留在已被改动的内容上
-      window.clearTimeout(copyTimer.current)
-      setCopyFeedback(null)
-      if (text === '') {
-        setManualOverride(false)
-        setPlaceholderCount(0)
-        // 清空编辑器 = 显式开始一个新片段：解除关联（条目本身保留）。
-        // 内容编辑本身（包括粘贴）不改变身份，身份切换只发生在显式动作上。
-        activeEntryIdRef.current = null
-        setActiveEntryId(null)
-        resetNewMeta()
-      }
-    },
-    [resetNewMeta],
-  )
+  /**
+   * 正文变化只更新内容，不改变编辑归属：
+   * 已保存片段的正文删到空再重输，仍是这一条（标题与身份都保留）。
+   * 要开始新片段，得走明确的「清空编辑器」「新建命令 / 新建 Prompt」或从片段库打开另一条。
+   */
+  const handleDocChanged = useCallback((text: string) => {
+    contentRef.current = text
+    setContent(text)
+    // 一旦继续编辑，复制按钮上的「已复制」立即复位——它不能停留在已经变了的内容上
+    window.clearTimeout(copyTimer.current)
+    setCopyFeedback(null)
+    setFillCopy({ state: 'idle' })
+  }, [])
 
   const handleLanguageChange = useCallback((id: LangId) => {
     setLangId(id)
@@ -428,160 +615,188 @@ export default function App() {
     if (isThemeId(next)) setTheme(next)
   }, [])
 
-  /** 手动保存：把当前编辑器内容写入/更新片段条目（新建或续写当前条目；与最近一条相同则复用）。
-   *  新片段栏里的标题/备注与目标收藏夹随保存一起入库；已有条目的自定义标题不被自动标题覆盖。
-   *  kindOverride 只用于新片段：类型对话框选中后立刻传入，不能等 editorKindRef 的 effect。 */
-  const commitSnapshot = useCallback(
-    (kindOverride?: SnippetKind) => {
+  /** 保存失败：草稿原地不动，给出带出路的说明；reveal 时回到编辑器让用户看见它 */
+  const handleSaveFailure = useCallback((reason: UpsertFailure, reveal: boolean) => {
+    setSaveFailure({ reason, chars: contentRef.current.length })
+    if (!reveal) return
+    pendingFocusRef.current = true
+    navigate('/')
+  }, [])
+
+  /**
+   * 把编辑器当前内容写进片段库，返回实际落盘结果。
+   * - 编辑已有片段：更新这一条，保留它的标题 / 备注 / 标签 / 同步去向；
+   * - 新片段：按当前类型、草稿属性与选定去向独立创建一条（正文与别的片段相同也照样新建）。
+   * 失败时内存与磁盘都停在写入之前，这里只负责把结果带回去。
+   */
+  const persistDraft = useCallback(
+    (localOnly: boolean): UpsertResult => {
       const text = contentRef.current
-      if (text.trim() === '') return
       const now = Date.now()
-      const current = libraryRef.current
-      const prevId = activeEntryIdRef.current
-      const kind = kindOverride ?? editorKindRef.current
+      const kind = editorKindRef.current
+      const session = sessionRef.current
       const langForKind: LangId =
         kind === 'prompt'
           ? langIdRef.current === 'markdown'
             ? 'markdown'
             : 'plaintext'
           : langIdRef.current
+      const prevId = activeEntryIdRef.current
+      const existing = prevId ? (libraryRef.current.find((e) => e.id === prevId) ?? null) : null
+      const storeNow = storeRef.current
+
+      if (existing) {
+        return storeNow.upsert({
+          ...existing,
+          content: text,
+          langId: langForKind,
+          kind,
+          updatedAt: now,
+          syncState: (existing.localOnly
+            ? 'local'
+            : session
+              ? 'pending'
+              : 'local') as SnippetSyncState,
+        })
+      }
+
       const draftTitle = newTitleRef.current.trim().slice(0, SNIPPET_TITLE_MAX_CHARS)
       const draftNote = newNoteRef.current.trim().slice(0, SNIPPET_NOTE_MAX_CHARS)
+      const draftTags = sanitizeTags(newTagsRef.current.split(/[,，]/))
       // 目标收藏夹：'auto' = 用户没碰过选择器，落 default 收藏夹（不存在则不入夹）
       const draftCollectionId =
         newCollectionRef.current === 'auto'
           ? defaultCollectionId(collectionsRef.current)
           : newCollectionRef.current
-      // 「新片段」栏里填了标题/备注 = 用户在给一条新片段起名：此时即使内容与最近一条
-      // 已保存条目完全相同，也不走「复用最近一条」的去重回退——否则草稿元信息会覆盖
-      // 旧条目的标题/备注，与 UI 承诺的新片段相悖（草稿为空时去重行为不变）。
-      const hasDraftMeta = draftTitle !== '' || draftNote !== ''
-      const target =
-        (prevId ? current.find((e) => e.id === prevId) : undefined) ??
-        (!hasDraftMeta && current[0] && current[0].content === text ? current[0] : undefined)
-      // 自定义标题的不变量：从未改过标题的条目恒有 title === deriveTitle(content)。
-      // 据此保存内容时保留用户起的名字，只让自动标题跟随新内容；新片段栏的草稿标题优先。
-      const title =
-        draftTitle !== ''
-          ? draftTitle
-          : target && target.title !== deriveTitle(target.content)
-            ? target.title
-            : deriveTitle(text)
-      const note = draftNote !== '' ? draftNote : target?.note
-      const entry: Snippet = target
-        ? {
-            ...target,
-            content: text,
-            langId: (target.kind ?? 'command') === 'prompt' ? langForKind : langIdRef.current,
-            title,
-            ...(note !== undefined ? { note } : {}),
-            updatedAt: now,
-            syncState: sessionRef.current ? 'pending' : 'local',
-          }
-        : {
-            id: createHistoryId(),
-            title,
-            content: text,
-            ...(note !== undefined ? { note } : {}),
-            langId: langForKind,
-            collectionId: draftCollectionId,
-            createdAt: now,
-            updatedAt: now,
-            kind,
-            syncState: sessionRef.current ? 'pending' : 'local',
-          }
-      activeEntryIdRef.current = entry.id
-      setActiveEntryId(entry.id)
+      const result = storeNow.upsert({
+        id: createHistoryId(),
+        title: draftTitle !== '' ? draftTitle : deriveTitle(text),
+        content: text,
+        ...(draftNote !== '' ? { note: draftNote } : {}),
+        ...(draftTags.length > 0 ? { tags: draftTags } : {}),
+        langId: langForKind,
+        collectionId: draftCollectionId,
+        createdAt: now,
+        updatedAt: now,
+        kind,
+        // 「仅本机」从创建起就带上：同步队列看到 localOnly 根本不会入队，正文不会离开浏览器
+        localOnly,
+        syncState: session && !localOnly ? 'pending' : 'local',
+      })
+      if (!result.ok) return result
+      activeEntryIdRef.current = result.snippet.id
+      setActiveEntryId(result.snippet.id)
       resetNewMeta()
-      storeRef.current.upsert(entry)
+      return result
     },
     [resetNewMeta],
   )
 
-  /** 打开「保存为哪种片段？」；已打开时不重复弹 */
-  const openKindDialog = useCallback((after: (() => void) | null) => {
-    if (pendingKindSaveRef.current) return
-    const request: KindSaveRequest = { after }
-    pendingKindSaveRef.current = request
-    setPendingKindSave(request)
-  }, [])
-
-  const closeKindDialog = useCallback(() => {
-    pendingKindSaveRef.current = null
-    setPendingKindSave(null)
-  }, [])
-
-  /**
-   * 新片段选完类型后入库，并把编辑器切到对应形态。
-   * 从 Prompt 改存为命令时，语言识别在入库之后补写 langId（先入库，避免等待期间再按一次保存变成第二条）。
-   */
-  const confirmKindSave = useCallback(
-    (kind: SnippetKind) => {
-      const request = pendingKindSaveRef.current
-      if (!request) return
-      pendingKindSaveRef.current = null
-      setPendingKindSave(null)
-
-      const previous = editorKindRef.current
-      if (kind === 'prompt') {
-        const nextLang: LangId = langIdRef.current === 'markdown' ? 'markdown' : 'plaintext'
-        langIdRef.current = nextLang
-        setLangId(nextLang)
-        setManualOverride(true)
-      }
-      editorKindRef.current = kind
-      setEditorKind(kind)
-
-      if (contentRef.current.trim() === '') {
-        request.after?.()
+  /** 保存成功后的播报：按去向说清楚「存在哪了」，片段库满了再说清退了谁 */
+  const announceSaved = useCallback(
+    (result: Extract<UpsertResult, { ok: true }>, created: boolean, localOnly: boolean) => {
+      const evicted = result.evicted[0]
+      if (!created) {
+        showNotice({ text: `已保存对「${result.snippet.title}」的修改`, kind: 'ok' })
         return
       }
-      commitSnapshot(kind)
-      showToast('已保存为新片段', 'ok')
-
-      if (kind === 'command' && previous !== 'command') {
-        setManualOverride(false)
-        const savedId = activeEntryIdRef.current
-        void detectLanguage(contentRef.current).then((detected) => {
-          const latest = savedId ? libraryRef.current.find((e) => e.id === savedId) : undefined
-          if (!latest || (latest.kind ?? 'command') !== 'command') return
-          if (activeEntryIdRef.current === savedId) {
-            langIdRef.current = detected
-            setLangId(detected)
-          }
-          if (latest.langId === detected) return
-          storeRef.current.upsert({
-            ...latest,
-            langId: detected,
-            syncState: sessionRef.current ? 'pending' : 'local',
-            updatedAt: Date.now(),
-          })
-        })
-      }
-      request.after?.()
+      const where = sessionRef.current && !localOnly ? '已保存在本机 · 待同步' : '已保存到本机'
+      showNotice({
+        text: evicted ? `${where}，并移除了最早的「${evicted.title}」` : where,
+        kind: 'ok',
+      })
     },
-    [commitSnapshot, showToast],
+    [showNotice],
   )
 
-  /** 「保存」按钮 / Ctrl+Cmd+S：唯一的入库入口。新片段先选类型；已有片段直接更新且不改类型。 */
+  /** 真正执行保存；返回是否写成功。「保存并继续」的后续动作只在写成功之后才执行。 */
+  const performSave = useCallback(
+    ({ localOnly, after }: { localOnly: boolean; after: (() => void) | null }): boolean => {
+      const previousId = activeEntryIdRef.current
+      const result = persistDraft(localOnly)
+      if (!result.ok) {
+        handleSaveFailure(result.reason, after !== null)
+        return false
+      }
+      setSaveFailure(null)
+      announceSaved(result, result.snippet.id !== previousId, localOnly)
+      after?.()
+      return true
+    },
+    [announceSaved, handleSaveFailure, persistDraft],
+  )
+
+  /**
+   * 保存入口（按钮 / Ctrl+Cmd+S / 保存并继续）。
+   * 已有片段直接更新；新片段按情况先问一次：登录版选去向，片段库满了告知会清退哪一条。
+   * 空内容不弹任何东西（「保存并继续」照常继续）。
+   */
+  const requestSave = useCallback(
+    (after: (() => void) | null) => {
+      if (contentRef.current.trim() === '') {
+        after?.()
+        return
+      }
+      if (restorePendingRef.current) {
+        deferredSaveRef.current = { after }
+        return
+      }
+      if (libraryRef.current.some((entry) => entry.id === activeEntryIdRef.current)) {
+        performSave({ localOnly: false, after })
+        return
+      }
+      const eviction = storeRef.current.evictionCandidate()
+      if (sessionRef.current !== null || eviction !== null) {
+        const request: SaveRequest = { after }
+        pendingSaveRef.current = request
+        setSaveLocalOnly(false)
+        setSaveRequest(request)
+        return
+      }
+      performSave({ localOnly: false, after })
+    },
+    [performSave],
+  )
+
+  const closeSaveRequest = useCallback(() => {
+    pendingSaveRef.current = null
+    setSaveRequest(null)
+  }, [])
+
+  // 会话恢复是异步的：恢复完成时要用最新的保存入口处理挂起的那一次保存
+  useEffect(() => {
+    requestSaveRef.current = requestSave
+  }, [requestSave])
+
+  const confirmSaveRequest = useCallback(() => {
+    const request = pendingSaveRef.current
+    pendingSaveRef.current = null
+    setSaveRequest(null)
+    if (!request) return
+    performSave({ localOnly: saveLocalOnly, after: request.after })
+  }, [performSave, saveLocalOnly])
+
+  /** 「保存」按钮：编辑中的片段被清空时说明原因，而不是无声无息 */
   const handleSave = useCallback(() => {
-    if (contentRef.current.trim() === '') return
-    if (pendingKindSaveRef.current) return
-    if (activeEntryIdRef.current === null) {
-      openKindDialog(null)
+    if (saveState === 'empty') {
+      if (activeEntryIdRef.current !== null) {
+        showNotice({ text: '内容为空，没有保存；已保存的片段保持不变', kind: 'info' })
+      }
       return
     }
-    commitSnapshot()
-    showToast('已保存修改到当前片段', 'ok')
-  }, [commitSnapshot, openKindDialog, showToast])
+    requestSave(null)
+  }, [saveState, showNotice, requestSave])
 
-  // Ctrl/Cmd+S 手动保存（capture 前于编辑器/浏览器默认行为，且仅在确有修改时生效）
+  // Ctrl/Cmd+S 手动保存（capture 前于编辑器/浏览器默认行为）。清空了的已有片段也响应：
+  // 这时要告诉用户「为什么没保存」，而不是按了没反应
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
         e.preventDefault()
         e.stopPropagation()
-        if (computeDirty()) handleSave()
+        const clearedEntry = activeEntryIdRef.current !== null && contentRef.current.trim() === ''
+        if (computeDirty() || contentRef.current.length > SNIPPET_MAX_CHARS || clearedEntry)
+          handleSave()
       }
     }
     window.addEventListener('keydown', onKey, true)
@@ -606,10 +821,13 @@ export default function App() {
       setActiveEntryId(id)
       resetNewMeta()
       const entryKind = entry.kind ?? 'command'
+      editorKindRef.current = entryKind
       setEditorKind(entryKind)
       setLangId(entryKind === 'prompt' && entry.langId !== 'markdown' ? 'plaintext' : entry.langId)
       setManualOverride(true)
       editorRef.current?.setDoc(entry.content)
+      setPanel(null)
+      setSaveFailure(null)
       pendingFocusRef.current = true
       navigate('/')
     },
@@ -620,34 +838,6 @@ export default function App() {
     (id: string) => guardUnsaved(() => loadEntryIntoEditor(id)),
     [guardUnsaved, loadEntryIntoEditor],
   )
-
-  const handleDeleteEntry = useCallback((id: string) => {
-    // 删除进回收站（30 天内可恢复），不再立即消失。
-    // 云端模式：store 的写透钩子会把这次删除入队，由同步引擎在服务端写墓碑
-    storeRef.current.trash(id)
-    if (activeEntryIdRef.current === id) {
-      activeEntryIdRef.current = null
-      setActiveEntryId(null)
-    }
-  }, [])
-
-  /** 详情页删除：删除后回到片段列表 */
-  const handleDeleteFromDetail = useCallback(
-    (id: string) => {
-      handleDeleteEntry(id)
-      navigate(SAVED_PATH)
-    },
-    [handleDeleteEntry],
-  )
-
-  const handleClearHistory = useCallback(() => {
-    // 清空片段库 = 全部进回收站（30 天内可恢复），不再直接抹掉内容。
-    // 仅本地条目也在本地入回收站，但不会因此被推上服务器（store 不对 localOnly 触发删除钩子）
-    storeRef.current.trashMany(libraryRef.current.map((s) => s.id))
-    activeEntryIdRef.current = null
-    setActiveEntryId(null)
-    resetNewMeta()
-  }, [resetNewMeta])
 
   /** 重新拉取服务端回收站（未登录时无事可做：本地回收站是同步读的） */
   const refreshTrash = useCallback(() => {
@@ -674,23 +864,92 @@ export default function App() {
           try {
             await session.engine.restoreFromTrash(id)
           } catch (error) {
-            showToast(error instanceof Error ? error.message : '恢复失败，请稍后重试', 'err')
+            showNotice({
+              text: error instanceof Error ? error.message : '恢复失败，请稍后重试',
+              kind: 'err',
+            })
             return
           }
           refreshTrash()
-          showToast('已恢复到片段库', 'ok')
+          showNotice({ text: '已恢复到片段库', kind: 'ok' })
         })()
         return
       }
       try {
         storeRef.current.restore(id)
       } catch (error) {
-        showToast(error instanceof Error ? error.message : '恢复失败，请稍后重试', 'err')
+        showNotice({
+          text: error instanceof Error ? error.message : '恢复失败，请稍后重试',
+          kind: 'err',
+        })
         return
       }
-      showToast('已恢复到片段库', 'ok')
+      showNotice({ text: '已恢复到片段库', kind: 'ok' })
     },
-    [refreshTrash, showToast],
+    [refreshTrash, showNotice],
+  )
+
+  /** 删除进回收站（保留期内可恢复）；返回是否真的写入。写不进去时如实告知。 */
+  const handleDeleteEntry = useCallback(
+    (id: string): boolean => {
+      const entry = libraryRef.current.find((e) => e.id === id)
+      // 云端模式：store 的写透钩子会把这次删除入队，由同步引擎在服务端写墓碑
+      if (!storeRef.current.trash(id)) {
+        showNotice({ text: '本机存储空间不足，没能移入回收站', kind: 'err', sticky: true })
+        return false
+      }
+      if (activeEntryIdRef.current === id) {
+        activeEntryIdRef.current = null
+        setActiveEntryId(null)
+        resetNewMeta()
+      }
+      if (entry) {
+        showNotice({
+          text: `已把「${entry.title}」移入回收站`,
+          kind: 'info',
+          actions: [
+            { label: '撤销', onClick: () => handleRestoreFromTrash(id) },
+            { label: '查看回收站', onClick: () => navigate(TRASH_PATH) },
+          ],
+        })
+      }
+      return true
+    },
+    [handleRestoreFromTrash, resetNewMeta, showNotice],
+  )
+
+  /** 详情页删除：删除后回到片段列表 */
+  const handleDeleteFromDetail = useCallback(
+    (id: string) => {
+      if (handleDeleteEntry(id)) navigate(SAVED_PATH)
+    },
+    [handleDeleteEntry],
+  )
+
+  /** 清空片段库：只移入打开确认框时列入的条目。 */
+  const handleClearHistory = useCallback(
+    (confirmedIds: readonly string[]) => {
+      const confirmed = new Set(confirmedIds)
+      const ids = libraryRef.current
+        .filter((entry) => confirmed.has(entry.id))
+        .map((entry) => entry.id)
+      if (ids.length === 0) return
+      if (!storeRef.current.trashMany(ids)) {
+        showNotice({ text: '本机存储空间不足，片段库没有被清空', kind: 'err', sticky: true })
+        return
+      }
+      if (activeEntryIdRef.current !== null && ids.includes(activeEntryIdRef.current)) {
+        activeEntryIdRef.current = null
+        setActiveEntryId(null)
+        resetNewMeta()
+      }
+      showNotice({
+        text: `已把 ${ids.length} 条片段移入回收站`,
+        kind: 'info',
+        actions: [{ label: '查看回收站', onClick: () => navigate(TRASH_PATH) }],
+      })
+    },
+    [resetNewMeta, showNotice],
   )
 
   /** 彻底删除：不可恢复，云端要求服务端立即物理删除 */
@@ -702,16 +961,19 @@ export default function App() {
           try {
             await session.engine.purgeFromTrash(id)
           } catch (error) {
-            showToast(error instanceof Error ? error.message : '彻底删除失败，请稍后重试', 'err')
+            showNotice({
+              text: error instanceof Error ? error.message : '彻底删除失败，请稍后重试',
+              kind: 'err',
+            })
             return
           }
         }
         storeRef.current.purge(id)
         refreshTrash()
-        showToast('已彻底删除', 'ok')
+        showNotice({ text: '已彻底删除', kind: 'ok' })
       })()
     },
-    [refreshTrash, showToast],
+    [refreshTrash, showNotice],
   )
 
   const handleEmptyTrash = useCallback(() => {
@@ -721,15 +983,18 @@ export default function App() {
         try {
           await session.engine.emptyTrashRemote()
         } catch (error) {
-          showToast(error instanceof Error ? error.message : '清空失败，请稍后重试', 'err')
+          showNotice({
+            text: error instanceof Error ? error.message : '清空失败，请稍后重试',
+            kind: 'err',
+          })
           return
         }
       }
       storeRef.current.emptyTrash()
       refreshTrash()
-      showToast('回收站已清空', 'ok')
+      showNotice({ text: '回收站已清空', kind: 'ok' })
     })()
-  }, [refreshTrash, showToast])
+  }, [refreshTrash, showNotice])
 
   // 进入回收站页面：登录模式下拉取服务端墓碑（本地模式直接读 store，不发请求）
   useEffect(() => {
@@ -749,60 +1014,104 @@ export default function App() {
     refreshTrash()
   }, [cloudUser, syncStatus.state, refreshTrash])
 
-  const handleNewPaste = useCallback(() => {
-    guardUnsaved(() => {
-      setEditorKind('command')
-      // 从 prompt 形态切回：解除手动覆盖，语言识别重新接管（内容为空时归位纯文本）
-      setManualOverride(false)
-      setLangId((prev) => (prev === 'markdown' ? 'plaintext' : prev))
-      activeEntryIdRef.current = null
-      setActiveEntryId(null)
-      resetNewMeta()
-      editorRef.current?.setDoc('')
-      pendingFocusRef.current = true
-      navigate('/')
-    })
-  }, [guardUnsaved, resetNewMeta])
+  /** 新建命令 / 新建 Prompt：共用一个入口，清空正文并开始一条新片段（有未保存修改先确认） */
+  const startNew = useCallback(
+    (kind: SnippetKind) => {
+      guardUnsaved(() => {
+        activeEntryIdRef.current = null
+        setActiveEntryId(null)
+        resetNewMeta()
+        editorKindRef.current = kind
+        setEditorKind(kind)
+        if (kind === 'prompt') {
+          langIdRef.current = 'markdown'
+          setLangId('markdown')
+          setManualOverride(true)
+        } else {
+          // 命令形态：解除手动覆盖，语言识别重新接管（内容为空时归位纯文本）
+          setManualOverride(false)
+          setLangId((prev) => (prev === 'markdown' ? 'plaintext' : prev))
+        }
+        editorRef.current?.setDoc('')
+        setPanel(null)
+        setSaveFailure(null)
+        pendingFocusRef.current = true
+        navigate('/')
+      })
+    },
+    [guardUnsaved, resetNewMeta],
+  )
 
-  /** 新建 Prompt：编辑器切到 prompt 形态（软换行 + {{变量}} 占位符），不识别语言 */
-  const handleNewPrompt = useCallback(() => {
-    guardUnsaved(() => {
-      activeEntryIdRef.current = null
-      setActiveEntryId(null)
-      resetNewMeta()
-      setEditorKind('prompt')
+  /**
+   * 草稿阶段切换类型：正文原样保留，只换编辑器形态
+   * （命令 ↔ Prompt 的差别是折行与占位符规则，不是内容）。
+   */
+  const switchDraftKind = useCallback((kind: SnippetKind) => {
+    if (editorKindRef.current === kind) return
+    editorKindRef.current = kind
+    setEditorKind(kind)
+    if (kind === 'prompt') {
+      langIdRef.current = 'markdown'
       setLangId('markdown')
       setManualOverride(true)
-      editorRef.current?.setDoc('')
-      pendingFocusRef.current = true
-      navigate('/')
-    })
-  }, [guardUnsaved, resetNewMeta])
+    } else {
+      // 识别 effect 依赖 manualOverride：这里从 true 变回 false，识别立刻重新接管
+      setManualOverride(false)
+    }
+  }, [])
 
-  /** 未保存确认对话框的三个去向 */
+  /** 未保存确认对话框的三个去向：保存并继续 / 放弃修改 / 继续编辑 */
+  /** 继续编辑：回到编辑器（对话框可能是在片段库里点「在编辑器中打开」时弹出的） */
+  const continueEditing = useCallback(() => {
+    setPendingNav(null)
+    if (route.view === 'editor') return
+    pendingFocusRef.current = true
+    navigate('/')
+  }, [route.view])
   const closePendingNav = useCallback(() => setPendingNav(null), [])
   const confirmSaveAndContinue = useCallback(() => {
     const run = pendingNav
     setPendingNav(null)
     if (!run) return
-    if (contentRef.current.trim() === '') {
-      run()
-      return
-    }
-    // 新片段要先选类型，选完再离开；取消对话框则留在原地
-    if (activeEntryIdRef.current === null) {
-      openKindDialog(run)
-      return
-    }
-    commitSnapshot()
-    showToast('已保存修改到当前片段', 'ok')
-    run()
-  }, [pendingNav, commitSnapshot, openKindDialog, showToast])
+    // 写成功才会执行 run（载入另一条 / 新建）；写失败留在编辑器里处理
+    requestSave(run)
+  }, [pendingNav, requestSave])
   const confirmDiscard = useCallback(() => {
     const run = pendingNav
     setPendingNav(null)
     run?.()
   }, [pendingNav])
+
+  /** 清空编辑器是显式的「开始新片段」：两步确认后解除与当前片段的关联 */
+  const requestClear = useCallback(() => setClearConfirm(true), [])
+  const confirmClear = useCallback(() => {
+    setClearConfirm(false)
+    editorRef.current?.setDoc('')
+    activeEntryIdRef.current = null
+    setActiveEntryId(null)
+    resetNewMeta()
+    setSaveFailure(null)
+    setFillCopy({ state: 'idle' })
+    pendingFocusRef.current = true
+    showNotice({ text: '已清空编辑器', kind: 'info' })
+  }, [resetNewMeta, showNotice])
+
+  /** 正文被清空后的「改为新建片段」：解除与已保存片段的关联，编辑器从此是新片段 */
+  const detachEntry = useCallback(() => {
+    activeEntryIdRef.current = null
+    setActiveEntryId(null)
+    resetNewMeta()
+    setSaveFailure(null)
+    focusEditor()
+  }, [focusEditor, resetNewMeta])
+
+  /** 把已保存片段的内容放回编辑器（正文被清空时的「恢复」） */
+  const restoreSavedContent = useCallback(() => {
+    const entry = libraryRef.current.find((e) => e.id === activeEntryIdRef.current)
+    if (!entry) return
+    editorRef.current?.setDoc(entry.content)
+    pendingFocusRef.current = true
+  }, [])
 
   const handleTogglePin = useCallback((id: string) => {
     const entry = libraryRef.current.find((e) => e.id === id)
@@ -810,38 +1119,34 @@ export default function App() {
     storeRef.current.upsert({
       ...entry,
       pinned: !entry.pinned,
-      syncState: sessionRef.current ? 'pending' : 'local',
+      syncState: sessionRef.current && !entry.localOnly ? 'pending' : 'local',
     })
   }, [])
 
-  /** 「不同步」开关（§7.4）：已同步条目先向服务端发一次删除再转本地 */
-  const handleToggleLocalOnly = useCallback((id: string) => {
-    const entry = libraryRef.current.find((e) => e.id === id)
-    if (!entry) return
-    const session = sessionRef.current
-    const now = Date.now()
-    if (entry.localOnly) {
-      // 解除不同步：转为待同步条目（钩子会入队推送）
-      storeRef.current.upsert({
+  /** 先保存去向，再删除已同步的服务器副本。 */
+  const handleToggleLocalOnly = useCallback(
+    (id: string) => {
+      const entry = libraryRef.current.find((e) => e.id === id)
+      const session = sessionRef.current
+      if (!entry || !session) return
+      const localOnly = !entry.localOnly
+      const result = storeRef.current.upsert({
         ...entry,
-        localOnly: false,
-        syncState: 'pending',
-        updatedAt: now,
+        localOnly,
+        syncState: localOnly ? 'local' : 'pending',
+        updatedAt: Date.now(),
       })
-      return
-    }
-    if (session && entry.syncState === 'synced') {
-      session.engine.enqueueDelete(entry.id)
-      void session.engine.flush()
-    }
-    storeRef.current.upsert({
-      ...entry,
-      localOnly: true,
-      syncState: 'local',
-      deletedAt: null,
-      updatedAt: now,
-    })
-  }, [])
+      if (!result.ok) {
+        showNotice({ text: '未能更改保存去向，本机存储写入失败', kind: 'err', sticky: true })
+        return
+      }
+      if (localOnly && entry.syncState === 'synced') {
+        session.engine.enqueueDelete(entry.id)
+        void session.engine.flush()
+      }
+    },
+    [showNotice],
+  )
 
   /** 编辑已有片段的标题（立即入库，与标签同策略）：留空 = 恢复自动标题（取内容首行） */
   const handleTitleChange = useCallback((id: string, rawTitle: string) => {
@@ -852,7 +1157,7 @@ export default function App() {
     storeRef.current.upsert({
       ...entry,
       title,
-      syncState: sessionRef.current ? 'pending' : 'local',
+      syncState: (sessionRef.current && !entry.localOnly ? 'pending' : 'local') as SnippetSyncState,
       updatedAt: Date.now(),
     })
   }, [])
@@ -865,7 +1170,7 @@ export default function App() {
     if (note === (entry.note ?? '')) return
     const next: Snippet = {
       ...entry,
-      syncState: sessionRef.current ? 'pending' : 'local',
+      syncState: (sessionRef.current && !entry.localOnly ? 'pending' : 'local') as SnippetSyncState,
       updatedAt: Date.now(),
     }
     if (note === '') delete next.note
@@ -876,20 +1181,12 @@ export default function App() {
   const handleTagsChange = useCallback((id: string, tags: string[]) => {
     const entry = libraryRef.current.find((e) => e.id === id)
     if (!entry) return
-    // 与服务端 schema（tags ≤ 20 个、单个 ≤ 64 字符）对齐：超限的标签若原样入队，
-    // sync 会整批 400 且无限重试，堵死后续所有同步
-    const sanitized = [
-      ...new Set(
-        tags
-          .map((t) => t.trim())
-          .filter((t) => t !== '')
-          .map((t) => (t.length > MAX_TAG_CHARS ? t.slice(0, MAX_TAG_CHARS) : t)),
-      ),
-    ].slice(0, MAX_TAGS_PER_SNIPPET)
+    const sanitized = sanitizeTags(tags)
+    if (sanitized.join('\u0000') === (entry.tags ?? []).join('\u0000')) return
     storeRef.current.upsert({
       ...entry,
       tags: sanitized,
-      syncState: sessionRef.current ? 'pending' : 'local',
+      syncState: (sessionRef.current && !entry.localOnly ? 'pending' : 'local') as SnippetSyncState,
       updatedAt: Date.now(),
     })
   }, [])
@@ -900,17 +1197,19 @@ export default function App() {
     storeRef.current.upsert({
       ...entry,
       collectionId,
-      syncState: sessionRef.current ? 'pending' : 'local',
+      syncState: (sessionRef.current && !entry.localOnly ? 'pending' : 'local') as SnippetSyncState,
       updatedAt: Date.now(),
     })
   }, [])
 
-  /** 改已保存片段的类型（详情页 / 编辑条目栏）。正在编辑的那条同时切换编辑器形态。 */
+  /** 改已保存片段的类型（详情页 / 属性面板）。正在编辑的那条同时切换编辑器形态。 */
   const handleKindChange = useCallback((id: string, kind: SnippetKind) => {
     const entry = libraryRef.current.find((e) => e.id === id)
     if (!entry || (entry.kind ?? 'command') === kind) return
     const now = Date.now()
-    const syncState = sessionRef.current ? 'pending' : ('local' as const)
+    const syncState = (
+      sessionRef.current && !entry.localOnly ? 'pending' : 'local'
+    ) as SnippetSyncState
     const editing = activeEntryIdRef.current === id
 
     if (kind === 'prompt') {
@@ -943,7 +1242,9 @@ export default function App() {
       storeRef.current.upsert({
         ...latest,
         langId: detected,
-        syncState: sessionRef.current ? 'pending' : 'local',
+        syncState: (sessionRef.current && !latest.localOnly
+          ? 'pending'
+          : 'local') as SnippetSyncState,
         updatedAt: Date.now(),
       })
     })
@@ -964,20 +1265,12 @@ export default function App() {
       createdAt: new Date(s.createdAt).toISOString(),
       updatedAt: new Date(s.updatedAt).toISOString(),
     }))
-    const blob = new Blob(
-      [JSON.stringify({ exportedAt: new Date().toISOString(), snippets: data }, null, 2)],
-      {
-        type: 'application/json',
-      },
+    downloadText(
+      JSON.stringify({ exportedAt: new Date().toISOString(), snippets: data }, null, 2),
+      `vimpaste-export-${new Date().toISOString().slice(0, 10)}.json`,
     )
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `vimpaste-export-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(url)
-    showToast('已导出 JSON 文件', 'ok')
-  }, [showToast])
+    showNotice({ text: '已导出 JSON 文件', kind: 'ok' })
+  }, [showNotice])
 
   // —— 收藏夹管理（云端模式；运行时动态 import 云模块）——
   // 这些回调不再自己 catch + toast：收藏夹的写操作全部发生在对话框里，
@@ -1045,17 +1338,18 @@ export default function App() {
       setCloudSession(session)
       setCloudUser(session.user)
       setSyncStatus(session.engine.currentStatus())
-      setStore(session.store)
+      bindStore(session.store)
       setCollections(nextCollections)
       // 换账号登录：上一个账号的回收站绝不能留在界面上
       setServerTrash(null)
       setTrashError(null)
     },
-    [],
+    [bindStore],
   )
 
   const handleLogout = useCallback(async () => {
     if (import.meta.env.VITE_CLOUD_ENABLED !== 'true') return
+    const { localStoreAfterLogout } = await import('./cloud/session')
     const session = sessionRef.current
     sessionRef.current = null
     setCloudSession(null)
@@ -1066,69 +1360,126 @@ export default function App() {
     // 服务端回收站列表属于上一个账号，登出即清掉
     setServerTrash(null)
     setTrashError(null)
+    bindStore(localStoreAfterLogout())
     if (session) await session.destroy()
-    const { localStoreAfterLogout } = await import('./cloud/session')
-    setStore(localStoreAfterLogout())
-  }, [])
+  }, [bindStore])
 
   const handleRetrySync = useCallback(() => {
     sessionRef.current?.engine.retryNow()
   }, [])
 
-  const showCopyFeedback = useCallback((feedback: CopyFeedback) => {
-    window.clearTimeout(copyTimer.current)
-    setCopyFeedback(feedback)
-    copyTimer.current = window.setTimeout(() => setCopyFeedback(null), COPY_FEEDBACK_MS)
-  }, [])
+  // 反馈条上的「重试」要再调一次复制本身：回调不该在定义里引用自己，用 ref 转发
+  const copyAllRef = useRef<() => void>(() => {})
+  const copyEntryRef = useRef<(entry: Snippet) => void>(() => {})
 
+  /** 全选正文并把焦点交给编辑器：剪贴板不可用时的手动复制路径 */
+  const selectAllForManualCopy = useCallback(() => {
+    const view = editorRef.current?.view
+    if (!view) return
+    view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } })
+    view.focus()
+    showNotice({ text: '已全选正文，按 Ctrl/Cmd+C 复制', kind: 'info' })
+  }, [showNotice])
+
+  /** 复制全部。按钮文字与读屏播报由同一个实际结果驱动：没写进剪贴板就不会说「已复制」。 */
   const handleCopy = useCallback(async () => {
-    // 手动保存模型：复制不再入库，只提示字符数与未保存状态
-    const channel = await copyText(content)
-    const note = `${content.length} 字符${dirty ? ' · 尚未保存' : ''}`
-    if (channel === 'clipboard') showCopyFeedback({ kind: 'ok', text: '已复制到剪贴板', note })
-    else if (channel === 'fallback')
-      showCopyFeedback({ kind: 'ok', text: '已复制（降级方式）', note })
-    else
-      showCopyFeedback({
+    const text = contentRef.current
+    const channel = await copyText(text)
+    window.clearTimeout(copyTimer.current)
+    if (channel === 'failed') {
+      setCopyFeedback('err')
+      showNotice({
+        text: '复制失败，内容没有写入剪贴板',
         kind: 'err',
-        text: '复制失败，请手动全选后按 Ctrl/Cmd+C',
-        note: '',
+        sticky: true,
+        actions: [
+          { label: '重试', onClick: () => copyAllRef.current() },
+          { label: '全选正文', onClick: selectAllForManualCopy },
+        ],
       })
-  }, [content, dirty, showCopyFeedback])
+      return
+    }
+    setCopyFeedback('ok')
+    copyTimer.current = window.setTimeout(() => setCopyFeedback(null), COPY_FEEDBACK_MS)
+    const active = libraryRef.current.find((e) => e.id === activeEntryIdRef.current)
+    // 命令里还有没替换的占位符：照样复制原文，但就地说明还剩几处
+    const remaining = editorKindRef.current === 'command' ? placeholderCount : 0
+    showNotice({
+      text: '已复制全部内容',
+      kind: 'ok',
+      note: `${text.length} 字符${!active || active.content !== text ? ' · 尚未保存' : ''}${
+        remaining > 0 ? ` · 还有 ${remaining} 处占位符` : ''
+      }`,
+    })
+  }, [placeholderCount, selectAllForManualCopy, showNotice])
 
-  /** 从详情页复制该条目的已保存内容 */
+  /** 从详情页复制该条目的已保存内容（结果同样以实际写入为准） */
   const handleCopyEntry = useCallback(
     async (entry: Snippet) => {
       const channel = await copyText(entry.content)
       if (channel === 'failed') {
-        showToast('复制失败，请手动全选后按 Ctrl/Cmd+C', 'err')
+        showNotice({
+          text: `复制「${entry.title}」失败，内容没有写入剪贴板`,
+          kind: 'err',
+          sticky: true,
+          actions: [{ label: '重试', onClick: () => copyEntryRef.current(entry) }],
+        })
         return
       }
-      showToast(`已复制「${entry.title}」（${entry.content.length} 字符）`, 'ok')
+      showNotice({
+        text: `已复制「${entry.title}」`,
+        kind: 'ok',
+        note: `${entry.content.length} 字符`,
+      })
     },
-    [showToast],
+    [showNotice],
   )
+  useEffect(() => {
+    copyAllRef.current = () => void handleCopy()
+    copyEntryRef.current = (entry) => void handleCopyEntry(entry)
+  }, [handleCopy, handleCopyEntry])
 
-  /** 填充并复制（§8 Phase 6）：只影响复制内容，原文不动；记住本次填的值（仅本地）。
-   *  未保存的新 Prompt 也可填充（以编辑器当前内容为准，记忆挂在空 id 下） */
+  /**
+   * 填充并复制：只影响复制出去的内容，模板原文不动。
+   * 失败时已填的值原样保留（它们在表单状态里），并提供重试与可选中的结果文本；
+   * 变量记忆只在复制成功、且用户打开了「记住填写的值」时才写入本机。
+   */
   const handleFillAndCopy = useCallback(async () => {
     const text = contentRef.current
     if (editorKindRef.current !== 'prompt' || text.trim() === '') return
-    rememberVarValues(activeEntryIdRef.current ?? '', varValues)
-    const filled = fillPromptTemplate(text, varValues)
+    const values = varValuesRef.current
+    const filled = fillPromptTemplate(text, values)
     const channel = await copyText(filled)
     if (channel === 'failed') {
-      showCopyFeedback({ kind: 'err', text: '复制失败，请手动全选后按 Ctrl/Cmd+C', note: '' })
+      setFillCopy({ state: 'err', text: filled })
       return
     }
-    showToast(`已按变量填充并复制（${filled.length} 字符）`, 'ok')
-  }, [varValues, showCopyFeedback, showToast])
+    if (rememberVarsRef.current) {
+      rememberVarValues(activeEntryIdRef.current ?? '', values)
+      setHasVarMemory(true)
+    }
+    setFillCopy({ state: 'ok' })
+    window.setTimeout(
+      () => setFillCopy((prev) => (prev.state === 'ok' ? { state: 'idle' } : prev)),
+      COPY_FEEDBACK_MS,
+    )
+    showNotice({ text: '已复制填充后的内容', kind: 'ok', note: `${filled.length} 字符` })
+  }, [showNotice])
 
   const handleVarChange = useCallback((name: string, value: string) => {
     setVarValues((prev) => ({ ...prev, [name]: value }))
   }, [])
 
-  // 活动条目切换时恢复该条目各变量的上次填写值（仅本地记忆）。
+  const handleRememberChange = useCallback((remember: boolean) => {
+    setRememberVars(remember)
+    // 关掉即忘掉：记住的值只在这台设备上，关掉开关就不该再留着
+    if (!remember) {
+      clearVarValues()
+      setHasVarMemory(false)
+    }
+  }, [])
+
+  // 活动条目切换时恢复该条目各变量的上次填写值（仅本地记忆，默认关闭）。
   // 渲染期重置模式：只跟随 entry.id（内容变化不重置，避免清掉正在输入的值）
   const [varEntryId, setVarEntryId] = useState<string | null>(activeEntry?.id ?? null)
   if (varEntryId !== (activeEntry?.id ?? null)) {
@@ -1139,27 +1490,45 @@ export default function App() {
     setVarValues(lastVarValues(entry?.id ?? '', names))
   }
 
-  const handleClear = useCallback(() => {
-    if (content !== '' && !clearArmed) {
-      setClearArmed(true)
-      window.clearTimeout(clearTimer.current)
-      clearTimer.current = window.setTimeout(() => setClearArmed(false), CLEAR_ARM_MS)
-      return
+  /** 空态里的「粘贴内容」：读剪贴板放进正文；读不到就把焦点交回正文，让用户用系统粘贴 */
+  const pasteFromClipboard = useCallback(async () => {
+    const view = editorRef.current?.view
+    if (!view) return
+    try {
+      const text = await navigator.clipboard.readText()
+      if (!text) {
+        focusEditor()
+        showNotice({ text: '剪贴板是空的', kind: 'info' })
+        return
+      }
+      const range = view.state.selection.main
+      view.dispatch({
+        changes: { from: range.from, to: range.to, insert: text },
+        selection: { anchor: range.from + text.length },
+        scrollIntoView: true,
+        userEvent: 'input.paste',
+      })
+      focusEditor()
+    } catch {
+      view.focus()
+      showNotice({
+        text: isDesktopRef.current
+          ? '无法读取剪贴板，请按 Ctrl/Cmd+V 粘贴'
+          : '无法读取剪贴板，请长按正文，在系统菜单里选择「粘贴」',
+        kind: 'err',
+      })
     }
-    editorRef.current?.setDoc('')
-    setClearArmed(false)
-    showToast('已清空', 'info')
-  }, [content, clearArmed, showToast])
+  }, [focusEditor, showNotice])
 
   const jump = useCallback((dir: 1 | -1) => {
     const api = editorRef.current
     if (api) jumpToPlaceholder(api.view, dir)
   }, [])
 
-  const filteredByCollection =
-    activeCollectionId === null
-      ? library
-      : library.filter((s) => s.collectionId === activeCollectionId)
+  const togglePanel = useCallback((which: EditorPanel) => {
+    setPanel((prev) => (prev === which ? null : which))
+  }, [])
+  const closePanel = useCallback(() => setPanel(null), [])
 
   // 收藏夹计数按全集算（不随当前筛选变化）：面板上的数字必须是「里面有多少条」
   const collectionCounts = useMemo(() => countByCollection(library), [library])
@@ -1180,250 +1549,605 @@ export default function App() {
   // 保留天数取服务端配置（自托管可改 TOMBSTONE_RETENTION_DAYS），未登录用同一个默认值
   const trashRetentionDays = serverTrash?.retentionDays ?? TRASH_RETENTION_DAYS
 
-  const cloudStatusView: CloudStatusView | undefined =
-    import.meta.env.VITE_CLOUD_ENABLED === 'true'
+  // 导航上的账号入口：全库同步情况收进它的菜单，不和「当前这一条」的保存状态混在一起
+  const accountNav = useMemo<AccountNavState | null>(
+    () =>
+      cloudBuild
+        ? {
+            loggedIn,
+            email: cloudUser?.email ?? null,
+            syncing: syncStatus.state === 'syncing',
+            syncSummary: loggedIn
+              ? syncStatus.state === 'paused'
+                ? '同步暂停，等待重试'
+                : syncStatus.state === 'syncing'
+                  ? '正在同步…'
+                  : syncStatus.lastSyncAt
+                    ? `上次同步 ${formatRelativeTime(syncStatus.lastSyncAt)}`
+                    : '还没同步过'
+              : '未登录，内容只留在这台设备',
+            onOpenAccount: () => setAccountOpen(true),
+            onRetrySync: handleRetrySync,
+          }
+        : null,
+    [cloudBuild, loggedIn, cloudUser, syncStatus, handleRetrySync],
+  )
+
+  // —— 上下文栏里的身份与状态（编辑身份只在这里出现一次）——
+  const editingExisting = activeEntry !== null
+  const contextTitle = editingExisting
+    ? activeEntry.title
+    : editorKind === 'prompt'
+      ? '新建 Prompt'
+      : '新建命令'
+  const contextState: { text: string; tone: string; title?: string } | null = (() => {
+    if (saveState === 'too-long') {
+      return {
+        text: '超过保存上限',
+        tone: 'danger',
+        title: `内容超过单条上限 ${SNIPPET_MAX_CHARS.toLocaleString('en-US')} 字符，无法保存到片段库`,
+      }
+    }
+    if (saveState === 'empty') {
+      return editingExisting
+        ? { text: '内容已清空', tone: 'draft', title: '编辑器是空的；已保存的片段不受影响' }
+        : null
+    }
+    if (saveState === 'unsaved') {
+      return editingExisting
+        ? { text: '有未保存的修改', tone: 'dirty' }
+        : { text: '未保存', tone: 'dirty' }
+    }
+    return loggedIn && entrySync
       ? {
-          loggedIn: cloudUser !== null,
-          syncing: syncStatus.state === 'syncing',
-          paused: syncStatus.state === 'paused',
-          lastSyncLabel:
-            syncStatus.lastSyncAt === null ? null : formatRelativeTime(syncStatus.lastSyncAt),
+          text: `已保存 · ${entrySync}`,
+          tone: entrySync === '同步失败' ? 'danger' : entrySync === '已同步' ? 'clean' : 'pending',
         }
-      : undefined
+      : { text: '已保存', tone: 'clean' }
+  })()
 
-  const isPrompt = editorKind === 'prompt'
-  // 变量填充条跟随编辑器当前内容（不要求先保存）：prompt 形态下输入 {{变量}} 即出现
-  const promptVarNames = useMemo(
-    () => (isPrompt ? parsePromptVariables(content) : []),
-    [isPrompt, content],
+  const saveLabel = saveState === 'saved' ? '已保存' : editingExisting ? '保存修改' : '保存到片段库'
+  const saveActionName = editingExisting ? `保存修改到「${activeEntry.title}」` : '保存到片段库'
+  // 无障碍名称与可见文案同源；已保存态说明「已入库」，超限态说明「存不了」
+  const saveAccessibleName =
+    saveState === 'saved'
+      ? '当前内容已保存到片段库'
+      : saveState === 'too-long'
+        ? `${saveActionName}（内容超过单条上限，无法保存）`
+        : saveActionName
+  const saveTip =
+    saveState === 'saved'
+      ? '当前内容已保存到片段库（无修改时不可点）'
+      : saveState === 'too-long'
+        ? '内容超过单条上限，无法保存到片段库；可以先复制或下载'
+        : `${saveActionName}（Ctrl/Cmd+S）`
+  const copyLabel =
+    copyFeedback === 'ok' ? '已复制' : copyFeedback === 'err' ? '复制失败，重试' : '复制全部'
+
+  const privacyLabel = loggedIn ? null : PRIVACY_LOCAL
+  const eviction = editingExisting ? null : store.evictionCandidate()
+  const filledVars = promptVarNames.filter((n) => (varValues[n] ?? '').trim() !== '').length
+  // 导航上常驻的隐私说明：匿名版 / 未登录都说清楚「内容只在这台设备」
+  const navPrivacyLabel = cloudBuild && !loggedIn ? '未登录 · 仅本机' : PRIVACY_LOCAL
+
+  const editorPanel = (framed: boolean) =>
+    activePanel === 'props' ? (
+      <PropertiesPanel
+        key={editingExisting ? activeEntry.id : 'draft'}
+        framed={framed}
+        kind={editorKind}
+        onKindChange={(kind) =>
+          editingExisting ? handleKindChange(activeEntry.id, kind) : switchDraftKind(kind)
+        }
+        title={editingExisting ? activeEntry.title : newTitle}
+        onTitleLive={editingExisting ? undefined : handleNewTitleChange}
+        onTitleCommit={
+          editingExisting ? (title) => handleTitleChange(activeEntry.id, title) : undefined
+        }
+        note={editingExisting ? (activeEntry.note ?? '') : newNote}
+        onNoteLive={editingExisting ? undefined : handleNewNoteChange}
+        onNoteCommit={
+          editingExisting ? (note) => handleNoteChange(activeEntry.id, note) : undefined
+        }
+        tags={editingExisting ? (activeEntry.tags ?? []).join(', ') : newTags}
+        onTagsLive={editingExisting ? undefined : handleNewTagsChange}
+        onTagsCommit={
+          editingExisting
+            ? (tags) => handleTagsChange(activeEntry.id, tags.split(/[,，]/))
+            : undefined
+        }
+        collections={loggedIn ? collections : []}
+        collectionId={
+          editingExisting
+            ? (activeEntry.collectionId ?? null)
+            : newCollectionId === 'auto'
+              ? defaultCollectionId(collections)
+              : newCollectionId
+        }
+        onCollectionChange={
+          editingExisting
+            ? (collectionId) => handleCollectionChange(activeEntry.id, collectionId)
+            : handleNewCollectionChange
+        }
+        createdAt={activeEntry?.createdAt}
+        updatedAt={activeEntry?.updatedAt}
+        langId={editorKind === 'command' ? langId : undefined}
+        manualLanguage={manualOverride}
+        onLanguageChange={handleLanguageChange}
+        onLanguageAuto={() => setManualOverride(false)}
+        contentChars={content.length}
+        overLimit={overLimit}
+        evictionTitle={eviction?.title ?? null}
+        onClose={closePanel}
+      />
+    ) : (
+      <VariablesPanel
+        framed={framed}
+        template={content}
+        names={promptVarNames}
+        values={varValues}
+        onChange={handleVarChange}
+        fillState={fillCopy}
+        onFillAndCopy={() => void handleFillAndCopy()}
+        onCopyTemplate={() => void handleCopy()}
+        remember={rememberVars}
+        onRememberChange={handleRememberChange}
+        hasMemory={hasVarMemory}
+        onClearMemory={() => {
+          clearVarValues()
+          setHasVarMemory(false)
+        }}
+        onClose={closePanel}
+        firstFieldRef={firstVarFieldRef}
+      />
+    )
+
+  const languageSelect = (
+    <select
+      className="select bare"
+      aria-label="语言"
+      value={langId}
+      onChange={(e) => handleLanguageChange(e.target.value as LangId)}
+    >
+      {(isPrompt
+        ? LANGUAGES.filter((l) => l.id === 'plaintext' || l.id === 'markdown')
+        : LANGUAGES
+      ).map((l) => (
+        <option key={l.id} value={l.id}>
+          {l.label}
+        </option>
+      ))}
+    </select>
   )
 
-  const detailEntry =
-    route.view === 'detail' ? (library.find((e) => e.id === route.id) ?? null) : null
+  const placeholderNav = (compact: boolean) =>
+    placeholderCount > 0 ? (
+      <span className={`ph-nav${compact ? ' compact' : ''}`} role="group" aria-label="占位符导航">
+        <button
+          type="button"
+          className="btn ghost icon"
+          aria-label="上一个占位符"
+          title="上一个占位符（Vim：[v）"
+          onClick={() => jump(-1)}
+        >
+          <IconChevronLeft size={14} />
+        </button>
+        <span className="ph-count" title="待替换占位符数量">
+          {placeholderCount}
+          <span className="ph-count-word"> 个待替换</span>
+        </span>
+        <button
+          type="button"
+          className="btn ghost icon"
+          aria-label="下一个占位符"
+          title="下一个占位符（Vim：]v）"
+          onClick={() => jump(1)}
+        >
+          <IconChevronRight size={14} />
+        </button>
+      </span>
+    ) : null
 
-  const savedPage = (
-    <SavedPage
-      entries={filteredByCollection}
-      activeId={activeEntryId}
-      onBack={() => navigate('/')}
-      onOpenDetail={(id) => navigate(`${SAVED_PATH}/${encodeURIComponent(id)}`)}
-      onOpenInEditor={handleOpenEntry}
-      onNewPaste={handleNewPaste}
-      onNewPrompt={handleNewPrompt}
-      onDeleteEntry={handleDeleteEntry}
-      onClearAll={handleClearHistory}
-      onTogglePin={handleTogglePin}
-      onExport={handleExport}
-      kindFilter={kindFilter}
-      onKindFilterChange={setKindFilter}
-      cloudMode={cloudUser !== null}
-      collections={collections}
-      activeCollectionId={activeCollectionId}
-      onSelectCollection={setActiveCollectionId}
-      collectionCounts={collectionCounts}
-      totalCount={library.length}
-      onCreateCollection={handleCreateCollection}
-      onUpdateCollection={handleUpdateCollection}
-      onDeleteCollection={handleDeleteCollection}
-      onMoveCollection={handleMoveCollection}
-      onMoveEntry={handleCollectionChange}
-      onOpenTrash={() => navigate(TRASH_PATH)}
-      trashCount={trashEntries.length}
-    />
-  )
+  /** 窄屏上下文行「⋯」里的入口：属性、变量、折行、清空（保存与复制在底部动作条） */
+  const mobileMenu: MenuEntry[] = [
+    { type: 'item', label: '属性', onSelect: () => setPanel('props') },
+    ...(isPrompt && promptVarNames.length > 0
+      ? [{ type: 'item' as const, label: '填充变量', onSelect: () => setPanel('vars') }]
+      : []),
+    ...(isPrompt
+      ? [{ type: 'item' as const, label: '复制原模板', onSelect: () => void handleCopy() }]
+      : [
+          {
+            type: 'checkbox' as const,
+            label: '自动折行',
+            checked: lineWrap,
+            onSelect: () => setLineWrap((prev) => !prev),
+          },
+        ]),
+    { type: 'separator' },
+    {
+      type: 'item',
+      label: '清空编辑器',
+      onSelect: requestClear,
+      danger: content.trim() !== '',
+    },
+  ]
 
   return (
-    <div className="app">
-      {/*
-        编辑器常驻挂载（切到片段库/详情页时仅隐藏），保住 CodeMirror 的
-        光标、撤销历史与滚动位置；「保存到片段库」只在编辑器视图有意义。
-      */}
-      <div className="editor-view" hidden={route.view !== 'editor'}>
-        <Toolbar
-          langId={langId}
-          langAuto={!manualOverride}
-          manualOverride={manualOverride}
-          onLanguageChange={handleLanguageChange}
-          promptMode={isPrompt}
-          theme={theme}
-          onThemeChange={handleThemeChange}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenSaved={() => navigate(SAVED_PATH)}
-          savedCount={library.length}
-          saveState={content.trim() === '' ? 'empty' : dirty ? 'dirty' : 'saved'}
-          saveTarget={activeEntry ? 'existing' : 'new'}
-          saveTargetTitle={activeEntry ? activeEntry.title : newTitle}
-          onSave={handleSave}
-          placeholderCount={placeholderCount}
-          onPrevPlaceholder={() => jump(-1)}
-          onNextPlaceholder={() => jump(1)}
-          canCopy={content.length > 0}
-          copied={copyFeedback?.kind === 'ok'}
-          onCopy={() => void handleCopy()}
-          clearArmed={clearArmed}
-          onClear={handleClear}
-          onHelp={() => setHelpOpen(true)}
-          cloudEnabled={import.meta.env.VITE_CLOUD_ENABLED === 'true'}
-          accountLabel={cloudUser ? cloudUser.email.split('@')[0] : null}
-          onOpenAccount={() => setAccountOpen(true)}
-        />
-        <div className="app-body">
-          <main className="editor-area">
-            {!hintDismissed && (
-              <aside className="hint" aria-label="首次使用提示">
-                <span className="hint-flow">
-                  粘贴命令 → <kbd>]v</kbd> 跳到变量 → 修改 → 复制
+    <div className="app" data-view={route.view}>
+      <AppNav
+        view={route.view === 'editor' ? 'editor' : 'library'}
+        savedCount={library.length}
+        isDesktop={isDesktop}
+        onOpenEditor={() => navigate('/')}
+        onOpenLibrary={() => navigate(SAVED_PATH)}
+        onNewCommand={() => startNew('command')}
+        onNewPrompt={() => startNew('prompt')}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenHelp={() => setHelpOpen(true)}
+        theme={theme}
+        onThemeChange={handleThemeChange}
+        account={accountNav}
+        privacyLabel={navPrivacyLabel}
+      />
+
+      <div className="app-main">
+        {/*
+          编辑器常驻挂载（切到片段库/回收站时仅隐藏），保住 CodeMirror 的
+          光标、撤销历史与滚动位置。
+        */}
+        <div className="editor-view" hidden={route.view !== 'editor'}>
+          {/* 上下文栏：左边是当前片段与状态，右边「保存」「复制」位置固定 */}
+          <div className="context-bar">
+            <div className="context-identity">
+              {editingExisting && (
+                <span className={`tag ${isPrompt ? 'kind-prompt' : 'kind-command'}`}>
+                  {KIND_LABEL[editorKind]}
                 </span>
-                <span className="spacer" />
+              )}
+              <span className="ctx-title truncate" title={contextTitle}>
+                {contextTitle}
+              </span>
+              {contextState && (
+                <span className={`ctx-state ${contextState.tone}`} title={contextState.title}>
+                  {contextState.text}
+                </span>
+              )}
+            </div>
+            {isDesktop ? (
+              <>
                 <button
                   type="button"
-                  className="btn icon hint-close"
-                  aria-label="关闭提示"
-                  onClick={() => setHintDismissed(true)}
+                  className="btn ghost"
+                  aria-label="清空编辑器"
+                  title="清空编辑器（开始一条新片段）"
+                  disabled={content === ''}
+                  onClick={requestClear}
                 >
-                  <IconClose size={11} />
+                  清空
                 </button>
-              </aside>
+                <button
+                  type="button"
+                  className={`btn save-btn ${saveState === 'saved' ? 'success' : 'outline'}`}
+                  disabled={!canSave}
+                  onClick={handleSave}
+                  aria-label={saveAccessibleName}
+                  title={saveTip}
+                >
+                  <IconSave size={15} />
+                  <span aria-hidden="true">{saveLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`btn copy-btn ${
+                    copyFeedback === 'ok'
+                      ? 'success'
+                      : copyFeedback === 'err'
+                        ? 'failed'
+                        : 'primary'
+                  }`}
+                  disabled={content.length === 0}
+                  onClick={() => void handleCopy()}
+                  aria-label="复制"
+                  title="复制全部内容（Ctrl/Cmd+Enter）"
+                >
+                  {copyFeedback === 'ok' ? <IconCheck size={15} /> : <IconCopy size={15} />}
+                  <span aria-hidden="true">{copyLabel}</span>
+                </button>
+              </>
+            ) : (
+              <>
+                {/* Prompt 显示变量完成度（点开填充面板）；命令显示占位符前后跳转 */}
+                {isPrompt && promptVarNames.length > 0 ? (
+                  <button
+                    type="button"
+                    className="ph-nav vars-chip"
+                    aria-label={`填充变量，已填写 ${filledVars}/${promptVarNames.length}`}
+                    onClick={() => setPanel('vars')}
+                  >
+                    <span aria-hidden="true">
+                      {/* 很窄的屏幕上只留「已填/总数」（见 app.css） */}
+                      <span className="vars-chip-word">变量 </span>
+                      {filledVars}/{promptVarNames.length}
+                    </span>
+                  </button>
+                ) : (
+                  placeholderNav(true)
+                )}
+                <Menu label="更多操作" entries={mobileMenu} />
+              </>
             )}
+          </div>
 
-            {activeEntry && (
-              <EntryMetaBar
-                entry={activeEntry}
-                dirty={dirty}
+          <div className="editor-main">
+            <div className="editor-stage">
+              {/* 编辑条：语言、占位符导航（为零时收起）、按需面板的入口——紧贴正文 */}
+              {isDesktop && (
+                <div className="editor-strip">
+                  <span className="strip-lang">
+                    {languageSelect}
+                    <span className={`lang-mode ${manualOverride ? 'manual' : 'auto'}`}>
+                      {manualOverride ? '手动' : '自动识别'}
+                    </span>
+                    {manualOverride && !isPrompt && (
+                      <button
+                        type="button"
+                        className="btn ghost sm lang-auto"
+                        onClick={() => setManualOverride(false)}
+                      >
+                        恢复自动识别
+                      </button>
+                    )}
+                  </span>
+                  {!isPrompt && placeholderNav(false)}
+                  {!isPrompt && (
+                    <label className="strip-check">
+                      <input
+                        type="checkbox"
+                        checked={lineWrap}
+                        onChange={(e) => setLineWrap(e.target.checked)}
+                      />
+                      折行
+                    </label>
+                  )}
+                  <span className="spacer" />
+                  {isPrompt && promptVarNames.length > 0 && (
+                    <button
+                      type="button"
+                      className={`btn ghost strip-toggle ${activePanel === 'vars' ? 'on' : ''}`}
+                      aria-label="填充变量"
+                      aria-pressed={activePanel === 'vars'}
+                      title="打开填充变量面板"
+                      onClick={() => togglePanel('vars')}
+                    >
+                      <IconPanel size={15} />
+                      <span aria-hidden="true">填充变量</span>
+                      <span className="strip-count" aria-hidden="true">
+                        {filledVars}/{promptVarNames.length}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`btn ghost strip-toggle ${activePanel === 'props' ? 'on' : ''}`}
+                    aria-label="属性"
+                    aria-pressed={activePanel === 'props'}
+                    title="标题、备注、标签与收藏夹"
+                    onClick={() => togglePanel('props')}
+                  >
+                    <IconPanel size={15} />
+                    <span aria-hidden="true">属性</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="editor-frame" data-kind={editorKind}>
+                {/* 首次提示只出现在空白编辑器里；第一次粘贴或输入后让位给正文 */}
+                {content === '' && (
+                  <EmptyState
+                    isPrompt={isPrompt}
+                    vimKeybindings={editorMode === 'vim'}
+                    hintDismissed={hintDismissed}
+                    onDismissHint={() => setHintDismissed(true)}
+                    onPaste={() => void pasteFromClipboard()}
+                    onSwitchKind={() => switchDraftKind(isPrompt ? 'command' : 'prompt')}
+                    clearedEntryTitle={activeEntry?.title ?? null}
+                    onRestoreSaved={restoreSavedContent}
+                    onDetachEntry={detachEntry}
+                    privacyLabel={
+                      loggedIn
+                        ? '已登录：保存时可以选择只留本机，或同步到你的服务器'
+                        : '内容只在这台设备上处理，不上传'
+                    }
+                  />
+                )}
+                <CodeMirrorEditor
+                  editorMode={editorMode}
+                  onReady={handleReady}
+                  callbacks={{
+                    onDocChanged: handleDocChanged,
+                    onCursor: (line, col) => setCursor({ line, col }),
+                    onPlaceholderCount: setPlaceholderCount,
+                    onVimMode: (mode) => setVimMode((prev) => (prev === mode ? prev : mode)),
+                  }}
+                />
+                {saveFailure && (
+                  <SaveAlert
+                    failure={saveFailure}
+                    onRetry={() => requestSave(null)}
+                    onCopy={() => void handleCopy()}
+                    onDownload={() =>
+                      downloadText(content, `vimpaste-${new Date().toISOString().slice(0, 10)}.txt`)
+                    }
+                    onDismiss={() => setSaveFailure(null)}
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* 右侧停靠面板（桌面）：独立滚动，只在用户打开后出现 */}
+            {isDesktop && activePanel && <aside className="side-panel">{editorPanel(true)}</aside>}
+          </div>
+
+          <StatusBar
+            editorMode={editorMode}
+            vimMode={vimMode}
+            line={cursor.line}
+            col={cursor.col}
+            chars={content.length}
+            isPrompt={isPrompt}
+            words={countWords(content)}
+            tokensEstimate={estimateTokens(content.length)}
+            saveState={
+              saveState === 'saved'
+                ? 'saved'
+                : saveState === 'unsaved' || saveState === 'too-long'
+                  ? editingExisting
+                    ? 'unsaved'
+                    : 'draft'
+                  : undefined
+            }
+            entrySync={activeEntry ? entrySync : null}
+            privacyLabel={privacyLabel}
+          />
+
+          {/* 窄屏：固定底部的一行动作条，贴合安全区。位置不随内容变化 */}
+          {!isDesktop && (
+            <div className="action-bar">
+              <button
+                type="button"
+                className={`btn save-btn ${saveState === 'saved' ? 'success' : 'outline'}`}
+                disabled={!canSave}
+                onClick={handleSave}
+                aria-label={saveAccessibleName}
+                title={saveTip}
+              >
+                <span aria-hidden="true">
+                  {saveState === 'saved' ? '已保存' : editingExisting ? '保存修改' : '保存'}
+                </span>
+              </button>
+              {isPrompt && promptVarNames.length > 0 ? (
+                <button
+                  type="button"
+                  className="btn primary"
+                  aria-label={`填充并复制（已填写 ${filledVars}/${promptVarNames.length}）`}
+                  onClick={() => setPanel('vars')}
+                >
+                  <span aria-hidden="true">填充并复制</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={`btn copy-btn ${
+                    copyFeedback === 'ok'
+                      ? 'success'
+                      : copyFeedback === 'err'
+                        ? 'failed'
+                        : 'primary'
+                  }`}
+                  disabled={content.length === 0}
+                  onClick={() => void handleCopy()}
+                  aria-label="复制"
+                  title="复制全部内容"
+                >
+                  {copyFeedback === 'ok' ? <IconCheck size={15} /> : <IconCopy size={15} />}
+                  <span aria-hidden="true">
+                    {copyFeedback === 'ok'
+                      ? '已复制'
+                      : copyFeedback === 'err'
+                        ? '复制失败，重试'
+                        : '复制全部'}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 窄屏：属性 / 变量是贴底的独立滚动面板，焦点策略与弹窗一致，兼顾软键盘与安全区 */}
+          {!isDesktop && activePanel && (
+            <Dialog
+              open
+              variant="sheet"
+              onClose={closePanel}
+              title={activePanel === 'props' ? '属性' : '填充变量'}
+              initialFocusRef={activePanel === 'vars' ? firstVarFieldRef : undefined}
+            >
+              {editorPanel(false)}
+            </Dialog>
+          )}
+        </div>
+
+        {/* 片段库同样常驻挂载：从编辑器回来时搜索、筛选与选中都还在 */}
+        <div className="library-view" hidden={route.view === 'editor' || route.view === 'trash'}>
+          <SavedPage
+            key={cloudSession?.user.id ?? 'anonymous'}
+            entries={library}
+            activeId={activeEntryId}
+            detailId={route.view === 'detail' ? route.id : null}
+            isDesktop={isDesktop}
+            retentionDays={trashRetentionDays}
+            onOpenDetail={(id) => navigate(`${SAVED_PATH}/${encodeURIComponent(id)}`)}
+            onShowList={() => navigate(SAVED_PATH)}
+            onNewCommand={() => startNew('command')}
+            onNewPrompt={() => startNew('prompt')}
+            onCopy={(snippet) => void handleCopyEntry(snippet)}
+            onTogglePin={handleTogglePin}
+            renderDetail={(entry, embedded) => (
+              <SnippetDetailPage
+                entry={entry}
+                embedded={embedded}
                 collections={collections}
-                onTagsChange={handleTagsChange}
-                onCollectionChange={handleCollectionChange}
-                onTitleChange={handleTitleChange}
-                onNoteChange={handleNoteChange}
+                syncLabel={loggedIn ? entrySyncLabel(entry, syncPaused) : null}
+                retentionDays={trashRetentionDays}
+                onBack={() => navigate(SAVED_PATH)}
+                onOpenInEditor={handleOpenEntry}
+                onCopy={(snippet) => void handleCopyEntry(snippet)}
+                onTogglePin={handleTogglePin}
+                onToggleLocalOnly={loggedIn ? handleToggleLocalOnly : undefined}
+                onDelete={handleDeleteFromDetail}
+                onMoveEntry={loggedIn ? handleCollectionChange : undefined}
+                onCreateCollection={loggedIn ? handleCreateCollection : undefined}
                 onKindChange={handleKindChange}
               />
             )}
-
-            {activeEntry === null && content.trim() !== '' && (
-              <NewSnippetBar
-                title={newTitle}
-                note={newNote}
-                collections={collections}
-                collectionId={
-                  newCollectionId === 'auto' ? defaultCollectionId(collections) : newCollectionId
-                }
-                onCollectionChange={handleNewCollectionChange}
-                onTitleChange={handleNewTitleChange}
-                onNoteChange={handleNewNoteChange}
-              />
-            )}
-
-            {promptVarNames.length > 0 && (
-              <VariableFillBar
-                names={promptVarNames}
-                values={varValues}
-                onChange={handleVarChange}
-                onFillAndCopy={() => void handleFillAndCopy()}
-              />
-            )}
-
-            {/* 复制成功时整框描一圈鼠尾草绿：余光可见，不必回头看按钮 */}
-            <div className={`editor-frame ${copyFeedback?.kind === 'ok' ? 'copied' : ''}`}>
-              <CodeMirrorEditor
-                editorMode={editorMode}
-                onReady={handleReady}
-                callbacks={{
-                  onDocChanged: handleDocChanged,
-                  onCursor: (line, col) => setCursor({ line, col }),
-                  onPlaceholderCount: setPlaceholderCount,
-                  onVimMode: (mode) => setVimMode((prev) => (prev === mode ? prev : mode)),
-                }}
-              />
-            </div>
-
-            {copyFeedback && (
-              <div className={`copy-confirm ${copyFeedback.kind === 'err' ? 'err' : ''}`}>
-                <span className="copy-confirm-mark" aria-hidden="true">
-                  {copyFeedback.kind === 'ok' ? <IconCheck size={13} /> : <IconClose size={13} />}
-                </span>
-                {/* 播报主句单独成元素，字符数等补充信息不进无障碍名称 */}
-                <span className="copy-confirm-text" role="status">
-                  {copyFeedback.text}
-                </span>
-                {copyFeedback.note !== '' && (
-                  <span className="copy-confirm-note" aria-hidden="true">
-                    {copyFeedback.note}
-                  </span>
-                )}
-              </div>
-            )}
-          </main>
+            onOpenInEditor={handleOpenEntry}
+            onDeleteEntry={handleDeleteEntry}
+            onClearAll={handleClearHistory}
+            kindFilter={kindFilter}
+            onKindFilterChange={setKindFilter}
+            cloudMode={loggedIn}
+            collections={collections}
+            activeCollectionId={activeCollectionId}
+            onSelectCollection={setActiveCollectionId}
+            collectionCounts={collectionCounts}
+            onCreateCollection={handleCreateCollection}
+            onUpdateCollection={handleUpdateCollection}
+            onDeleteCollection={handleDeleteCollection}
+            onMoveCollection={handleMoveCollection}
+            onMoveEntry={handleCollectionChange}
+            onOpenTrash={() => navigate(TRASH_PATH)}
+            onOpenEditor={() => navigate('/')}
+            trashCount={trashEntries.length}
+            onExport={handleExport}
+          />
         </div>
 
-        <StatusBar
-          editorMode={editorMode}
-          vimMode={vimMode}
-          line={cursor.line}
-          col={cursor.col}
-          langLabel={languageLabel(langId)}
-          chars={content.length}
-          isPrompt={isPrompt}
-          words={countWords(content)}
-          tokensEstimate={estimateTokens(content.length)}
-          saveState={content.trim() === '' ? undefined : dirty ? 'dirty' : 'saved'}
-          saveTarget={activeEntry ? 'existing' : 'new'}
-          saveTargetTitle={activeEntry ? activeEntry.title : newTitle}
-          cloudStatus={cloudStatusView}
-          onCloudRetry={handleRetrySync}
-        />
+        {route.view === 'trash' && (
+          <TrashPage
+            entries={trashEntries}
+            retentionDays={trashRetentionDays}
+            loadError={cloudUser !== null ? trashError : null}
+            cloudMode={cloudUser !== null}
+            onRefresh={cloudUser !== null ? refreshTrash : undefined}
+            onBack={() => navigate(SAVED_PATH)}
+            onRestore={handleRestoreFromTrash}
+            onPurge={handlePurgeFromTrash}
+            onEmptyTrash={handleEmptyTrash}
+          />
+        )}
       </div>
 
-      {route.view === 'saved' && savedPage}
-
-      {route.view === 'trash' && (
-        <TrashPage
-          entries={trashEntries}
-          retentionDays={trashRetentionDays}
-          loadError={cloudUser !== null ? trashError : null}
-          cloudMode={cloudUser !== null}
-          onRefresh={cloudUser !== null ? refreshTrash : undefined}
-          onBack={() => navigate(SAVED_PATH)}
-          onRestore={handleRestoreFromTrash}
-          onPurge={handlePurgeFromTrash}
-          onEmptyTrash={handleEmptyTrash}
-        />
-      )}
-
-      {route.view === 'detail' &&
-        (detailEntry !== null ? (
-          <SnippetDetailPage
-            entry={detailEntry}
-            collections={collections}
-            onBack={() => navigate(SAVED_PATH)}
-            onOpenInEditor={handleOpenEntry}
-            onCopy={(entry) => void handleCopyEntry(entry)}
-            onTogglePin={handleTogglePin}
-            onToggleLocalOnly={cloudUser !== null ? handleToggleLocalOnly : undefined}
-            onDelete={handleDeleteFromDetail}
-            onMoveEntry={cloudUser !== null ? handleCollectionChange : undefined}
-            onCreateCollection={cloudUser !== null ? handleCreateCollection : undefined}
-            onKindChange={handleKindChange}
-          />
-        ) : (
-          <div className="page detail-page">
-            <header className="page-topbar">
-              <button
-                type="button"
-                className="btn ghost"
-                aria-label="返回片段列表"
-                onClick={() => navigate(SAVED_PATH)}
-              >
-                ← <span aria-hidden="true">片段库</span>
-                <span className="en" aria-hidden="true">
-                  Library
-                </span>
-              </button>
-            </header>
-            <div className="history-empty">
-              <span>该条目不存在或已被删除</span>
-            </div>
-          </div>
-        ))}
+      {notice && <Notice notice={notice} onDismiss={dismissNotice} />}
 
       <SettingsDialog
         open={settingsOpen}
@@ -1434,48 +2158,116 @@ export default function App() {
         onFontSizeChange={handleFontSizeChange}
         theme={theme}
         onThemeChange={handleThemeChange}
+        onOpenHelp={() => {
+          setSettingsOpen(false)
+          setHelpOpen(true)
+        }}
       />
 
       <HelpDialog
         open={helpOpen}
         onClose={() => setHelpOpen(false)}
-        cloudMode={cloudUser !== null}
+        editorMode={editorMode}
+        cloudMode={import.meta.env.VITE_CLOUD_ENABLED === 'true'}
+        loggedIn={loggedIn}
+        retentionDays={trashRetentionDays}
       />
 
-      <Dialog open={pendingKindSave !== null} onClose={closeKindDialog} title="保存为哪种片段？">
-        <p className="confirm-text">这条还没进片段库。先选类型再保存，之后还可以改。</p>
-        <div className="kind-choices">
-          <button
-            type="button"
-            className={`kind-choice ${editorKind === 'command' ? 'current' : ''}`}
-            aria-pressed={editorKind === 'command'}
-            onClick={() => confirmKindSave('command')}
-          >
-            <span className="kind-choice-label">命令</span>
-            <span className="kind-choice-desc">语法高亮、语言识别、命令占位符</span>
-          </button>
-          <button
-            type="button"
-            className={`kind-choice ${editorKind === 'prompt' ? 'current' : ''}`}
-            aria-pressed={editorKind === 'prompt'}
-            onClick={() => confirmKindSave('prompt')}
-          >
-            <span className="kind-choice-label">Prompt</span>
-            <span className="kind-choice-desc">软换行、{'{{变量}}'}、不做语言识别</span>
-          </button>
-        </div>
-      </Dialog>
+      {/* 清空编辑器：显式开始新片段的边界。未保存的内容会丢，所以走统一确认框 */}
+      {/* 清空编辑器：显式开始新片段的边界。未保存的内容会丢，所以走统一确认框 */}
+      {clearConfirm && (
+        <ConfirmDialog
+          title="清空编辑器？"
+          message={
+            editingExisting
+              ? '编辑器里未保存的修改会丢失。已经保存的片段不受影响。'
+              : '编辑器里的内容还没有保存，清空后无法找回。'
+          }
+          confirmLabel="确认清空全部内容"
+          confirmAriaLabel="确认清空全部内容"
+          onConfirm={confirmClear}
+          onClose={() => setClearConfirm(false)}
+        />
+      )}
 
-      <Dialog open={pendingNav !== null} onClose={closePendingNav} title="有未保存的修改">
-        <p className="confirm-text">编辑器里的内容还没有保存到片段库，继续操作将丢弃这些修改。</p>
+      <Dialog
+        open={pendingNav !== null}
+        onClose={closePendingNav}
+        title="有未保存的修改"
+        initialFocusRef={stayRef}
+      >
+        <p className="confirm-text">编辑器里的内容还没有保存到片段库。</p>
         <div className="dialog-actions">
           <button type="button" className="btn primary" onClick={confirmSaveAndContinue}>
             保存并继续
           </button>
-          <button type="button" className="btn danger" onClick={confirmDiscard}>
-            不保存
+          <button type="button" className="btn destructive" onClick={confirmDiscard}>
+            放弃修改
           </button>
-          <button type="button" className="btn ghost" onClick={closePendingNav}>
+          <button ref={stayRef} type="button" className="btn ghost" onClick={continueEditing}>
+            继续编辑
+          </button>
+        </div>
+      </Dialog>
+
+      {/* 新片段入库前的一次确认：登录版选去向；片段库已满时说明会清退哪一条 */}
+      <Dialog
+        open={saveRequest !== null}
+        onClose={closeSaveRequest}
+        title={loggedIn ? '保存新片段' : '片段库已满'}
+        initialFocusRef={eviction && !loggedIn ? cancelSaveRef : undefined}
+      >
+        {loggedIn ? (
+          <fieldset className="choice-group">
+            <legend className="confirm-text">
+              选择这条新片段的保存去向。保存之后仍可以在详情里改成「仅本机」。
+            </legend>
+            <label className="choice">
+              <input
+                type="radio"
+                name="save-destination"
+                value="sync"
+                checked={!saveLocalOnly}
+                onChange={() => setSaveLocalOnly(false)}
+              />
+              <span className="choice-text">
+                <span className="choice-label">同步到我的服务器</span>
+                <span className="choice-desc">保存后上传到你自托管的服务器，其它设备也能用。</span>
+              </span>
+            </label>
+            <label className="choice">
+              <input
+                type="radio"
+                name="save-destination"
+                value="local"
+                checked={saveLocalOnly}
+                onChange={() => setSaveLocalOnly(true)}
+              />
+              <span className="choice-text">
+                <span className="choice-label">仅本机</span>
+                <span className="choice-desc">只留在这台浏览器，正文不会发送到服务器。</span>
+              </span>
+            </label>
+          </fieldset>
+        ) : (
+          <p className="confirm-text">再保存一条新的，就得给片段库腾位置。</p>
+        )}
+        {eviction && (
+          <p className="warn-note" role="note">
+            片段库已满（上限 {store.maxEntries} 条）：保存后会移除最早的「{eviction.title}
+            」，无法恢复。
+          </p>
+        )}
+        <div className="dialog-actions">
+          <button type="button" className="btn primary" onClick={confirmSaveRequest}>
+            {loggedIn ? (saveLocalOnly ? '仅保存在本机' : '保存并同步') : '移除最早的一条并保存'}
+          </button>
+          <button
+            ref={cancelSaveRef}
+            type="button"
+            className="btn ghost"
+            onClick={closeSaveRequest}
+          >
             取消
           </button>
         </div>
@@ -1494,12 +2286,6 @@ export default function App() {
             onRetrySync={handleRetrySync}
           />
         </Suspense>
-      )}
-
-      {toast && (
-        <div className={`toast ${toast.kind}`} role="status">
-          {toast.text}
-        </div>
       )}
     </div>
   )

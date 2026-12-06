@@ -10,8 +10,8 @@ export interface ThemeInfo {
 }
 
 export const THEMES: ThemeInfo[] = [
-  { id: 'dark', label: '深色' },
-  { id: 'light', label: '浅色' },
+  { id: 'dark', label: '石墨深色' },
+  { id: 'light', label: '雾灰浅色' },
   { id: 'contrast', label: '高对比' },
 ]
 

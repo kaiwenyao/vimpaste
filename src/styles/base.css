@@ -1,5 +1,5 @@
-/* 基础层：重置、排版、以及跨面板复用的原子控件（按钮 / 标签 / 键帽 / 开关 / 下拉）。
-   形状语言来自设计稿：小控件一律胶囊形，容器用大圆角，边框细、阴影软。 */
+/* 基础层：重置、排版，以及跨页面复用的原子控件（按钮 / 输入 / 标签 / 键帽 / 开关）。
+   形状语言：控件圆角 6px，表面 8px，浮层 12px；桌面靠细分隔线分区，只有浮层用阴影。 */
 
 * {
   box-sizing: border-box;
@@ -13,77 +13,88 @@ body,
 
 body {
   margin: 0;
-  background: var(--bg-page);
+  background: var(--bg-app);
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: var(--fw-regular);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 h1,
 h2,
 h3 {
-  font-family: var(--font-display);
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  line-height: 1.2;
+  margin: 0;
+  font-family: var(--font-ui);
+  font-weight: var(--fw-strong);
+  letter-spacing: -0.01em;
+  line-height: 1.3;
 }
+
+/* ---------- 应用外壳 ---------- */
 
 .app {
   display: flex;
   flex-direction: column;
   height: 100%;
-  height: 100dvh;
+  /* 软键盘弹起时 visualViewport 变矮，--app-height 跟着收（见 useViewportHeight） */
+  height: var(--app-height, 100dvh);
   overflow: hidden;
+}
+
+/* 主内容区：导航之下、其余全部高度 */
+.app-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .spacer {
   flex: 1;
 }
 
-button,
-select,
-input {
-  font-family: inherit;
+.truncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-button:focus-visible,
-select:focus-visible,
-input:focus-visible,
-[role='switch']:focus-visible {
-  outline: 2px solid var(--accent);
+/* 只给读屏的文字 */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- 焦点环：按钮、输入框、链接共用一套外侧焦点环 ---------- */
+
+:where(button, select, input, textarea, a, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* 包裹型控件（搜索框、开关）把焦点环画在外层容器上 */
+.focus-ring:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.focus-ring:focus-within :focus-visible {
+  outline: none;
 }
 
 ::selection {
   background: var(--sel);
-}
-
-/* 主题切换时表面颜色平滑过渡（body 背景需即时切换，见 theme e2e 断言） */
-.toolbar,
-.statusbar,
-.page,
-.dialog,
-.hint {
-  transition:
-    background-color 0.2s ease,
-    border-color 0.2s ease,
-    color 0.2s ease;
-}
-
-/* ---------- 双语副标：中文主标后跟的小号英文 ---------- */
-
-.en {
-  font-family: var(--font-ui);
-  font-weight: 400;
-  font-size: 0.82em;
-  color: var(--muted-2);
-}
-
-.btn .en {
-  color: inherit;
-  opacity: 0.72;
 }
 
 /* ---------- 按钮 ---------- */
@@ -92,24 +103,25 @@ input:focus-visible,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-3);
   border: 1px solid transparent;
+  border-radius: var(--radius-control);
   background: var(--bg-control);
   color: var(--text);
-  border-radius: var(--radius-pill);
-  padding: 7px 13px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.2;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  /* 链接形态的按钮（如工具栏的 GitHub 入口）不继承下划线 */
+  /* 链接形态的按钮（如 GitHub 入口）不继承下划线 */
   text-decoration: none;
   transition:
-    background 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease,
-    transform 0.08s ease;
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .btn svg {
@@ -118,100 +130,215 @@ input:focus-visible,
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--control-hover-bg);
-}
-
-.btn:active:not(:disabled) {
-  transform: scale(0.97);
+  background: var(--bg-hover);
 }
 
 .btn:disabled {
-  opacity: 0.42;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
+/* 次操作：只有文字 */
 .btn.ghost {
   background: transparent;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .btn.ghost:hover:not(:disabled) {
-  background: var(--control-hover-bg);
+  background: var(--bg-hover);
   color: var(--text);
 }
 
-.btn.icon {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: var(--radius-pill);
+/* 次操作：描边 */
+.btn.outline {
+  background: transparent;
+  border-color: var(--border-strong);
+  color: var(--text);
 }
 
+.btn.outline:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+/* 每个任务只有一个主操作：实色填充 */
 .btn.primary {
   background: var(--accent);
   color: var(--on-accent);
 }
 
 .btn.primary:hover:not(:disabled) {
-  background: var(--accent-strong);
+  background: var(--accent-hover);
 }
 
-.btn.sage {
-  background: var(--sage);
-  color: var(--on-sage);
+/* 刚成功的动作（复制完成）：按钮原位变色，不挪位 */
+.btn.success {
+  background: var(--success-bg);
+  color: var(--success);
 }
 
-.btn.sage:hover:not(:disabled) {
-  background: var(--sage-strong);
+.btn.success:hover:not(:disabled) {
+  background: var(--success-bg);
 }
 
-.btn.soft {
-  background: var(--accent-faint);
-  color: var(--accent-ink);
-}
-
-.btn.soft:hover:not(:disabled) {
-  background: var(--accent-border);
-}
-
-.btn.danger {
+/* 失败的动作：原位提示可以重试 */
+.btn.failed {
   background: var(--danger-bg);
-  border-color: var(--danger-border);
   color: var(--danger);
+}
+
+.btn.failed:hover:not(:disabled) {
+  background: var(--danger-bg);
+}
+
+/* 危险动作：红色文字 + 具体动作名，不用实色填充 */
+.btn.destructive {
+  background: transparent;
+  color: var(--danger);
+}
+
+.btn.destructive:hover:not(:disabled) {
+  background: var(--danger-bg);
+}
+
+.btn.icon {
+  width: 32px;
+  padding: 0;
+}
+
+.btn.sm {
+  height: 28px;
+  padding: 0 var(--space-2);
+  font-size: var(--fs-meta);
+}
+
+/* ---------- 输入 ---------- */
+
+.input,
+.select,
+.textarea {
+  min-width: 0;
+  background: var(--bg-control);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  font-family: var(--font-ui);
+  font-size: var(--fs-input);
+  line-height: var(--lh-input);
+}
+
+.input,
+.select {
+  height: 32px;
+  padding: 0 var(--space-3);
+}
+
+.input::placeholder,
+.textarea::placeholder {
+  color: var(--text-2);
+  opacity: 1;
+}
+
+.input:disabled,
+.select:disabled,
+.textarea:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.select {
+  appearance: none;
+  padding-right: 30px;
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  cursor: pointer;
+}
+
+.select:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+
+.select option {
+  font-family: var(--font-ui);
+  background: var(--bg-chrome);
+  color: var(--text);
+}
+
+/* 行内下拉：看起来像一段文字，悬停才露出底色（编辑条里的语言选择） */
+.select.bare {
+  height: auto;
+  padding: 2px 22px 2px 6px;
+  background-color: transparent;
+  border-color: transparent;
+  background-position: right 4px center;
+  color: var(--text-2);
+}
+
+.select.bare:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+
+.textarea {
+  height: auto;
+  min-height: 88px;
+  padding: var(--space-2) var(--space-3);
+  resize: vertical;
+}
+
+/* 表单字段：标签在上、控件在下 */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.field > label,
+.field-label {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: var(--fw-medium);
+  color: var(--text-2);
+}
+
+.field-hint {
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-2);
 }
 
 /* ---------- 键帽 / 标签 ---------- */
 
 kbd,
 .kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--accent-ink);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-faint);
-  border-radius: var(--radius-pill);
-  padding: 2px 8px;
+  font-size: var(--fs-meta);
+  line-height: 1;
+  font-weight: var(--fw-medium);
+  color: var(--text-2);
+  background: var(--bg-control);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 3px 6px;
   white-space: nowrap;
-}
-
-/* 主色按钮内部的键帽：借用按钮前景色，不再自带描边 */
-.btn.primary .kbd,
-.btn.sage .kbd {
-  color: inherit;
-  background: rgba(255, 255, 255, 0.24);
-  border-color: transparent;
 }
 
 .tag {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  padding: 3px 9px;
-  border-radius: var(--radius-pill);
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: var(--fs-meta);
+  line-height: 16px;
+  font-weight: var(--fw-medium);
+  background: var(--bg-control);
+  color: var(--text-2);
   white-space: nowrap;
 }
 
@@ -220,45 +347,22 @@ kbd,
   color: var(--accent-ink);
 }
 
-.tag.sage {
-  background: var(--sage-soft);
-  color: var(--sage-ink);
+.tag.pending {
+  background: var(--pending-bg);
+  color: var(--pending);
 }
 
-.tag.neutral {
-  background: var(--bg-control);
-  color: var(--muted);
+.tag.success {
+  background: var(--success-bg);
+  color: var(--success);
 }
 
-/* ---------- 下拉 ---------- */
-
-.select {
-  appearance: none;
-  background: var(--bg-control);
-  background-image: var(--select-arrow);
-  background-repeat: no-repeat;
-  background-position: right 11px center;
-  color: var(--text);
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill);
-  padding: 6px 30px 6px 13px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease;
-}
-
-.select:hover {
-  background-color: var(--control-hover-bg);
-}
-
-.select option {
-  font-family: var(--font-ui);
-  background: var(--bg-panel);
-  color: var(--text);
+/* 置顶：只留一个图标，不占一整枚标签的宽度 */
+.tag.pinned {
+  height: auto;
+  padding: 0 2px;
+  background: transparent;
+  color: var(--accent-ink);
 }
 
 /* ---------- 开关 ---------- */
@@ -266,24 +370,24 @@ kbd,
 .switch {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   cursor: pointer;
   user-select: none;
-  font-size: 12.5px;
-  color: var(--muted);
+  font-size: var(--fs-body);
+  color: var(--text-2);
 }
 
 .switch input[role='switch'] {
   appearance: none;
   width: 32px;
-  height: 19px;
+  height: 18px;
   flex: none;
-  border-radius: var(--radius-pill);
+  margin: 0;
+  border-radius: 999px;
   background: var(--bg-control);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   position: relative;
   cursor: pointer;
-  margin: 0;
   transition:
     background 0.16s ease,
     border-color 0.16s ease;
@@ -294,40 +398,103 @@ kbd,
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
-  background: var(--muted-2);
+  background: var(--text-2);
   transition:
     transform 0.16s ease,
     background 0.16s ease;
 }
 
 .switch input[role='switch']:checked {
-  background: var(--switch-checked);
-  border-color: transparent;
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .switch input[role='switch']:checked::before {
-  transform: translateX(13px);
-  background: #fff;
+  transform: translateX(14px);
+  background: var(--on-accent);
 }
 
 .switch:has(input:checked) {
   color: var(--text);
 }
 
-/* 降低动态：关闭装饰性动画，保留功能本身 */
-@media (prefers-reduced-motion: reduce) {
-  .brand-cursor,
-  .dialog,
-  .dialog-backdrop,
-  .toast,
-  .copy-confirm {
-    animation: none;
+/* ---------- 滚动条 ---------- */
+
+.scroll-y {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+/* ---------- 分段选择（命令 / Prompt、类型筛选）---------- */
+
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  background: var(--bg-control);
+  border-radius: var(--radius-control);
+}
+
+.segmented > * {
+  height: 26px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.segmented > :hover {
+  color: var(--text);
+}
+
+.segmented > [aria-pressed='true'],
+.segmented > [aria-selected='true'] {
+  background: var(--bg-surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ---------- 触屏：常用按钮 44×44，输入框 16px（避免 iOS 聚焦放大） ---------- */
+
+@media (pointer: coarse) {
+  .btn {
+    min-height: 44px;
   }
 
-  .btn:active:not(:disabled) {
-    transform: none;
+  .btn.icon {
+    width: 44px;
+    height: 44px;
+  }
+
+  .input,
+  .select,
+  .textarea {
+    font-size: var(--fs-input);
+  }
+
+  .segmented > * {
+    height: 36px;
+  }
+}
+
+/* 降低动态：关闭装饰性动画，保留功能本身 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

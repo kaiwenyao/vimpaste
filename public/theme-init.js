@@ -1,0 +1,17 @@
+/**
+ * 首帧前应用颜色主题，避免闪一下默认主题。
+ * CSP 不允许内联脚本（script-src 'self'），所以放在这个同源的独立文件里、同步加载。
+ * 规则与 src/storage/prefs.ts 一致：没有保存过偏好时跟随系统明暗。
+ */
+;(function () {
+  try {
+    var stored = JSON.parse(localStorage.getItem('vimpaste.prefs.v1') || 'null')
+    var theme = stored && stored.theme
+    if (theme !== 'dark' && theme !== 'light' && theme !== 'contrast') {
+      theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+    }
+    document.documentElement.dataset.theme = theme
+  } catch {
+    /* 读不到偏好（隐私模式等）：沿用默认主题 */
+  }
+})()

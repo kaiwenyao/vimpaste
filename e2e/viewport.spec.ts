@@ -1,18 +1,64 @@
-import { expect, test } from '@playwright/test'
-import { getDoc, setDoc } from './helpers'
+import { expect, test, type Page } from '@playwright/test'
+import {
+  K3S,
+  backToList,
+  copyButton,
+  getDoc,
+  isNarrow,
+  openDetail,
+  openLibrary,
+  pageOverflow,
+  placeholderNav,
+  saveViaToolbar,
+  setDoc,
+  startNew,
+} from './helpers'
+
+const PROMPT6 = [
+  '你是资深 SRE。请为 {{service}} 写一份 {{kind}}，面向 {{audience}}。',
+  '',
+  '背景：集群运行在 {{cluster}}，最近 {{window}} 内 {{symptom}}。',
+  '',
+  '要求：',
+  '1. 先给出结论，再给证据',
+  '2. 输出格式：Markdown 表格',
+].join('\n')
+const LONG_COMMAND = `curl -sfL https://get.k3s.io | K3S_TOKEN='YOUR_TOKEN' sh -s - server --server https://10.10.0.11:6443 ${'x'.repeat(400)}`
+
+/** 正文区可见高度与实际行高 */
+function editorBox(page: Page) {
+  return page.evaluate(() => {
+    const scroller = document.querySelector('.cm-scroller') as HTMLElement
+    const content = document.querySelector('.cm-content') as HTMLElement
+    const rect = scroller.getBoundingClientRect()
+    return {
+      visibleHeight: scroller.clientHeight,
+      lineHeight: parseFloat(getComputedStyle(content).lineHeight),
+      // 正文区完整落在视口里（没被导航 / 动作条 / 软键盘遮住）
+      top: rect.top,
+      bottom: rect.bottom,
+      viewportHeight: window.innerHeight,
+    }
+  })
+}
 
 test.describe('视口与布局健壮性（桌面 + 移动）', () => {
   test('页面无横向溢出，核心控件可见', async ({ page }) => {
     await page.goto('/')
-    const overflow = await page.evaluate(() => {
-      const el = document.documentElement
-      return el.scrollWidth - el.clientWidth
+    expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
+    await expect(copyButton(page)).toBeVisible()
+    await expect(page.getByRole('navigation', { name: '全局导航' })).toBeVisible()
+    await expect(page.locator('.statusbar .privacy')).toContainText('仅本机')
+    // 占位符数量为零时导航收起
+    await expect(placeholderNav(page)).toHaveCount(0)
+    // 保存 / 复制在上下文栏（窄屏在底部动作条）里位置固定：同一行
+    const boxes = await page.evaluate(() => {
+      const save = document.querySelector('.save-btn')?.getBoundingClientRect()
+      const copy = document.querySelector('.copy-btn')?.getBoundingClientRect()
+      return save && copy ? { save: save.top, copy: copy.top, dleft: save.left - copy.left } : null
     })
-    expect(overflow).toBeLessThanOrEqual(1)
-    await expect(page.getByRole('button', { name: '复制' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '清空编辑器' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '下一个占位符' })).toBeVisible()
-    await expect(page.getByText('Local only · 未上传')).toBeVisible()
+    expect(boxes).not.toBeNull()
+    expect(Math.abs((boxes?.save ?? 0) - (boxes?.copy ?? 1))).toBeLessThanOrEqual(1)
   })
 
   test('移动/桌面视口都能完成粘贴与复制', async ({ page, context }) => {
@@ -21,12 +67,31 @@ test.describe('视口与布局健壮性（桌面 + 移动）', () => {
     await page.evaluate((t) => navigator.clipboard.writeText(t), 'echo hello-vimpaste')
     await page.locator('.cm-content').click()
     await page.keyboard.press('ControlOrMeta+v')
-    await expect(page.getByText('0 个待替换')).toBeVisible()
     expect(await getDoc(page)).toBe('echo hello-vimpaste')
 
-    await page.getByRole('button', { name: '复制' }).click()
-    await expect(page.getByRole('status')).toHaveText('已复制到剪贴板')
+    await copyButton(page).click()
+    await expect(page.getByRole('status')).toHaveText('已复制全部内容')
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('echo hello-vimpaste')
+  })
+
+  test('读取剪贴板被拒时将焦点交给正文，并提示相应的系统粘贴方式', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          readText: async () => {
+            throw new Error('模拟剪贴板权限被拒')
+          },
+        },
+      })
+    })
+    await page.goto('/')
+    await page.getByRole('button', { name: '粘贴内容' }).click()
+    await expect(page.locator('.cm-content')).toBeFocused()
+    await expect(page.getByRole('status')).toHaveText(
+      isNarrow(page)
+        ? '无法读取剪贴板，请长按正文，在系统菜单里选择「粘贴」'
+        : '无法读取剪贴板，请按 Ctrl/Cmd+V 粘贴',
+    )
   })
 
   test('长命令行横向滚动且不破坏布局', async ({ page }) => {
@@ -35,11 +100,104 @@ test.describe('视口与布局健壮性（桌面 + 移动）', () => {
     await page.locator('.cm-content').click()
     await page.keyboard.press('$')
     await page.waitForTimeout(100)
-    const overflow = await page.evaluate(() => {
-      const el = document.documentElement
-      return el.scrollWidth - el.clientWidth
-    })
-    expect(overflow).toBeLessThanOrEqual(1)
+    expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
+    // 横滚发生在编辑器内部
+    const scroller = page.locator('.cm-scroller')
+    expect(await scroller.evaluate((el) => el.scrollWidth)).toBeGreaterThan(
+      await scroller.evaluate((el) => el.clientWidth),
+    )
     expect(await getDoc(page)).toBe(`echo ${'x'.repeat(2000)}`)
+  })
+})
+
+const VIEWPORTS: [number, number][] = [
+  [1280, 800],
+  [1024, 768],
+  [390, 844],
+  [320, 480],
+]
+
+test.describe('四种视口下的布局', () => {
+  for (const [width, height] of VIEWPORTS) {
+    test(`${width}×${height}：命令 / 六变量 Prompt / 片段库 / 详情都无横向溢出，正文可见可输入`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height })
+      await page.goto('/')
+
+      // —— 长命令：横滚只在编辑器内 ——
+      await setDoc(page, LONG_COMMAND)
+      await expect.poll(() => pageOverflow(page)).toBeLessThanOrEqual(1)
+      let box = await editorBox(page)
+      expect(box.top).toBeGreaterThanOrEqual(0)
+      expect(box.bottom).toBeLessThanOrEqual(box.viewportHeight + 1)
+      // 正文区至少放得下几行
+      expect(box.visibleHeight).toBeGreaterThan(box.lineHeight * 3)
+
+      // —— 六变量 Prompt：正文不被变量数量挤占（先把命令存起来，新建时不弹未保存确认）——
+      await saveViaToolbar(page)
+      await startNew(page, 'Prompt')
+      await setDoc(page, PROMPT6)
+      await expect(page.locator('.cm-vp-placeholder')).toHaveCount(6)
+      expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
+      box = await editorBox(page)
+      // 390 × 844、无软键盘、面板关闭：正文区至少可见 12 个 24px 的行高
+      if (width === 390 && height === 844) {
+        expect(box.lineHeight).toBeGreaterThanOrEqual(24)
+        expect(box.visibleHeight).toBeGreaterThanOrEqual(12 * 24)
+      }
+      // 320 × 480：正文仍可见
+      expect(box.visibleHeight).toBeGreaterThan(box.lineHeight * 3)
+
+      // 能输入：点正文后进入插入模式键入，内容随之变化
+      // （G 先到最后一行：小屏上正文比视口高，点到的可能是中间某一行）
+      await page.locator('.cm-content').click()
+      await page.keyboard.press('G')
+      await page.keyboard.press('A')
+      await page.keyboard.insertText('补充一行')
+      await page.keyboard.press('Escape')
+      expect((await getDoc(page)).endsWith('补充一行')).toBe(true)
+
+      // —— 片段库与详情 ——
+      await saveViaToolbar(page)
+      await openLibrary(page)
+      await expect(page.locator('.row-list .row')).toHaveCount(2)
+      expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
+      // 长标题的命令：标题在行里单行省略，详情里完整显示
+      await openDetail(page, /^curl -sfL/)
+      await expect(page.getByRole('article').locator('.detail-title')).toContainText('curl -sfL')
+      expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
+      await backToList(page)
+      await openDetail(page, /^你是资深 SRE/)
+      expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
+      await backToList(page)
+      // 回收站
+      await page.getByRole('button', { name: /^回收站（/ }).click()
+      await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
+      expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
+    })
+  }
+
+  test('390×844 软键盘弹起：状态栏收起，动作条贴在键盘上方，正文仍可滚动', async ({ page }) => {
+    // 模拟软键盘：visual viewport 缩到不足窗口高度的 75%（应用据此打上 data-keyboard）
+    await page.addInitScript(() => {
+      const vv = window.visualViewport
+      if (!vv) return
+      Object.defineProperty(vv, 'height', { configurable: true, get: () => 300 })
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/')
+    await setDoc(page, K3S)
+    await expect(page.locator('html')).toHaveAttribute('data-keyboard', '')
+    await expect(page.locator('.statusbar')).toBeHidden()
+    await expect(copyButton(page)).toBeVisible()
+    const copy = await copyButton(page).boundingBox()
+    expect(copy).not.toBeNull()
+    // 动作条在（被键盘占去后）可视区域之内
+    expect((copy?.y ?? Infinity) + (copy?.height ?? 0)).toBeLessThanOrEqual(300)
+    // 正文区仍可见
+    const box = await editorBox(page)
+    expect(box.visibleHeight).toBeGreaterThan(box.lineHeight * 2)
+    expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
   })
 })

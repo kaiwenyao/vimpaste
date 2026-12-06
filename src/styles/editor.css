@@ -1,316 +1,81 @@
-/* 编辑区 —— 流程提示条、编辑器画框与复制确认条。
-   设计稿把「粘贴 → 跳转 → 修改 → 复制」的流程条放在编辑器正上方，
-   复制成功的反馈则由三处同时给出：按钮变绿、画框描边、下方确认条。 */
+/* 编辑区 —— 编辑器画框与 CodeMirror 的版式。
+   颜色、语法高亮与占位符样式在 editor/theme.ts 里通过同一套令牌给出；
+   这里只管「画框」：字号、行高、字体与随类型（命令 / Prompt）的变化。 */
 
-/* 历史固定面板与编辑器并排的一行 */
-.app-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-}
-
-.editor-area {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px 18px;
-  background: var(--bg-page);
-}
-
-/* 画框：编辑器被一层大圆角容器包住，像嵌进桌面的终端屏幕——
-   发丝边框 + 轻微内阴影制造下陷感；复制成功时整框描一圈鼠尾草绿 ring。 */
 .editor-frame {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
-  overflow: hidden;
-  border-radius: var(--radius-lg);
-  background: var(--bg-editor);
-  border: 1px solid var(--border);
-  box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.14);
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
-}
-
-.editor-frame.copied {
-  border-color: var(--sage);
-  box-shadow:
-    inset 0 2px 12px rgba(0, 0, 0, 0.14),
-    0 0 0 2px var(--sage-border);
+  background: var(--bg-surface);
 }
 
 .editor-host {
+  /* 命令：等宽 14 / 22（随字号偏好等比缩放） */
+  --ed-font: var(--editor-font-size, 14px);
+  --ed-line-height: calc(var(--ed-font) * 22 / 14);
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-}
-
-/* ---------- 首次使用提示（流程条）----------
-   紧凑信息条：它是辅助说明，不该比编辑器抢眼。 */
-
-.hint {
+  min-height: 0;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 6px 6px 6px 14px;
-  font-size: 12.5px;
-  color: var(--sage-ink);
-  background: var(--sage-soft);
-  border: 1px solid var(--sage-border);
-  border-radius: var(--radius-md);
-}
-
-.hint-flow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-weight: 600;
-}
-
-.hint kbd {
-  color: var(--sage-ink);
-  background: var(--bg-raised);
-  border-color: transparent;
-  font-weight: 600;
-}
-
-.hint-close {
-  width: 24px;
-  height: 24px;
-  color: var(--sage-ink);
-  background: var(--bg-raised);
-}
-
-/* ---------- 复制成功确认条 ---------- */
-
-.copy-confirm {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  align-self: flex-start;
-  max-width: 100%;
-  padding: 8px 16px 8px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--sage-soft);
-  border: 1px solid var(--sage-border);
-  animation: confirm-in 0.18s ease;
-}
-
-@keyframes confirm-in {
-  from {
-    transform: translateY(6px);
-    opacity: 0;
-  }
-  to {
-    transform: none;
-    opacity: 1;
-  }
-}
-
-.copy-confirm-mark {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  flex: none;
-  border-radius: var(--radius-pill);
-  background: var(--sage);
-  color: var(--on-sage);
-}
-
-.copy-confirm-text {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--sage-ink);
-}
-
-.copy-confirm-note {
-  font-size: 12px;
-  color: var(--sage-ink);
-  opacity: 0.8;
-}
-
-.copy-confirm.err {
-  background: var(--danger-bg);
-  border-color: var(--danger-border);
-}
-
-.copy-confirm.err .copy-confirm-mark {
-  background: var(--danger);
-  color: var(--bg-page);
-}
-
-.copy-confirm.err .copy-confirm-text,
-.copy-confirm.err .copy-confirm-note {
-  color: var(--danger);
-}
-
-/* ---------- 移动端编辑区留白 ---------- */
-
-@media (max-width: 640px) {
-  .editor-area {
-    padding: 10px 12px;
-    gap: 10px;
-  }
-}
-
-/* ---------- v2：条目元信息条与变量填充表单（编辑区上方） ---------- */
-
-.entry-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px 10px;
-  padding: 6px 14px;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
-}
-
-/* 下拉与三个输入共用同一条基线：条目栏不再因为 32px 的图标按钮忽高忽低 */
-.entry-meta .entry-title,
-.entry-meta .entry-note,
-.entry-meta .entry-tags,
-.entry-meta .select.small {
-  height: 26px;
-}
-
-.entry-tags {
-  flex: 1 1 160px;
-  min-width: 140px;
-  max-width: 320px;
-  background: var(--bg-control);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  color: var(--text);
-  font-size: 12px;
-  padding: 4px 12px;
-  font-family: var(--font-ui);
-}
-
-.entry-tags::placeholder {
-  color: var(--muted-2);
-}
-
-.entry-tags:focus {
-  outline: none;
-  border-color: var(--accent-border);
-}
-
-/* —— 新片段 / 编辑中 的身份标识与标题、备注输入 —— */
-
-.meta-badge {
-  flex: none;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  padding: 2px 9px;
-  border-radius: var(--radius-pill);
-  line-height: 1.5;
-}
-
-/* 新片段：主色，提醒「这些内容还没入库」 */
-.meta-badge.new {
-  color: var(--accent-ink);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-}
-
-/* 编辑中：鼠尾草绿，示意内容已有归属、保存即续写 */
-.meta-badge.edit {
-  color: var(--sage-ink);
-  background: var(--sage-soft);
-  border: 1px solid var(--sage-border);
-}
-
-.meta-state {
-  font-size: 11.5px;
-  color: var(--muted-2);
-}
-
-.entry-title,
-.entry-note {
-  background: var(--bg-control);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  color: var(--text);
-  font-size: 12px;
-  padding: 4px 12px;
-  font-family: var(--font-ui);
-}
-
-.entry-title {
-  flex: 2 1 170px;
-  min-width: 140px;
-  max-width: 300px;
-}
-
-.entry-note {
-  flex: 3 1 220px;
-  min-width: 160px;
-}
-
-.entry-title::placeholder,
-.entry-note::placeholder {
-  color: var(--muted-2);
-}
-
-.entry-title:focus,
-.entry-note:focus {
-  outline: none;
-  border-color: var(--accent-border);
-}
-
-.select.small {
-  font-size: 12px;
-  padding: 3px 26px 3px 12px;
-}
-
-.varfill {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 14px;
-  background: var(--info-bg);
-  border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
-}
-
-.varfill-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--info);
-}
-
-.varfill-field {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.varfill-name {
-  font-size: 11.5px;
-  color: var(--muted);
+  flex-direction: column;
   font-family: var(--font-mono);
+  font-size: var(--ed-font);
 }
 
-.varfill-field input {
-  background: var(--bg-control);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  color: var(--text);
-  font-size: 12px;
-  padding: 4px 12px;
-  width: 180px;
-  max-width: 40vw;
+/* Prompt：无衬线、更大一号（不小于 16px），行高更松，适合读整段话 */
+.editor-frame[data-kind='prompt'] .editor-host {
+  --ed-font: max(calc(var(--editor-font-size, 14px) + 2px), 16px);
+  --ed-line-height: calc(var(--ed-font) * 26 / 16);
+  font-family: var(--font-ui);
 }
 
-.varfill .btn {
-  margin-left: auto;
+/* Prompt 是散文：不显示行号 */
+.editor-frame[data-kind='prompt'] .cm-gutters {
+  display: none;
+}
+
+/* Prompt 里的变量名用等宽：与 Markdown 代码段一致，一眼分得清「模板」和「话」 */
+.editor-frame[data-kind='prompt'] .cm-vp-placeholder {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.editor-host .cm-editor {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 滚动条：细、与边界同色，悬停才提亮 */
+.editor-host .cm-scroller {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.editor-host .cm-scroller::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.editor-host .cm-scroller::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background: var(--border-strong);
+  background-clip: padding-box;
+}
+
+.editor-host .cm-scroller::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+@media (max-width: 1023px) {
+  /* 窄屏：命令 15 / 24（字号下限 15px，手机上 12px 的等宽字看不清） */
+  .editor-host {
+    --ed-font: max(var(--editor-font-size, 14px), 15px);
+    --ed-line-height: calc(var(--ed-font) * 24 / 15);
+  }
+
+  .editor-frame[data-kind='prompt'] .editor-host {
+    --ed-font: max(calc(var(--editor-font-size, 14px) + 2px), 16px);
+  }
 }

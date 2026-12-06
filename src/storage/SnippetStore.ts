@@ -22,28 +22,55 @@ import {
   RestoreCapError,
   restoreBlockedByCap,
   saveSnippetsTo,
+  SNIPPET_MAX_CHARS,
   storedEntryCount,
   trashedSnippets,
   upsertSnippet,
   type SnippetStorageConfig,
 } from './snippets'
 
+/**
+ * upsert 的实际结果。界面只认它，不认「调用过 upsert」：
+ * 只有 ok 时条目才真的在磁盘上；失败时内存与磁盘都停在写入之前。
+ */
+export type UpsertResult =
+  { ok: true; snippet: Snippet; evicted: Snippet[] } | { ok: false; reason: UpsertFailure }
+
+export type UpsertFailure = 'empty' | 'too-long' | 'storage'
+
+/** 写盘失败时抛给调用方的错误（文案面向用户） */
+export const STORAGE_WRITE_MESSAGE = '本机存储空间不足，改动没有写入'
+export class StorageWriteError extends Error {
+  constructor() {
+    super(STORAGE_WRITE_MESSAGE)
+    this.name = 'StorageWriteError'
+  }
+}
+
 export interface SnippetStore {
   /** 当前快照（同步返回，便于 React 初始化）。含回收站墓碑，UI 用 alive/trash 视图取子集 */
   current(): Snippet[]
-  upsert(snippet: Snippet): void
+  /**
+   * 写入或更新一条，返回实际落盘结果：
+   * - 内容为空 / 超过单条上限：直接拒绝，不碰存储；
+   * - 存储写不进去：返回 storage，内存与磁盘都回到写入之前；
+   * - 成功：evicted 是因条数上限被挤出的在用条目（通常为空）。
+   */
+  upsert(snippet: Snippet): UpsertResult
+  /** 片段库已满时，再存一条新片段会被挤掉的那一条；未满返回 null（保存前据此提前告知） */
+  evictionCandidate(): Snippet | null
   /**
    * 删除进回收站：写墓碑（deletedAt = now），内容原样保留，保留期内可恢复。
-   * 云端模式下会触发 onRemove 钩子 → 入队服务端软删除。
+   * 云端模式下会触发 onRemove 钩子 → 入队服务端软删除。写盘失败时返回 false（条目原地不动）。
    */
-  trash(id: string): void
+  trash(id: string): boolean
   /** 批量删除进回收站（「清空全部片段」用）：只落盘一次，回调逐条触发 */
-  trashMany(ids: readonly string[]): void
+  trashMany(ids: readonly string[]): boolean
   /** 在用条目上限：恢复前要查，满了再恢复会挤掉别的条目 */
   readonly maxEntries: number
   /**
    * 从回收站恢复：墓碑清零、updatedAt 推到当前时刻。
-   * 在用条目已达上限时抛 RestoreCapError，避免截断时丢掉另一条。
+   * 在用条目已达上限时抛 RestoreCapError，写盘失败时抛 StorageWriteError，两者都不改任何数据。
    */
   restore(id: string): void
   /** 彻底删除单条（不可恢复）；仅对回收站里的墓碑生效 */
@@ -93,19 +120,40 @@ export class LocalSnippetStore implements SnippetStore {
     return this.list
   }
 
-  upsert(snippet: Snippet): void {
-    this.list = upsertSnippet(this.list, snippet)
-    this.persist()
-    this.hooks.onUpsert?.(snippet)
+  evictionCandidate(): Snippet | null {
+    const active = this.list.filter((s) => s.deletedAt == null)
+    if (active.length < this.storage.maxEntries) return null
+    return active.reduce((oldest, s) => (s.updatedAt < oldest.updatedAt ? s : oldest))
+  }
+
+  upsert(snippet: Snippet): UpsertResult {
+    // 这两种拒绝不碰存储：磁盘与内存都停在写入之前
+    if (snippet.content === '') return { ok: false, reason: 'empty' }
+    if (snippet.content.length > SNIPPET_MAX_CHARS) return { ok: false, reason: 'too-long' }
+    const before = this.list
+    this.list = upsertSnippet(before, snippet)
+    // 写不进去，或写完后这条没在磁盘上（被上限截掉）：都按失败处理，内存回到写入之前
+    const stored = this.persist() ? this.list.find((s) => s.id === snippet.id) : undefined
+    if (!stored) {
+      this.list = before
+      return { ok: false, reason: 'storage' }
+    }
+    const evicted = before.filter(
+      (s) =>
+        s.deletedAt == null && s.id !== snippet.id && !this.list.some((kept) => kept.id === s.id),
+    )
+    this.hooks.onUpsert?.(stored)
     this.emit()
+    return { ok: true, snippet: stored, evicted }
   }
 
-  trash(id: string): void {
-    this.trashMany([id])
+  trash(id: string): boolean {
+    return this.trashMany([id])
   }
 
-  trashMany(ids: readonly string[]): void {
-    let next = this.list
+  trashMany(ids: readonly string[]): boolean {
+    const before = this.list
+    let next = before
     const affected: string[] = []
     for (const id of ids) {
       const entry = next.find((s) => s.id === id)
@@ -114,9 +162,12 @@ export class LocalSnippetStore implements SnippetStore {
       next = markTrashed(next, id)
       affected.push(id)
     }
-    if (affected.length === 0) return
+    if (affected.length === 0) return true
     this.list = next
-    this.persist()
+    if (!this.persist()) {
+      this.list = before
+      return false
+    }
     for (const id of affected) {
       // 仅本地条目连 id 都不离开浏览器（「永不离开浏览器」的承诺）；
       // 服务端根本没这条，入队一条 DELETE 只会白跑一趟
@@ -124,6 +175,7 @@ export class LocalSnippetStore implements SnippetStore {
       this.hooks.onRemove?.(id)
     }
     this.emit()
+    return true
   }
 
   restore(id: string): void {
@@ -132,8 +184,12 @@ export class LocalSnippetStore implements SnippetStore {
     if (restoreBlockedByCap(this.list, this.storage.maxEntries)) {
       throw new RestoreCapError()
     }
+    const before = this.list
     this.list = markRestored(this.list, id)
-    this.persist()
+    if (!this.persist()) {
+      this.list = before
+      throw new StorageWriteError()
+    }
     this.emit()
   }
 
@@ -155,13 +211,15 @@ export class LocalSnippetStore implements SnippetStore {
   purgeExpired(now = Date.now()): number {
     const expired = this.list.filter((s) => isTrashExpired(s, now)).map((s) => s.id)
     if (expired.length === 0) return 0
-    this.hardRemove(expired)
+    if (!this.hardRemove(expired)) return 0
     this.emit()
     return expired.length
   }
 
   remove(id: string): void {
+    const before = this.list
     this.hardRemove([id])
+    if (this.list === before) return
     this.hooks.onRemove?.(id)
     this.emit()
   }
@@ -171,6 +229,7 @@ export class LocalSnippetStore implements SnippetStore {
   }
 
   replaceAll(snippets: Snippet[]): void {
+    // 全量替换的内容来自服务端（或登出回退）：即使暂时写不进磁盘，内存也以这份为准
     this.list = snippets
     this.persist()
     this.emit()
@@ -182,17 +241,24 @@ export class LocalSnippetStore implements SnippetStore {
   }
 
   /** 硬删且不触发写透钩子：回收站的彻底删除/清空不需要再往服务端入队软删除 */
-  private hardRemove(ids: readonly string[]): void {
-    this.list = dropSnippets(this.list, ids)
-    this.persist()
+  private hardRemove(ids: readonly string[]): boolean {
+    const before = this.list
+    this.list = dropSnippets(before, ids)
+    if (!this.persist()) {
+      this.list = before
+      return false
+    }
+    return true
   }
 
-  private persist(): void {
-    saveSnippetsTo(this.storage, this.list)
-    const saved = loadSnippetsFrom(this.storage)
-    // saveSnippetsTo 在存储彻底失败时会删掉键：不要把内存里还在的数据换成空列表
-    if (saved.length === 0 && this.list.length > 0) return
-    this.list = saved
+  /**
+   * 写盘并回读。失败时磁盘保持原样，返回 false（内存由调用方恢复到写入之前）。
+   * 成功后内存里只有「确实在磁盘上」的条目——界面不会展示一条其实没存上的片段。
+   */
+  private persist(): boolean {
+    if (!saveSnippetsTo(this.storage, this.list)) return false
+    this.list = loadSnippetsFrom(this.storage)
+    return true
   }
 
   private emit(): void {

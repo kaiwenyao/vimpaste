@@ -3,50 +3,43 @@
  *
  * 覆盖用户真正在意的三件事：
  *   1. 删除后条目不再立刻消失——它去回收站了，刷新页面还在；
- *   2. 能恢复（回到片段库）也能彻底删除（真的没了）；
+ *   2. 能恢复（回到片段库）也能彻底删除（真的没了，而且要走确认框）；
  *   3. 保留期与到期清除是可见、可解释的（「剩余 N 天」+ 打开即清理过期墓碑）。
  */
 import { expect, test, type Page } from '@playwright/test'
-import { K3S, setDoc, saveViaToolbar } from './helpers'
+import {
+  K3S,
+  clearEditor,
+  HISTORY_KEY,
+  isNarrow,
+  openEditorView,
+  openLibrary,
+  openTrash,
+  pageOverflow,
+  readHistory,
+  row,
+  rowMenu,
+  saveViaToolbar,
+  setDoc,
+} from './helpers'
 
 const ITEM = /^curl -sfL https/
-const HISTORY_KEY = 'vimpaste.history.v1'
 const DAY = 24 * 60 * 60 * 1000
-
-async function openSaved(page: Page) {
-  await page.getByRole('button', { name: '已保存片段' }).click()
-  await expect(page.locator('.saved-page')).toBeVisible()
-  return page.locator('.saved-page')
-}
-
-/** 从回收站/详情页回到片段库时已经在页面上，不需要再点工具栏按钮 */
-async function currentSavedPage(page: Page) {
-  await expect(page.locator('.saved-page')).toBeVisible()
-  return page.locator('.saved-page')
-}
 
 /** 存一条 K3S 片段，然后在片段库里把它删除（进回收站） */
 async function saveAndDelete(page: Page) {
   await page.goto('/')
   await setDoc(page, K3S)
   await saveViaToolbar(page)
-  const saved = await openSaved(page)
-  // 删除要先过确认对话框：点完删除按钮列表还在，确认后才进回收站
-  await saved.getByRole('button', { name: /删除「curl -sfL/ }).click()
+  await openLibrary(page)
+  // 删除要先过确认框：行菜单 → 删除 → 确认
+  await rowMenu(page, ITEM).click()
+  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   await page
     .getByRole('dialog', { name: /^删除「curl -sfL/ })
-    .getByRole('button', {
-      name: /^确认删除「curl -sfL/,
-    })
+    .getByRole('button', { name: /^确认删除「curl -sfL/ })
     .click()
-  await expect(saved.getByText('还没有保存过任何内容')).toBeVisible()
-}
-
-function stored(page: Page) {
-  return page.evaluate(
-    (k) => JSON.parse(localStorage.getItem(k) ?? '[]') as { deletedAt: number | null }[],
-    HISTORY_KEY,
-  )
+  await expect(page.getByText('片段库是空的')).toBeVisible()
 }
 
 test.describe('回收站（本地路径）', () => {
@@ -54,130 +47,146 @@ test.describe('回收站（本地路径）', () => {
     await saveAndDelete(page)
 
     // 删除不等于抹掉：内容仍在存储里，带 deletedAt 墓碑
-    const rows = await stored(page)
-    expect(rows).toHaveLength(1)
-    expect(rows[0].deletedAt).not.toBeNull()
+    let history = await readHistory(page)
+    expect(history).toHaveLength(1)
+    expect(history[0].deletedAt).not.toBeNull()
 
-    // 从片段库页脚进入回收站：能看到刚删的条目与剩余天数
-    await page.getByRole('button', { name: '回收站（1 条）' }).click()
-    await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
+    // 片段库标题行的入口显示条数；回收站里有刚删的条目与剩余天数
+    await openTrash(page)
     await expect(page.getByRole('button', { name: /^恢复「curl -sfL/ })).toBeVisible()
     await expect(page.getByText(/剩余 30 天/)).toBeVisible()
     await expect(page.getByText(/保留 30 天/)).toBeVisible()
-    // 按删除时间分组列出
-    await expect(page.locator('.trash-page .history-group')).toContainText('今天删除')
+    // 每一行自带删除时间
+    await expect(page.locator('.trash-row .row-meta').first()).toContainText('删除于 ')
 
     // 刷新（#/trash 直达）：仍在回收站页面，条目还在
     await page.reload()
     await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
     await expect(page.getByRole('button', { name: /^恢复「curl -sfL/ })).toBeVisible()
 
-    // 恢复 → 回到片段库；回收站清空
+    // 恢复 → 回收站清空
     await page.getByRole('button', { name: /^恢复「curl -sfL/ }).click()
     await expect(page.getByText('回收站是空的')).toBeVisible()
-    const restored = await stored(page)
-    expect(restored).toHaveLength(1)
-    expect(restored[0].deletedAt).toBeNull()
+    history = await readHistory(page)
+    expect(history[0].deletedAt).toBeFalsy()
 
+    // 回到片段库：条目回来了
     await page.getByRole('button', { name: '返回片段库' }).click()
-    const saved = await currentSavedPage(page)
-    await expect(saved.getByRole('button', { name: ITEM })).toBeVisible()
+    await expect(page.locator('.library')).toBeVisible()
+    await expect(row(page, ITEM)).toBeVisible()
   })
 
   test('浏览器后退键可用：#/trash ↔ #/saved 之间往返', async ({ page }) => {
     await saveAndDelete(page)
-
-    await page.getByRole('button', { name: '回收站（1 条）' }).click()
-    await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
+    await openTrash(page)
 
     await page.goBack()
-    await expect(page.getByRole('heading', { name: '已保存' })).toBeVisible()
+    await expect(page.locator('.library')).toBeVisible()
+    await expect(row(page, ITEM)).toHaveCount(0) // 已删除，不在片段库里
 
     await page.goForward()
     await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
     await expect(page.getByRole('button', { name: /^恢复「curl -sfL/ })).toBeVisible()
   })
 
-  test('顶部保留期说明与列表同处一个居中内容列（不被 margin 简写甩到页面最左）', async ({
-    page,
-  }) => {
+  test('保留期说明与列表同处一列，不被甩到页面最左；页面无横向溢出', async ({ page }) => {
     await saveAndDelete(page)
-    await page.getByRole('button', { name: '回收站（1 条）' }).click()
-    await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
+    await openTrash(page)
 
-    // 说明块是 .page 的直接子元素，靠 `.page > *` 的 margin-inline:auto 居中；
-    // 曾经 `.trash-note { margin: 0 }` 把 auto 覆盖掉，说明块单飞贴到浏览器最左边。
-    const box = (selector: string) =>
-      page.locator(selector).evaluate((el) => {
-        const rect = el.getBoundingClientRect()
-        return { left: rect.left, width: rect.width }
-      })
-
-    const note = await box('.trash-page .trash-note')
-    const topbar = await box('.trash-page .page-topbar')
-    const row = await box('.trash-page .trash-row')
-
-    // 与页头、列表行同一条左基线（1px 容差吸收亚像素/边框差）
-    expect(Math.abs(note.left - topbar.left)).toBeLessThanOrEqual(1)
-    expect(Math.abs(note.left - row.left)).toBeLessThanOrEqual(1)
-    // 仍在 880px 内容列内，没有因为丢掉 max-width 而拉满整页
-    expect(note.width).toBeLessThanOrEqual(880.5)
+    // 说明块的文字与列表行左对齐（块本身贴边，靠内边距缩进）
+    const lefts = await page.evaluate(() => {
+      const note = document.querySelector('.trash-note') as HTMLElement
+      const noteLeft =
+        note.getBoundingClientRect().left + parseFloat(getComputedStyle(note).paddingLeft)
+      const rowLeft = document.querySelector('.trash-row')?.getBoundingClientRect().left ?? -1
+      return { noteLeft, rowLeft, viewport: document.documentElement.clientWidth }
+    })
+    expect(Math.abs(lefts.noteLeft - lefts.rowLeft)).toBeLessThanOrEqual(1.5)
+    expect(lefts.noteLeft).toBeGreaterThan(0)
+    expect(lefts.noteLeft).toBeLessThan(lefts.viewport / 2)
+    expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
   })
 
-  test('彻底删除：单条与清空回收站都真的要二次确认，之后存储里再无痕迹', async ({ page }) => {
+  test('彻底删除：单条与清空回收站都要确认，取消不删，确认后存储里再无痕迹', async ({ page }) => {
     await saveAndDelete(page)
-    await page.getByRole('button', { name: '回收站（1 条）' }).click()
-    await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
+    await openTrash(page)
 
-    // 单条彻底删除：第一次点击只是进入确认态，第二次才真的删
+    // 单条彻底删除：先弹确认框（焦点在取消），存储不变
     await page.getByRole('button', { name: /^彻底删除「curl -sfL/ }).click()
-    await expect(page.getByRole('button', { name: /^确认彻底删除「curl -sfL/ })).toBeVisible()
-    expect(await stored(page)).toHaveLength(1)
-    await page.getByRole('button', { name: /^确认彻底删除「curl -sfL/ }).click()
+    const purge = page.getByRole('dialog', { name: /^彻底删除「curl -sfL/ })
+    await expect(purge).toContainText('这条内容会立即从这台设备上删除，无法恢复。')
+    await expect(purge.getByRole('button', { name: '取消' })).toBeFocused()
+    expect(await readHistory(page)).toHaveLength(1)
+    // 按 Esc：只关闭，不删
+    await page.keyboard.press('Escape')
+    await expect(purge).toBeHidden()
+    expect(await readHistory(page)).toHaveLength(1)
+    // 再来一次并确认：真的删了
+    await page.getByRole('button', { name: /^彻底删除「curl -sfL/ }).click()
+    await purge.getByRole('button', { name: /^确认彻底删除「curl -sfL/ }).click()
     await expect(page.getByText('回收站是空的')).toBeVisible()
-    expect(await stored(page)).toHaveLength(0)
+    expect(await readHistory(page)).toHaveLength(0)
 
-    // 再来一条，用「清空回收站」：第一次点击只是进入确认态
+    // 再来一条，用「清空回收站」：同样先确认
     await saveAndDelete(page)
-    await page.getByRole('button', { name: '回收站（1 条）' }).click()
+    await openTrash(page)
     await page.getByRole('button', { name: '清空回收站' }).click()
-    await expect(page.getByRole('button', { name: '确认清空回收站' })).toBeVisible()
-    expect(await stored(page)).toHaveLength(1)
-
-    await page.getByRole('button', { name: '确认清空回收站' }).click()
+    const empty = page.getByRole('dialog', { name: '清空回收站？' })
+    await expect(empty).toContainText('回收站里的 1 条内容会全部删除，无法恢复。')
+    await empty.getByRole('button', { name: '取消' }).click()
+    expect(await readHistory(page)).toHaveLength(1)
+    await page.getByRole('button', { name: '清空回收站' }).click()
+    await empty.getByRole('button', { name: /^确认清空回收站/ }).click()
     await expect(page.getByText('回收站是空的')).toBeVisible()
-    expect(await stored(page)).toHaveLength(0)
+    expect(await readHistory(page)).toHaveLength(0)
   })
 
-  test('「清空全部片段」把条目送进回收站，可整批恢复', async ({ page }) => {
+  test('「清空片段库」把条目送进回收站，可整批恢复', async ({ page }) => {
     await page.goto('/')
     // 两次入库之间用「清空编辑器」断开与当前条目的关联，否则第二次保存是更新同一条
     await setDoc(page, K3S)
     await saveViaToolbar(page)
-    await page.getByRole('button', { name: '清空编辑器' }).click()
-    await page.getByRole('button', { name: '确认清空全部内容' }).click()
+    await clearEditor(page)
     await setDoc(page, 'docker run -d -p 80:80 nginx')
     await saveViaToolbar(page)
 
-    const saved = await openSaved(page)
-    await expect(saved.locator('.history-row')).toHaveCount(2)
-    await saved.getByRole('button', { name: '清空全部片段（可在回收站恢复）' }).click()
-    await saved.getByRole('button', { name: '确认清空全部片段（可在回收站恢复）' }).click()
-    await expect(saved.getByText('还没有保存过任何内容')).toBeVisible()
+    await openLibrary(page)
+    await expect(page.locator('.row-list .row')).toHaveCount(2)
+    await page.getByRole('button', { name: '片段库操作' }).click()
+    await page.getByRole('menuitem', { name: '清空片段库' }).click()
+    await page.getByRole('button', { name: '全部移入回收站' }).click()
+    await expect(page.getByText('片段库是空的')).toBeVisible()
 
     // 两条都进了回收站，不是被抹掉
-    await page.getByRole('button', { name: '回收站（2 条）' }).click()
+    await openTrash(page)
     await expect(page.locator('.trash-row')).toHaveCount(2)
 
-    const restoreButtons = page.getByRole('button', { name: /^恢复「/ })
-    await restoreButtons.first().click()
+    await page
+      .getByRole('button', { name: /^恢复「/ })
+      .first()
+      .click()
     await expect(page.locator('.trash-row')).toHaveCount(1)
-    const remaining = await stored(page)
-    expect(remaining.filter((s) => s.deletedAt === null)).toHaveLength(1)
+    const history = await readHistory(page)
+    expect(history.filter((s) => s.deletedAt === null)).toHaveLength(1)
+  })
+
+  test('删除后撤销：不用进回收站就能把条目要回来', async ({ page }) => {
+    await page.goto('/')
+    await setDoc(page, K3S)
+    await saveViaToolbar(page)
+    await openLibrary(page)
+    await rowMenu(page, ITEM).click()
+    await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+    await page.getByRole('button', { name: /^确认删除「curl -sfL/ }).click()
+
+    await expect(page.getByRole('status')).toContainText('已把「curl -sfL https://get.k3s.io')
+    await page.getByRole('button', { name: '撤销' }).click()
+    await expect(page.getByRole('status')).toHaveText('已恢复到片段库')
+    await expect(row(page, ITEM)).toBeVisible()
+    expect((await readHistory(page))[0].deletedAt).toBeFalsy()
   })
 
   test('超过 30 天的墓碑：打开应用即清除，回收站与存储里都不再出现', async ({ page }) => {
-    // 先造两条墓碑：一条刚删、一条 31 天前删的
     await page.goto('/')
     await page.evaluate(
       ({ key, day }) => {
@@ -221,29 +230,25 @@ test.describe('回收站（本地路径）', () => {
 
     // 而且是真的从存储里清掉了（不是只隐藏）
     await expect
-      .poll(async () =>
-        page.evaluate((k) => {
-          const rows = JSON.parse(localStorage.getItem(k) ?? '[]') as { id: string }[]
-          return rows.map((r) => r.id).join(',')
-        }, HISTORY_KEY),
-      )
+      .poll(async () => (await readHistory(page)).map((r) => r.id).join(','))
       .toBe('fresh')
   })
 
-  test('收藏夹删除不进回收站（收藏夹不是片段）', async ({ page }) => {
+  test('片段库为空时回收站入口仍可用；片段仍在库里（回收站为空 ≠ 片段没了）', async ({ page }) => {
     await page.goto('/')
     await setDoc(page, K3S)
     await saveViaToolbar(page)
 
-    // 未登录没有收藏夹面板：回收站入口仍然可用，且此时应为空
-    const saved = await openSaved(page)
-    await expect(saved.getByRole('button', { name: '回收站（空）' })).toBeVisible()
-    await saved.getByRole('button', { name: '回收站（空）' }).click()
+    await openLibrary(page)
+    await openTrash(page)
     await expect(page.getByText('回收站是空的')).toBeVisible()
 
-    // 片段仍在库里（回收站为空 ≠ 片段没了）
     await page.getByRole('button', { name: '返回片段库' }).click()
-    const back = await currentSavedPage(page)
-    await expect(back.getByRole('button', { name: ITEM })).toBeVisible()
+    await expect(row(page, ITEM)).toBeVisible()
+    // 从回收站也能直接回编辑器
+    await openEditorView(page)
+    expect(await page.evaluate(() => window.__vimpaste?.getDoc() ?? '')).toBe(K3S)
+    await openLibrary(page)
+    if (isNarrow(page)) await expect(page.getByRole('button', { name: /^回收站（/ })).toBeVisible()
   })
 })

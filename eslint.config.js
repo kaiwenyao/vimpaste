@@ -8,6 +8,7 @@ export default tseslint.config(
   {
     ignores: [
       'dist/**',
+      'dist-cloud/**',
       'dev-dist/**',
       'coverage/**',
       'node_modules/**',
@@ -19,6 +20,13 @@ export default tseslint.config(
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  {
+    // public/ 里是不经打包的浏览器脚本（主题预置、Service Worker 退役脚本）：按浏览器全局检查
+    files: ['public/**/*.js'],
+    languageOptions: {
+      globals: { ...globals.browser, ...globals.serviceworker },
+    },
+  },
   {
     files: ['**/*.{ts,tsx}'],
     plugins: {

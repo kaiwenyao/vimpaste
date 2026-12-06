@@ -1,14 +1,14 @@
 /* VimPaste 样式入口 —— 只负责按层级汇总各分片，具体规则见同目录下的文件。
-   视觉体系来自 Claude Design「Organic」设计稿（暖米色 + 陶土色 + 鼠尾草绿），
-   仍旧不加载任何远程资源：字体只声明栈，不发网络请求（见 tokens.css 注释）。
+   视觉体系见 docs/ui-ux-redesign.md：石墨深色 / 雾灰浅色 / 高对比三套主题共用同一套令牌。
+   不加载任何远程资源：字体随构建产物一并发布（fonts.css），不发网络请求。
 
-   层级：令牌 → 基础与原子控件 → 各功能区。 */
+   层级：令牌 → 基础与原子控件 → 应用外壳与编辑器 → 片段库 / 详情 / 回收站 → 对话框。 */
 
+@import './fonts.css';
 @import './tokens.css';
 @import './base.css';
-@import './toolbar.css';
+@import './app.css';
 @import './editor.css';
-@import './saved.css';
+@import './library.css';
 @import './collections.css';
 @import './dialog.css';
-@import './status.css';

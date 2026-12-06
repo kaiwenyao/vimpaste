@@ -20,34 +20,16 @@ declare global {
   }
 }
 
-import type { Page } from '@playwright/test'
-import { expect } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 /**
- * 保存按钮的无障碍名称随去向变化：新片段 =「保存为新片段」，编辑中 =「保存修改到「<标题>」」，
+ * 保存按钮的无障碍名称随去向变化：新片段 =「保存到片段库」，编辑中 =「保存修改到「<标题>」」，
  * 已保存 = 「当前内容已保存到片段库」。用它定位「这次保存会发生什么」的那个按钮。
  */
-export const SAVE_BTN = /^保存(为新片段|修改)/
+export const SAVE_BTN = /^保存(到片段库|修改)/
 export const SAVED_BTN = /当前内容已保存到片段库/
-/** 保存后的 toast 也跟去向走：新片段=「已保存为新片段」，编辑中=「已保存修改到当前片段」 */
-export const SAVE_TOAST = /^已保存(为新片段|修改到当前片段)$/
-
-/** 点保存：先等它由「已保存」回到可操作，再点（避免落在禁用按钮上被静默吞掉）。
- *  新片段会先弹出类型选择，点当前编辑器形态对应的那一项后才真正入库。 */
-export async function saveViaToolbar(page: Page): Promise<void> {
-  const button = page.getByRole('button', { name: SAVE_BTN })
-  await expect(button).toBeEnabled()
-  const isNew = (await button.innerText()).includes('保存为新片段')
-  await button.click()
-  if (isNew) await confirmCurrentKind(page)
-  await expect(page.getByRole('status')).toHaveText(SAVE_TOAST)
-}
-
-/** 新片段保存对话框：点与当前编辑器形态一致的那一项 */
-export async function confirmCurrentKind(page: Page): Promise<void> {
-  const kindDialog = page.getByRole('dialog', { name: '保存为哪种片段？' })
-  await kindDialog.getByRole('button', { pressed: true }).click()
-}
+/** 保存后的播报也跟去向走：新片段「已保存到本机」，编辑中「已保存对「标题」的修改」 */
+export const SAVE_TOAST = /^已保存(到本机|对「.+」的修改)$/
 
 export async function getDoc(page: Page): Promise<string> {
   return page.evaluate(() => window.__vimpaste?.getDoc() ?? '')
@@ -64,4 +46,237 @@ export async function setSel(page: Page, pos: number): Promise<void> {
 
 export async function getSelection(page: Page) {
   return page.evaluate(() => window.__vimpaste?.getSelection() ?? null)
+}
+
+/**
+ * 桌面布局从 1024 px 起。窄屏是另一套结构：保存 / 复制在底部动作条，
+ * 设置、清空、属性与变量收在菜单和贴底面板里。下面的入口在两种布局下都能用。
+ */
+export function isNarrow(page: Page): boolean {
+  return (page.viewportSize()?.width ?? 1280) < 1024
+}
+
+/** 全局导航 */
+export function nav(page: Page): Locator {
+  return page.getByRole('navigation', { name: '全局导航' })
+}
+
+/** 上下文栏（窄屏为上下文行）：当前片段与它的保存状态 */
+export function contextBar(page: Page): Locator {
+  return page.locator('.context-bar')
+}
+
+export function saveButton(page: Page): Locator {
+  return page.getByRole('button', { name: SAVE_BTN })
+}
+
+export function savedButton(page: Page): Locator {
+  return page.getByRole('button', { name: SAVED_BTN })
+}
+
+/** 「复制」：名称不随「已复制 / 复制失败」的可见文案变化 */
+export function copyButton(page: Page): Locator {
+  return page.getByRole('button', { name: '复制', exact: true })
+}
+
+/**
+ * 复制原模板（不替换变量）。桌面上是上下文栏的「复制」；
+ * 窄屏上带变量的 Prompt 的动作条被「填充并复制」占着，原模板在「⋯」菜单里。
+ */
+export async function copyRawTemplate(page: Page): Promise<void> {
+  const direct = copyButton(page)
+  if (await direct.isVisible()) return direct.click()
+  await editorMenuTrigger(page).click()
+  await page.getByRole('menuitem', { name: '复制原模板' }).click()
+}
+
+/** 窄屏上下文行的「⋯」：属性 / 填充变量 / 复制原模板 / 折行 / 清空编辑器 */
+function editorMenuTrigger(page: Page): Locator {
+  return page.getByRole('button', { name: '更多操作', exact: true })
+}
+
+/** 占位符导航（数量为零时整组收起） */
+export function placeholderNav(page: Page): Locator {
+  return page.getByRole('group', { name: '占位符导航' })
+}
+
+/** 点保存并等到「已保存」的播报（新片段与编辑中两态通用） */
+export async function saveViaToolbar(page: Page): Promise<void> {
+  const button = saveButton(page)
+  await expect(button).toBeEnabled()
+  await button.click()
+  await expect(page.getByRole('status')).toHaveText(SAVE_TOAST)
+}
+
+/** 打开设置：桌面在导航上，窄屏在「更多」菜单里 */
+export async function openSettings(page: Page): Promise<Locator> {
+  if (isNarrow(page)) {
+    await nav(page).getByRole('button', { name: '更多', exact: true }).click()
+    await page.getByRole('menuitem', { name: '编辑器设置' }).click()
+  } else {
+    await nav(page).getByRole('button', { name: '设置', exact: true }).click()
+  }
+  const dialog = page.getByRole('dialog', { name: '编辑器设置' })
+  await expect(dialog).toBeVisible()
+  return dialog
+}
+
+export async function closeSettings(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '关闭设置' }).click()
+  await expect(page.getByRole('dialog', { name: '编辑器设置' })).toBeHidden()
+}
+
+/** 「新建命令 / 新建 Prompt」：编辑器与片段库共用的入口 */
+export async function startNew(page: Page, kind: '命令' | 'Prompt'): Promise<void> {
+  const label = kind === 'Prompt' ? '新建 Prompt' : '新建命令'
+  if (isNarrow(page)) await nav(page).getByRole('button', { name: '更多', exact: true }).click()
+  else await nav(page).getByRole('button', { name: '新建', exact: true }).click()
+  await page.getByRole('menuitem', { name: label, exact: true }).click()
+  await expect(page.locator('.editor-view')).toBeVisible()
+  await expect(page.locator('.cm-content')).toBeVisible()
+  await expect(contextBar(page)).toContainText(label)
+}
+
+/** 清空编辑器（显式的「开始新片段」）：空内容时入口不可用，直接返回 */
+export async function clearEditor(page: Page): Promise<void> {
+  const trigger = isNarrow(page)
+    ? editorMenuTrigger(page)
+    : page.getByRole('button', { name: '清空编辑器', exact: true })
+  if (!(await trigger.isEnabled())) return
+  await trigger.click()
+  if (isNarrow(page)) await page.getByRole('menuitem', { name: '清空编辑器' }).click()
+  const dialog = page.getByRole('dialog', { name: '清空编辑器？' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '确认清空全部内容' }).click()
+  await expect(dialog).toBeHidden()
+  expect(await getDoc(page)).toBe('')
+}
+
+/**
+ * 语言下拉：桌面上在编辑条里；窄屏上在属性面板里（会先把面板打开）。
+ * Prompt 没有窄屏语言入口（固定 Markdown / 纯文本，放在桌面编辑条上）。
+ */
+export async function languageSelect(page: Page): Promise<Locator> {
+  if (isNarrow(page)) {
+    const panel = await openPropsPanel(page)
+    return panel.getByRole('combobox', { name: '语言' })
+  }
+  return page.locator('.editor-strip').getByRole('combobox', { name: '语言' })
+}
+
+/** 属性面板：桌面停靠在右侧，窄屏是贴底面板。返回面板容器（已打开时直接返回它） */
+export async function openPropsPanel(page: Page): Promise<Locator> {
+  if (isNarrow(page)) {
+    const open = page.getByRole('dialog', { name: '属性' })
+    if (await open.isVisible()) return open
+    await editorMenuTrigger(page).click()
+    await page.getByRole('menuitem', { name: '属性', exact: true }).click()
+    await expect(open).toBeVisible()
+    return open
+  }
+  const toggle = page.getByRole('button', { name: '属性', exact: true })
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
+  const panel = page.locator('.side-panel')
+  await expect(panel).toBeVisible()
+  return panel
+}
+
+export async function closePanel(page: Page): Promise<void> {
+  if (isNarrow(page)) {
+    await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+    return
+  }
+  // 桌面上没开着面板就什么都不做（语言下拉在编辑条上，不经过面板）
+  const close = page.getByRole('button', { name: '关闭面板' })
+  if ((await close.count()) === 0) return
+  await close.click()
+  await expect(page.locator('.side-panel')).toHaveCount(0)
+}
+
+/** 「填充变量」面板：只在 Prompt 有变量时出现 */
+export async function openVarsPanel(page: Page): Promise<Locator> {
+  if (isNarrow(page)) {
+    await page.getByRole('button', { name: /^填充变量，已填写/ }).click()
+    const sheet = page.getByRole('dialog', { name: '填充变量' })
+    await expect(sheet).toBeVisible()
+    return sheet
+  }
+  const toggle = page.getByRole('button', { name: '填充变量', exact: true })
+  await expect(toggle).toBeVisible()
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
+  const panel = page.locator('.side-panel')
+  await expect(panel).toBeVisible()
+  return panel
+}
+
+/** 打开片段库并等待页面出现 */
+export async function openLibrary(page: Page): Promise<Locator> {
+  await nav(page)
+    .getByRole('button', { name: /^片段库/ })
+    .click()
+  const library = page.locator('.library')
+  await expect(library).toBeVisible()
+  if (!isNarrow(page)) await expect(page.getByRole('heading', { name: '片段库' })).toBeVisible()
+  return library
+}
+
+/** 回到编辑器（全局导航；编辑器常驻挂载，内容保持） */
+export async function openEditorView(page: Page): Promise<void> {
+  await nav(page).getByRole('button', { name: '编辑器', exact: true }).click()
+  await expect(page.locator('.editor-view')).toBeVisible()
+}
+
+/** 片段库里的一条（行主按钮；名称以标题开头） */
+export function row(page: Page, title: string | RegExp): Locator {
+  return page.locator('.row-list .row-main').filter({ hasText: title }).first()
+}
+
+/**
+ * 点某一条：桌面选中并在右侧预览，窄屏进入详情页。返回详情 / 预览区。
+ * 窄屏上从详情返回用 backToList()。
+ */
+export async function openDetail(page: Page, title: string | RegExp): Promise<Locator> {
+  await row(page, title).click()
+  const article = page.getByRole('article')
+  await expect(article).toBeVisible()
+  return article
+}
+
+/** 窄屏：从详情页返回片段列表（桌面上没有这一步，直接返回） */
+export async function backToList(page: Page): Promise<void> {
+  if (!isNarrow(page)) return
+  await page.getByRole('button', { name: '返回片段列表' }).click()
+  await expect(page.getByRole('button', { name: '返回片段列表' })).toHaveCount(0)
+}
+
+/** 行内「⋯」菜单（复制、置顶、移到收藏夹、删除都收在这里） */
+export function rowMenu(page: Page, title: string | RegExp): Locator {
+  return page
+    .locator('.row')
+    .filter({ hasText: title })
+    .first()
+    .getByRole('button', { name: /^更多操作：/ })
+}
+
+/** 打开回收站（片段库标题行的入口，名称带条数） */
+export async function openTrash(page: Page): Promise<void> {
+  await page.getByRole('button', { name: /^回收站（/ }).click()
+  await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
+}
+
+export const HISTORY_KEY = 'vimpaste.history.v1'
+
+export function readHistory(page: Page): Promise<Record<string, unknown>[]> {
+  return page.evaluate(
+    (k) => JSON.parse(localStorage.getItem(k) ?? '[]') as Record<string, unknown>[],
+    HISTORY_KEY,
+  )
+}
+
+/** 页面级横向溢出的像素数（0 = 没有） */
+export function pageOverflow(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const el = document.documentElement
+    return el.scrollWidth - el.clientWidth
+  })
 }

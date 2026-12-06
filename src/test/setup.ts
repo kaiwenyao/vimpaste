@@ -38,9 +38,12 @@ rangeProto.getBoundingClientRect ??= () =>
     toJSON: () => ({}),
   }) as DOMRect
 
+// jsdom 没有布局，媒体查询恒为 false。这里让「桌面布局」查询命中：
+// 单测默认按桌面结构渲染（上下文栏里的保存 / 复制按钮、停靠面板），
+// 需要窄屏结构的测试自行覆写 window.matchMedia。
 window.matchMedia ??= ((query: string) =>
   ({
-    matches: false,
+    matches: /min-width:\s*1024px/.test(query),
     media: query,
     onchange: null,
     addListener: vi.fn(),

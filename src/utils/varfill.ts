@@ -1,7 +1,8 @@
 /**
  * 变量填充（plan-v2-accounts.md §8 Phase 6）：
  * 解析 {{变量}} 生成表单，填充后只影响复制出去的内容，原文不被修改。
- * 每个变量上次填的值记在 localStorage（键 vimpaste.varfill.v1，按条目隔离）——
+ * 变量值记忆是可选功能（偏好 rememberVarValues，默认关闭）：开启后每个变量上次填的值
+ * 记在 localStorage（键 vimpaste.varfill.v1，按条目隔离），并提供清除入口——
  * 这是「仅本地」语义的数据，永不进入同步队列。
  */
 import { parsePromptVariables } from '../detection/placeholders'
@@ -37,9 +38,7 @@ function loadMemory(): VarFillMemory {
 
 export function rememberVarValues(snippetId: string, values: Record<string, string>): void {
   const memory = loadMemory()
-  const nonEmpty = Object.fromEntries(
-    Object.entries(values).filter(([, v]) => v !== ''),
-  )
+  const nonEmpty = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== ''))
   if (Object.keys(nonEmpty).length === 0) delete memory[snippetId]
   else memory[snippetId] = nonEmpty
   try {
@@ -59,6 +58,24 @@ export function lastVarValues(snippetId: string, names: string[]): Record<string
 /** 上次值回填后仍有变量为空 → 表单不算完成 */
 export function missingVars(names: string[], values: Record<string, string>): string[] {
   return names.filter((n) => (values[n] ?? '').trim() === '')
+}
+
+/** 清除入口：忘掉这台设备上记住的全部变量值（关闭「记住填写的值」时也调用它） */
+export function clearVarValues(): void {
+  try {
+    localStorage.removeItem(VARFILL_KEY)
+  } catch {
+    /* 存储不可用时忽略：本来也读不到 */
+  }
+}
+
+/** 这台设备上是否留着记住的变量值（「清除」入口据此决定是否显示） */
+export function hasRememberedVarValues(): boolean {
+  try {
+    return Object.keys(loadMemory()).length > 0
+  } catch {
+    return false
+  }
 }
 
 export { parsePromptVariables, fillPromptTemplate }

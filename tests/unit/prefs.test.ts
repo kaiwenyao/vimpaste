@@ -1,13 +1,59 @@
-import { describe, expect, it } from 'vitest'
-import { DEFAULT_PREFS, loadPrefs, savePrefs } from '../../src/storage/prefs'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_PREFS, loadPrefs, preferredTheme, savePrefs } from '../../src/storage/prefs'
 
 const KEY = 'vimpaste.prefs.v1'
 
+const savedMatchMedia = window.matchMedia
+
+/** 系统明暗偏好桩：setup.ts 里默认 matches=false（深色） */
+function systemPrefersLight(prefersLight: boolean) {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: prefersLight && query.includes('prefers-color-scheme: light'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  })
+}
+
+beforeEach(() => {
+  localStorage.clear()
+})
+
+afterEach(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: savedMatchMedia,
+  })
+})
+
 describe('prefs（非敏感偏好）', () => {
-  it('默认：Vim 键位、字号 14、提示未关闭、深色主题', () => {
+  it('默认：Vim 键位、字号 14、提示未关闭、深色主题、不记住变量填写值、长行不折行', () => {
+    systemPrefersLight(false)
     expect(loadPrefs()).toEqual(DEFAULT_PREFS)
     expect(DEFAULT_PREFS.editorMode).toBe('vim')
     expect(DEFAULT_PREFS.fontSize).toBe(14)
+    expect(DEFAULT_PREFS.rememberVarValues).toBe(false)
+    expect(DEFAULT_PREFS.lineWrap).toBe(false)
+  })
+
+  it('新用户首开跟随系统明暗：系统是浅色就用雾灰浅色', () => {
+    systemPrefersLight(true)
+    expect(preferredTheme()).toBe('light')
+    // 没有存过偏好 → 跟随系统
+    expect(loadPrefs().theme).toBe('light')
+
+    // 已经选过主题的用户：选择直接映射到对应的新配色，不被系统偏好覆盖
+    savePrefs({ ...DEFAULT_PREFS, theme: 'contrast' })
+    expect(loadPrefs().theme).toBe('contrast')
   })
 
   it('保存后读取一致', () => {
@@ -16,16 +62,22 @@ describe('prefs（非敏感偏好）', () => {
       fontSize: 18,
       hintDismissed: true,
       theme: 'light',
+      rememberVarValues: true,
+      lineWrap: true,
     })
     expect(loadPrefs()).toEqual({
       editorMode: 'emacs',
       fontSize: 18,
       hintDismissed: true,
       theme: 'light',
+      rememberVarValues: true,
+      lineWrap: true,
     })
   })
 
   it('损坏数据回落默认值', () => {
+    systemPrefersLight(false)
+    expect(loadPrefs()).toEqual(DEFAULT_PREFS)
     localStorage.setItem(KEY, '{not json')
     expect(loadPrefs()).toEqual(DEFAULT_PREFS)
   })
@@ -41,6 +93,8 @@ describe('prefs（非敏感偏好）', () => {
         vimEnabled: false,
         historyEnabled: false,
         historyPanelOpen: false,
+        rememberVarValues: 'yes',
+        lineWrap: 'yes',
       }),
     )
     const prefs = loadPrefs()
@@ -49,8 +103,17 @@ describe('prefs（非敏感偏好）', () => {
       fontSize: 20,
       hintDismissed: false,
       theme: 'dark',
+      rememberVarValues: false,
+      lineWrap: false,
     })
     expect(JSON.stringify(prefs)).not.toContain('secret')
+  })
+
+  it('长行折行：只有显式的 true 才开启（旧偏好没有这个字段时保持横向滚动）', () => {
+    localStorage.setItem(KEY, JSON.stringify({ lineWrap: true }))
+    expect(loadPrefs().lineWrap).toBe(true)
+    localStorage.setItem(KEY, JSON.stringify({ lineWrap: 1 }))
+    expect(loadPrefs().lineWrap).toBe(false)
   })
 
   it('非法 editorMode 且无旧版字段时回落默认', () => {
@@ -58,13 +121,15 @@ describe('prefs（非敏感偏好）', () => {
     expect(loadPrefs().editorMode).toBe('vim')
   })
 
-  it('旧版本 vimEnabled=false 迁移为普通编辑器模式', () => {
+  it('旧版本 vimEnabled=false 迁移为普通编辑器模式（旧偏好没有的字段取默认）', () => {
     localStorage.setItem(KEY, JSON.stringify({ vimEnabled: false }))
     expect(loadPrefs()).toEqual({
       editorMode: 'standard',
       fontSize: 14,
       hintDismissed: false,
       theme: 'dark',
+      rememberVarValues: false,
+      lineWrap: false,
     })
   })
 
@@ -74,6 +139,8 @@ describe('prefs（非敏感偏好）', () => {
       fontSize: 14,
       hintDismissed: false,
       theme: 'contrast',
+      rememberVarValues: false,
+      lineWrap: false,
     })
     const raw = localStorage.getItem(KEY) ?? ''
     expect(raw).toBe(
@@ -82,6 +149,8 @@ describe('prefs（非敏感偏好）', () => {
         fontSize: 14,
         hintDismissed: false,
         theme: 'contrast',
+        rememberVarValues: false,
+        lineWrap: false,
       }),
     )
   })

@@ -65,9 +65,6 @@ export function CollectionPanel({
         >
           <IconPlus size={13} />
           <span aria-hidden="true">新建收藏夹</span>
-          <span className="en" aria-hidden="true">
-            New
-          </span>
         </button>
       </div>
 

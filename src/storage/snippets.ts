@@ -243,25 +243,25 @@ export function loadSnippetsFrom(config: SnippetStorageConfig): Snippet[] {
   }
 }
 
-/** 覆盖式写入（含墓碑，供云端缓存持久化）；容量不足时从最旧开始丢弃重试 */
-export function saveSnippetsTo(config: SnippetStorageConfig, entries: Snippet[]): void {
+/**
+ * 覆盖式写入（含墓碑，供云端缓存持久化）。返回是否完整落盘。
+ *
+ * 写不进去（容量不足 / 存储不可用）就是失败：磁盘上原有的数据保持原样。
+ * 这里刻意不再「从最旧开始丢弃重试」——那会让一次失败的保存悄悄挤掉别的片段，
+ * 而界面照样说「已保存」。要不要清退由用户在知情后决定（见 SnippetStore.evictionCandidate）。
+ */
+export function saveSnippetsTo(config: SnippetStorageConfig, entries: Snippet[]): boolean {
   const { active, trash } = splitByTrash(
     entries.filter((s) => s.content !== '' && s.content.length <= SNIPPET_MAX_CHARS),
     config,
   )
-  let list = [...active, ...trash]
-  while (list.length > 0) {
-    try {
-      localStorage.setItem(config.key, JSON.stringify(list))
-      return
-    } catch {
-      list = list.slice(0, -1)
-    }
-  }
+  const list = [...active, ...trash]
   try {
-    localStorage.removeItem(config.key)
+    if (list.length === 0) localStorage.removeItem(config.key)
+    else localStorage.setItem(config.key, JSON.stringify(list))
+    return true
   } catch {
-    /* 存储不可用时静默忽略 */
+    return false
   }
 }
 

@@ -1,16 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { getDoc, getSelection, setDoc, setSel } from './helpers'
-
-async function openSettings(page: Page) {
-  await page.getByRole('button', { name: '设置' }).click()
-  await expect(page.getByRole('dialog', { name: '编辑器设置' })).toBeVisible()
-}
-
-async function closeSettings(page: Page) {
-  await page.getByRole('button', { name: '关闭设置' }).click()
-  await expect(page.getByRole('dialog', { name: '编辑器设置' })).toBeHidden()
-}
+import { closeSettings, getDoc, getSelection, openSettings, setDoc, setSel } from './helpers'
 
 async function chooseMode(page: Page, modeLabel: string): Promise<void> {
   await openSettings(page)
