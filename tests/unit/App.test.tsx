@@ -204,8 +204,9 @@ describe('App 基础渲染与可访问性', () => {
     const user = userEvent.setup()
     render(<App />)
     const line = screen.getByText(/Vim 键位 · 按/)
-    expect(line).toHaveTextContent('i')
-    expect(line).toHaveTextContent('p')
+    expect(line).toHaveTextContent('按 i 开始输入')
+    // Vim 的 p 粘贴的是内部寄存器，不是系统剪贴板：不能教用户按 p 粘贴
+    expect(line).not.toHaveTextContent('按 p')
 
     await user.click(screen.getByRole('button', { name: '切换到普通编辑器' }))
     expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').editorMode).toBe('standard')
@@ -531,6 +532,15 @@ describe('编辑内容与占位符', () => {
     expect(getDoc()).toBe('')
     expect(screen.getByRole('button', { name: '复制' })).toBeDisabled()
     expect(screen.getByRole('heading', { name: '粘贴或输入命令' })).toBeInTheDocument()
+  })
+
+  it('清空编辑器：本来就是空的就直接清，不弹确认框', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: '新建' }))
+    await user.click(screen.getByRole('menuitem', { name: '清空编辑器' }))
+    expect(screen.queryByRole('dialog', { name: '清空编辑器？' })).not.toBeInTheDocument()
+    expect(getDoc()).toBe('')
   })
 
   it('清空确认框：Esc 只关闭，内容原封不动，焦点回到触发它的「新建」', async () => {
@@ -1594,9 +1604,9 @@ describe('片段库与预览', () => {
     ).toBeInTheDocument()
     expect(preview).toHaveTextContent('Shell / Bash')
     expect(preview).toHaveTextContent(`${K3S.length} 字符 · 5 行`)
-    expect(
-      [...preview.querySelectorAll('.cm-line')].map((el) => el.textContent).join('\n'),
-    ).toBe(K3S)
+    expect([...preview.querySelectorAll('.cm-line')].map((el) => el.textContent).join('\n')).toBe(
+      K3S,
+    )
     expect(preview).toHaveTextContent('1 个待替换')
 
     // 预览里：有占位符时主按钮是「填充并复制」，次按钮「复制原文」
@@ -2125,6 +2135,9 @@ describe('首次保存的命名框与自动标题', () => {
     expect(input).toHaveFocus()
     // 非阻塞：没有遮罩、没有 role=dialog
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    // 片段库没满：主按钮就是「保存」，不提清退
+    expect(within(popover).getByRole('button', { name: '保存' })).toBeInTheDocument()
+    expect(within(popover).queryByRole('button', { name: /回收站|移除/ })).toBeNull()
 
     await user.click(within(popover).getByRole('button', { name: '取消' }))
     expect(document.querySelector('.save-name-popover')).toBeNull()

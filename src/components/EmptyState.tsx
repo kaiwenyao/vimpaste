@@ -46,8 +46,10 @@ export function EmptyState({
       <div className="editor-empty-card">
         {vimNormal && (
           <p className="empty-vim">
+            {/* 粘贴不写「按 p」：Vim 的 p 贴的是 Vim 自己的寄存器，空文档里什么都没有；
+                系统剪贴板走 Ctrl/Cmd+V（见卡片底部那一行） */}
             <span>
-              Vim 键位 · 按 <kbd>i</kbd> 开始输入，或按 <kbd>p</kbd> 粘贴
+              Vim 键位 · 按 <kbd>i</kbd> 开始输入
             </span>
             {onSwitchToStandard && (
               <button type="button" className="link-btn" onClick={onSwitchToStandard}>

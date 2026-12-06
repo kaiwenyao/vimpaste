@@ -14,6 +14,8 @@ export interface SaveNamePopoverProps {
   evictionNote: string | null
   /** 片段库已满且全部置顶：这次存不进去，只留取消 */
   blocked: boolean
+  /** 片段库已满、这次保存会清退一条：按钮才说「移入回收站并保存」；没满就只是「保存」 */
+  willEvict: boolean
   /** 匿名版清退会移入回收站（30 天内可恢复）；登录版缓存仍是直接丢弃 */
   evictsToTrash: boolean
   /** 回车 / 点「保存」：按输入框里的标题保存 */
@@ -41,6 +43,7 @@ export function SaveNamePopover({
   onLocalOnlyChange,
   evictionNote,
   blocked,
+  willEvict,
   evictsToTrash,
   onSave,
   onCancel,
@@ -169,9 +172,11 @@ export function SaveNamePopover({
               ? localOnly
                 ? '仅保存在本机'
                 : '保存并同步'
-              : evictsToTrash
-                ? '移入回收站并保存'
-                : '移除最早的一条并保存'}
+              : !willEvict
+                ? '保存'
+                : evictsToTrash
+                  ? '移入回收站并保存'
+                  : '移除最早的一条并保存'}
           </button>
         )}
         <button ref={cancelRef} type="button" className="btn ghost sm" onClick={onCancel}>

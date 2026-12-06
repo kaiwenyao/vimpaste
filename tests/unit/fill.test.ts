@@ -7,9 +7,9 @@ describe('utils/fill（已保存片段的「填充并复制」）', () => {
     expect(fillFields('prompt', content).map((f) => f.label)).toEqual(['service', '重点'])
     expect(fillFields('prompt', content).map((f) => f.key)).toEqual(['{{service}}', '{{重点}}'])
     expect(hasFillFields('prompt', content)).toBe(true)
-    expect(
-      fillContent('prompt', content, { '{{service}}': 'billing', '{{重点}}': '成本' }),
-    ).toBe('请为 billing 写一份报告，重点是 成本')
+    expect(fillContent('prompt', content, { '{{service}}': 'billing', '{{重点}}': '成本' })).toBe(
+      '请为 billing 写一份报告，重点是 成本',
+    )
     // 没填的变量保持原样，绝不破坏模板
     expect(fillContent('prompt', content, { '{{service}}': 'billing' })).toBe(
       '请为 billing 写一份报告，重点是 {{重点}}',

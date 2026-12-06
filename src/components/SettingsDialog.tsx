@@ -37,7 +37,13 @@ export function SettingsDialog({
   onOpenHelp,
 }: SettingsDialogProps) {
   return (
-    <Dialog open={open} onClose={onClose} title="设置" closeLabel="关闭设置" className="dialog-wide">
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="设置"
+      closeLabel="关闭设置"
+      className="dialog-wide"
+    >
       <section className="settings-section">
         <h3 className="settings-head" id="settings-theme-label">
           外观

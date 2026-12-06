@@ -98,6 +98,8 @@ const LONG_PRESS_MS = 500
 interface LibraryRowProps {
   entry: Snippet
   selected: boolean
+  /** roving tabindex：整个列表只有这一行可以 Tab 进来 */
+  tabStop: boolean
   isDesktop: boolean
   /** 编辑器里正在编辑的就是这一条 */
   editing: boolean
@@ -116,6 +118,7 @@ interface LibraryRowProps {
 function LibraryRow({
   entry,
   selected,
+  tabStop,
   isDesktop,
   editing,
   collection,
@@ -148,7 +151,7 @@ function LibraryRow({
         ref={mainRef}
         type="button"
         className="row-main"
-        tabIndex={selected ? 0 : -1}
+        tabIndex={tabStop ? 0 : -1}
         aria-current={selected ? 'true' : undefined}
         onClick={() => {
           // 长按刚打开菜单：这一次抬起不算「打开详情」
@@ -364,6 +367,13 @@ export function SavedPage({
     null
   const activeIndex = activeRowId === null ? -1 : ordered.findIndex((e) => e.id === activeRowId)
   const activeRow = activeIndex >= 0 ? ordered[activeIndex] : null
+  /**
+   * 高亮哪一行：桌面始终高亮 activeRowId（旁边就是预览）；窄屏没有预览，
+   * 只有真的选过（键盘移动 / 点开过）才高亮——「默认第一行」亮着像是选了什么。
+   * Tab 停靠点仍是 activeRowId，键盘用户在窄屏上也进得了列表。
+   */
+  const highlightRowId =
+    isDesktop || activeRowId === kbdId || activeRowId === detailId ? activeRowId : null
 
   /** 把焦点交给某一行的主按钮，并让它滚进可视区（键盘移动选中项时用） */
   const focusRow = (id: string) => {
@@ -584,7 +594,8 @@ export function SavedPage({
           <LibraryRow
             key={entry.id}
             entry={entry}
-            selected={entry.id === activeRowId}
+            selected={entry.id === highlightRowId}
+            tabStop={entry.id === activeRowId}
             isDesktop={isDesktop}
             editing={entry.id === activeId}
             collection={collections.find((c) => c.id === entry.collectionId) ?? null}

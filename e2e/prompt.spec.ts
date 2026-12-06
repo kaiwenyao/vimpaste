@@ -92,13 +92,13 @@ test.describe('Prompt 类型片段', () => {
 
     if (!isNarrow(page)) {
       // 桌面的编辑条上不再有语言下拉，也不再标「自动识别 / 手动」
-      await expect(page.locator('.editor-strip').getByRole('combobox', { name: '语言' })).toHaveCount(
-        0,
-      )
+      await expect(
+        page.locator('.editor-strip').getByRole('combobox', { name: '语言' }),
+      ).toHaveCount(0)
       await expect(page.locator('.editor-strip .lang-mode')).toHaveCount(0)
-      await expect(page.locator('.editor-strip').getByRole('button', { name: '恢复自动识别' })).toHaveCount(
-        0,
-      )
+      await expect(
+        page.locator('.editor-strip').getByRole('button', { name: '恢复自动识别' }),
+      ).toHaveCount(0)
     }
 
     // 语言在「属性」面板里改，只有「纯文本 / Markdown」两个选项
@@ -117,7 +117,9 @@ test.describe('Prompt 类型片段', () => {
     await startNew(page, '命令')
     await setDoc(page, 'echo hi')
     if (!isNarrow(page)) {
-      await expect(page.locator('.editor-strip').getByRole('combobox', { name: '语言' })).toBeVisible()
+      await expect(
+        page.locator('.editor-strip').getByRole('combobox', { name: '语言' }),
+      ).toBeVisible()
       await expect(page.locator('.editor-strip .lang-mode')).toBeVisible()
     }
   })
@@ -197,9 +199,9 @@ test.describe('Prompt 类型片段', () => {
     await startNew(page, 'Prompt')
     // Prompt 的语言只在属性面板里改：只剩 纯文本 / Markdown
     const promptProps = await openPropsPanel(page)
-    await expect(
-      promptProps.getByRole('combobox', { name: '语言' }).locator('option'),
-    ).toHaveCount(2)
+    await expect(promptProps.getByRole('combobox', { name: '语言' }).locator('option')).toHaveCount(
+      2,
+    )
     await closePanel(page)
 
     // 「新建命令」把编辑器切回命令形态（空编辑器不弹未保存确认）

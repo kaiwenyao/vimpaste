@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { findSuspectedSecrets, hasSuspectedSecret } from '../../src/detection/secrets'
+import {
+  findSuspectedSecrets,
+  hasNewSuspectedSecret,
+  hasSuspectedSecret,
+} from '../../src/detection/secrets'
 
 const kinds = (text: string): string[] => findSuspectedSecrets(text).map((hit) => hit.kind)
 
@@ -40,8 +44,12 @@ describe('疑似密钥检测 · 正例', () => {
     expect(kinds('-----BEGIN RSA PRIVATE KEY-----')).toEqual(['private-key'])
   })
 
-  it('长度 ≥ 32 的 hex 串', () => {
-    expect(kinds('sha256:0123456789abcdef0123456789abcdef')).toEqual(['long-hex'])
+  it('长度 ≥ 32 的 hex 串（前面有凭据语境）', () => {
+    expect(kinds('export API_KEY=0123456789abcdef0123456789abcdef')).toEqual(['long-hex'])
+    expect(kinds('curl -H "Authorization: Bearer 0123456789abcdef0123456789abcdef"')).toEqual([
+      'long-hex',
+    ])
+    expect(kinds('password: 0123456789abcdef0123456789abcdef')).toEqual(['long-hex'])
   })
 
   it('长度 ≥ 32 的 base64 串（字母与数字混合）', () => {
@@ -73,6 +81,25 @@ describe('疑似密钥检测 · 反例', () => {
     expect(hasSuspectedSecret('a_very_long_identifier_without_any_digits_at_all_here')).toBe(false)
   })
 
+  it('没有凭据语境的长串不算：commit SHA、镜像摘要、校验和、公钥', () => {
+    expect(hasSuspectedSecret('git checkout 3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39')).toBe(false)
+    expect(
+      hasSuspectedSecret(
+        'docker pull nginx@sha256:0d17b565c37bcbd895e9d92315a05c1c3c9a29f762b011a10c54a66cd53c9b31',
+      ),
+    ).toBe(false)
+    expect(
+      hasSuspectedSecret(
+        'echo "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  a.iso" | sha256sum -c',
+      ),
+    ).toBe(false)
+    expect(hasSuspectedSecret('sha256:0123456789abcdef0123456789abcdef')).toBe(false)
+    // 语境只看同一行：上一行的 TOKEN= 不连带下一行的摘要
+    expect(
+      hasSuspectedSecret('TOKEN=$X\ngit checkout 3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39'),
+    ).toBe(false)
+  })
+
   it('URL 里的长路径与主机名不算', () => {
     expect(
       hasSuspectedSecret(
@@ -84,5 +111,23 @@ describe('疑似密钥检测 · 反例', () => {
   it('空内容与超长内容不扫描', () => {
     expect(findSuspectedSecrets('')).toEqual([])
     expect(findSuspectedSecrets('x'.repeat(200_001))).toEqual([])
+  })
+})
+
+describe('只提醒新出现的疑似密钥', () => {
+  const KEY = 'export OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz012345'
+
+  it('新片段：有就提醒', () => {
+    expect(hasNewSuspectedSecret(KEY, null)).toBe(true)
+  })
+
+  it('已保存版本里本来就有的那串：上次已经确认过，不再每次都问', () => {
+    expect(hasNewSuspectedSecret(`${KEY}\necho done`, KEY)).toBe(false)
+  })
+
+  it('改成了另一串：仍然提醒', () => {
+    expect(
+      hasNewSuspectedSecret('export OPENAI_API_KEY=sk-zyxwvutsrqponmlkjihgfedcba987654', KEY),
+    ).toBe(true)
   })
 })

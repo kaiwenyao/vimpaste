@@ -2,11 +2,7 @@ import { StateEffect, StateField, Facet } from '@codemirror/state'
 import type { EditorState } from '@codemirror/state'
 import { Decoration, EditorView } from '@codemirror/view'
 import type { DecorationSet } from '@codemirror/view'
-import {
-  findPlaceholders,
-  findPromptPlaceholders,
-  promptFieldKey,
-} from '../detection/placeholders'
+import { findPlaceholders, findPromptPlaceholders, promptFieldKey } from '../detection/placeholders'
 import type { SnippetKind } from '../storage/snippets'
 
 /**

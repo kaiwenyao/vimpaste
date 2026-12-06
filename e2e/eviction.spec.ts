@@ -101,7 +101,10 @@ test.describe('片段库满时的清退（本地路径）', () => {
   })
 
   test('全部条目都已置顶：不清退，命名框说明原因并只留「取消」', async ({ page }) => {
-    await seedFullLibrary(page, Array.from({ length: 30 }, (_, i) => i))
+    await seedFullLibrary(
+      page,
+      Array.from({ length: 30 }, (_, i) => i),
+    )
     await saveNew(page, 'echo blocked')
 
     const popover = page.locator('.save-name-popover')

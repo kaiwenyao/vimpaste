@@ -6,10 +6,7 @@
 import { useEffect, useState } from 'react'
 
 export type Route =
-  | { view: 'editor' }
-  | { view: 'saved' }
-  | { view: 'detail'; id: string }
-  | { view: 'trash' }
+  { view: 'editor' } | { view: 'saved' } | { view: 'detail'; id: string } | { view: 'trash' }
 
 export const SAVED_PATH = '/saved'
 export const TRASH_PATH = '/trash'

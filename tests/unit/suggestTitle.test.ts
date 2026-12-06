@@ -42,6 +42,25 @@ describe('suggestTitle · 命令', () => {
     expect(suggestTitle('kubectl get pods | grep Running', 'command')).toBe('kubectl get pods')
   })
 
+  it('只认出一个程序名时退回第一行（单词标题没有信息量）', () => {
+    expect(suggestTitle('export API_KEY="你的 API Key"', 'command')).toBe(
+      'export API_KEY="你的 API Key"',
+    )
+    expect(suggestTitle('cd ~/proj && npm run build', 'command')).toBe('cd ~/proj && npm run build')
+    expect(suggestTitle('ssh -i ~/.ssh/id_ed25519 root@<IP>', 'command')).toBe(
+      'ssh -i ~/.ssh/id_ed25519 root@<IP>',
+    )
+  })
+
+  it('跳过脚本开头的 shebang 与 set -e 样板行', () => {
+    expect(
+      suggestTitle('#!/usr/bin/env bash\nset -euo pipefail\nkubectl get nodes -o wide', 'command'),
+    ).toBe('kubectl get nodes')
+    expect(suggestTitle('#!/bin/sh\nset -e\nrsync -av src/ host:/srv', 'command')).toBe(
+      'rsync -av src/ host:/srv',
+    )
+  })
+
   it('认不出程序名时退回第一行', () => {
     expect(suggestTitle('# 注释：先做这个\nls', 'command')).toBe('# 注释：先做这个')
     expect(suggestTitle('', 'command')).toBe('（空）')

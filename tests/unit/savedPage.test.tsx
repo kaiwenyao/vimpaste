@@ -90,9 +90,7 @@ describe('SavedPage（窄屏：行尾复制按钮 + 长按）', () => {
       entries: [snippet({ id: 'plain', title: '一条命令', content: 'echo hi' })],
     })
 
-    expect(
-      screen.queryByRole('button', { name: '更多操作：「一条命令」' }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '更多操作：「一条命令」' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '复制「一条命令」' }))
     expect(props.onCopy).toHaveBeenCalledWith(expect.objectContaining({ id: 'plain' }))
     // 复制不打开详情
@@ -201,7 +199,8 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
     } = renderSavedPage({
       entries: [
         snippet({ id: 'a', updatedAt: NOW - 60_000 }),
-        snippet({ id: 'b', updatedAt: t0 - 3_600_000 }),
+        // 「几小时前」直接相对 NOW：用零点倒推的话，晚上 11 点以后会超过 24 小时变成「1 天前」
+        snippet({ id: 'b', updatedAt: NOW - 2 * 3_600_000 }),
         snippet({ id: 'c', updatedAt: t0 - 3 * DAY }),
         snippet({ id: 'd', updatedAt: t0 - 40 * DAY }),
       ],
@@ -210,7 +209,7 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
     expect(container.querySelectorAll('.row')).toHaveLength(4)
     // 每一行各带一个相对时间：几分钟前 / 几小时前 / 几天前 / 具体日期
     expect(screen.getByText('1 分钟前')).toBeInTheDocument()
-    expect(screen.getByText(/^\d+ 小时前$/)).toBeInTheDocument()
+    expect(screen.getByText('2 小时前')).toBeInTheDocument()
     expect(screen.getByText('3 天前')).toBeInTheDocument()
     expect(screen.getByText(/^\d+ 月 \d+ 日$/)).toBeInTheDocument()
   })
@@ -908,8 +907,9 @@ describe('SnippetDetailPage（片段详情 / 预览）', () => {
     expect(writeText).toHaveBeenCalledWith(CONTENT.replace('YOUR_TOKEN', 'MY_TOKEN'))
     // 原文与条目都没被动过
     expect(props.entry.content).toBe(CONTENT)
-    expect(screen.getByRole('region', { name: '片段内容' }).querySelector('.cm-content'))
-      .toHaveTextContent('YOUR_TOKEN')
+    expect(
+      screen.getByRole('region', { name: '片段内容' }).querySelector('.cm-content'),
+    ).toHaveTextContent('YOUR_TOKEN')
     expect(props.onCopy).not.toHaveBeenCalled()
   })
 
