@@ -14,6 +14,7 @@
 import type { Snippet } from './snippets'
 import {
   dropSnippets,
+  evictionCandidateOf,
   isTrashExpired,
   isTrashed,
   loadSnippetsFrom,
@@ -36,7 +37,18 @@ import {
 export type UpsertResult =
   { ok: true; snippet: Snippet; evicted: Snippet[] } | { ok: false; reason: UpsertFailure }
 
-export type UpsertFailure = 'empty' | 'too-long' | 'storage'
+export type UpsertFailure = 'empty' | 'too-long' | 'storage' | 'full'
+
+/**
+ * 片段库已满时，再存一条新片段会发生什么（保存前据此提前告知用户）：
+ * - room：还有名额，直接存；
+ * - evict：会清退 entry 这一条（匿名本地路径：置顶不参与，清退进回收站）；
+ * - blocked：满了，但没有任何可清退的条目（匿名本地路径下全部条目都已置顶）——这次存不进去。
+ */
+export type EvictionPreview =
+  | { kind: 'room' }
+  | { kind: 'evict'; entry: Snippet }
+  | { kind: 'blocked' }
 
 /** 写盘失败时抛给调用方的错误（文案面向用户） */
 export const STORAGE_WRITE_MESSAGE = '本机存储空间不足，改动没有写入'
@@ -54,11 +66,13 @@ export interface SnippetStore {
    * 写入或更新一条，返回实际落盘结果：
    * - 内容为空 / 超过单条上限：直接拒绝，不碰存储；
    * - 存储写不进去：返回 storage，内存与磁盘都回到写入之前；
+   * - 片段库已满且全部条目都已置顶（没有任何可清退的）：返回 full，不碰存储；
    * - 成功：evicted 是因条数上限被挤出的在用条目（通常为空）。
+   *   匿名本地路径下它们只是被移入回收站（仍可恢复），登录版缓存里则是真的被丢弃。
    */
   upsert(snippet: Snippet): UpsertResult
-  /** 片段库已满时，再存一条新片段会被挤掉的那一条；未满返回 null（保存前据此提前告知） */
-  evictionCandidate(): Snippet | null
+  /** 片段库已满时，再存一条新片段会发生什么；未满返回 { kind: 'room' } */
+  evictionPreview(): EvictionPreview
   /**
    * 删除进回收站：写墓碑（deletedAt = now），内容原样保留，保留期内可恢复。
    * 云端模式下会触发 onRemove 钩子 → 入队服务端软删除。写盘失败时返回 false（条目原地不动）。
@@ -68,6 +82,8 @@ export interface SnippetStore {
   trashMany(ids: readonly string[]): boolean
   /** 在用条目上限：恢复前要查，满了再恢复会挤掉别的条目 */
   readonly maxEntries: number
+  /** 清退是否走回收站（匿名本地路径 true；登录版缓存 false，直接丢弃） */
+  readonly evictsToTrash: boolean
   /**
    * 从回收站恢复：墓碑清零、updatedAt 推到当前时刻。
    * 在用条目已达上限时抛 RestoreCapError，写盘失败时抛 StorageWriteError，两者都不改任何数据。
@@ -116,14 +132,26 @@ export class LocalSnippetStore implements SnippetStore {
     return this.storage.maxEntries
   }
 
+  get evictsToTrash(): boolean {
+    return this.storage.evictToTrash === true
+  }
+
   current(): Snippet[] {
     return this.list
   }
 
-  evictionCandidate(): Snippet | null {
+  evictionPreview(): EvictionPreview {
     const active = this.list.filter((s) => s.deletedAt == null)
-    if (active.length < this.storage.maxEntries) return null
-    return active.reduce((oldest, s) => (s.updatedAt < oldest.updatedAt ? s : oldest))
+    if (active.length < this.storage.maxEntries) return { kind: 'room' }
+    if (this.storage.evictToTrash !== true) {
+      // 登录版缓存沿用旧规则：按 updatedAt 选最旧的一条，置顶也不例外，被挤掉后直接丢弃
+      return {
+        kind: 'evict',
+        entry: active.reduce((oldest, s) => (s.updatedAt < oldest.updatedAt ? s : oldest)),
+      }
+    }
+    const candidate = evictionCandidateOf(active, this.storage.maxEntries)
+    return candidate === null ? { kind: 'blocked' } : { kind: 'evict', entry: candidate }
   }
 
   upsert(snippet: Snippet): UpsertResult {
@@ -131,16 +159,30 @@ export class LocalSnippetStore implements SnippetStore {
     if (snippet.content === '') return { ok: false, reason: 'empty' }
     if (snippet.content.length > SNIPPET_MAX_CHARS) return { ok: false, reason: 'too-long' }
     const before = this.list
+    // 新条目 + 全部置顶：没有任何可清退的条目。提前拒绝，绝不把刚存的这条挤进回收站
+    if (
+      this.storage.evictToTrash === true &&
+      !before.some((s) => s.id === snippet.id) &&
+      this.evictionPreview().kind === 'blocked'
+    ) {
+      return { ok: false, reason: 'full' }
+    }
     this.list = upsertSnippet(before, snippet)
     // 写不进去，或写完后这条没在磁盘上（被上限截掉）：都按失败处理，内存回到写入之前
     const stored = this.persist() ? this.list.find((s) => s.id === snippet.id) : undefined
-    if (!stored) {
+    if (!stored || stored.deletedAt != null) {
+      // 后一种情况：这条自己的时间戳比库里其它条目都旧，被清退规则挤进了回收站。
+      // 绝不能对着一条躺在回收站里的条目说「已保存」——磁盘与内存都回到写入之前
       this.list = before
+      this.persist()
       return { ok: false, reason: 'storage' }
     }
+    // 被清退的条目：要么直接消失（旧行为），要么带着墓碑进了回收站（evictToTrash）
     const evicted = before.filter(
       (s) =>
-        s.deletedAt == null && s.id !== snippet.id && !this.list.some((kept) => kept.id === s.id),
+        s.deletedAt == null &&
+        s.id !== snippet.id &&
+        !this.list.some((kept) => kept.id === s.id && kept.deletedAt == null),
     )
     this.hooks.onUpsert?.(stored)
     this.emit()

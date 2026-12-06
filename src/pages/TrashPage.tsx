@@ -11,7 +11,7 @@ export interface TrashPageProps {
   retentionDays: number
   /** 云端模式下加载服务端回收站失败时的提示（本地模式恒为 null） */
   loadError?: string | null
-  /** 是否走云端：说明文案只在登录时提「服务器」（匿名路径没有服务器） */
+  /** 是否走云端：说明文案与「未同步」标签只在登录时出现（匿名路径没有服务器） */
   cloudMode?: boolean
   /** 云端模式的「刷新」，未登录不传（本地数据是同步读的，无需刷新） */
   onRefresh?: () => void
@@ -136,7 +136,8 @@ export function TrashPage({
                     <span aria-hidden="true">· </span>
                     {entry.content.length} 字符
                   </span>
-                  {entry.pending && (
+                  {/* 「未同步」只在登录版有意义：匿名版没有服务器，标了只会让人以为同步出错 */}
+                  {cloudMode && entry.pending && (
                     <span className="tag pending" aria-label="尚未同步到服务器">
                       未同步
                     </span>

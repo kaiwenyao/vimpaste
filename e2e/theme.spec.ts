@@ -7,7 +7,8 @@ test.describe('颜色主题切换', () => {
 
     let dialog = await openSettings(page)
     const select = dialog.getByRole('combobox', { name: '颜色主题' })
-    await expect(select).toHaveValue('dark')
+    // 没选过主题：默认「跟随系统」（Playwright 默认 colorScheme: dark）
+    await expect(select).toHaveValue('system')
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 
     await select.selectOption('light')
@@ -54,5 +55,41 @@ test.describe('颜色主题切换', () => {
     await setDoc(page, 'echo theme-check')
     await page.reload()
     expect(await page.evaluate(() => window.__vimpaste?.getDoc() ?? '')).toBe('')
+  })
+})
+
+test.describe('「跟随系统」主题', () => {
+  test('没有保存过主题时默认跟随系统；系统明暗一变就实时切换', async ({ page }) => {
+    await page.goto('/')
+
+    // 首帧就按系统明暗上色（theme-init.js 在应用脚本之前同步执行）
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+
+    const dialog = await openSettings(page)
+    await expect(dialog.getByRole('combobox', { name: '颜色主题' })).toHaveValue('system')
+
+    // 系统切到浅色：不必重开应用，界面立刻跟着变
+    await page.emulateMedia({ colorScheme: 'light' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+
+    // 刷新后仍然跟随系统（偏好里存的是 system，不是具体配色）
+    await closeSettings(page)
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.reload()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    const stored = await page.evaluate(() => localStorage.getItem('vimpaste.prefs.v1') ?? '')
+    expect(JSON.parse(stored).theme).toBe('system')
+  })
+
+  test('选了具体主题之后不再跟随系统', async ({ page }) => {
+    await page.goto('/')
+    const dialog = await openSettings(page)
+    await dialog.getByRole('combobox', { name: '颜色主题' }).selectOption('contrast')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'contrast')
+
+    await page.emulateMedia({ colorScheme: 'light' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'contrast')
   })
 })

@@ -375,15 +375,23 @@ export function SavedPage({
   } else if (previewEntry) {
     previewBody = renderDetail(previewEntry, true)
   } else {
+    // 搜索 / 筛选把列表筛空了：预览区不能还写着「选择一条片段预览」——没有可选的
+    const nothingToPreview = collectionEntries.length > 0 && ordered.length === 0
     previewBody = (
       <div className="list-empty preview-empty">
         <p className="list-empty-title">
-          {collectionEntries.length === 0 ? '还没有片段' : '选择一条片段预览'}
+          {collectionEntries.length === 0
+            ? '还没有片段'
+            : nothingToPreview
+              ? '没有可预览的片段'
+              : '选择一条片段预览'}
         </p>
         <p className="list-empty-desc">
           {collectionEntries.length === 0
             ? '保存后的片段会显示在这里。'
-            : '正文会在这里展开，可以直接复制或在编辑器中打开。'}
+            : nothingToPreview
+              ? '当前搜索与筛选下没有匹配的片段，清除后即可预览。'
+              : '正文会在这里展开，可以直接复制或在编辑器中打开。'}
         </p>
       </div>
     )

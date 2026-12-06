@@ -81,7 +81,7 @@ async function clearEditor(user: ReturnType<typeof userEvent.setup>) {
 
 async function openSettings(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: '设置' }))
-  return screen.getByRole('dialog', { name: '编辑器设置' })
+  return screen.getByRole('dialog', { name: '设置' })
 }
 
 async function openProps(user: ReturnType<typeof userEvent.setup>) {
@@ -160,7 +160,8 @@ describe('App 基础渲染与可访问性', () => {
     const { unmount } = render(<App />)
     let dialog = await openSettings(user)
     const select = within(dialog).getByRole('combobox', { name: '颜色主题' })
-    expect(select).toHaveValue('dark')
+    // 没选过主题：默认「跟随系统」（测试环境里系统是深色）
+    expect(select).toHaveValue('system')
     expect(document.documentElement.dataset.theme).toBe('dark')
 
     await user.selectOptions(select, 'light')
@@ -181,7 +182,7 @@ describe('App 基础渲染与可访问性', () => {
     expect(document.documentElement.dataset.theme).toBe('contrast')
   })
 
-  it('没有保存过主题时跟随系统明暗', () => {
+  it('没有保存过主题时跟随系统明暗：系统是浅色就用雾灰浅色', () => {
     const original = window.matchMedia
     window.matchMedia = ((query: string) => ({
       matches: /prefers-color-scheme: light/.test(query),
@@ -196,6 +197,55 @@ describe('App 基础渲染与可访问性', () => {
     try {
       render(<App />)
       expect(document.documentElement.dataset.theme).toBe('light')
+    } finally {
+      window.matchMedia = original
+    }
+  })
+
+  it('「跟随系统」时系统明暗一变就实时切换；选了具体主题就不再跟随', async () => {
+    const user = userEvent.setup()
+    const original = window.matchMedia
+    /** 可手动触发 change 的媒体查询桩 */
+    let prefersLight = false
+    const listeners = new Set<(event: MediaQueryListEvent) => void>()
+    window.matchMedia = ((query: string) => ({
+      get matches() {
+        if (/min-width:\s*1024px/.test(query)) return true
+        return /prefers-color-scheme: light/.test(query) && prefersLight
+      },
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) =>
+        listeners.add(listener),
+      removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) =>
+        listeners.delete(listener),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
+    try {
+      render(<App />)
+      expect(document.documentElement.dataset.theme).toBe('dark')
+
+      // 系统切到浅色：无需重开应用，界面立刻跟着变
+      const emit = () =>
+        listeners.forEach((listener) =>
+          listener({ type: 'change', matches: prefersLight } as unknown as MediaQueryListEvent),
+        )
+      prefersLight = true
+      emit()
+      await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'))
+
+      // 选了具体主题：不再跟随系统
+      const dialog = await openSettings(user)
+      await user.selectOptions(
+        within(dialog).getByRole('combobox', { name: '颜色主题' }),
+        'contrast',
+      )
+      prefersLight = false
+      emit()
+      expect(document.documentElement.dataset.theme).toBe('contrast')
+      expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').theme).toBe('contrast')
     } finally {
       window.matchMedia = original
     }
@@ -313,7 +363,7 @@ describe('首次提示与帮助面板', () => {
     await user.click(within(settings).getByRole('button', { name: '快捷键帮助' }))
     const dialog = screen.getByRole('dialog', { name: '快捷键与使用帮助' })
     expect(dialog).toBeInTheDocument()
-    expect(screen.queryByRole('dialog', { name: '编辑器设置' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '设置' })).not.toBeInTheDocument()
     expect(within(dialog).getByRole('heading', { name: '复制与保存' })).toBeInTheDocument()
     expect(within(dialog).getByText('Ctrl/Cmd+Enter')).toBeInTheDocument()
     // 当前键位（Vim）的按键表默认展开，其它键位折叠
@@ -957,7 +1007,7 @@ describe('保存结果以实际落盘为准', () => {
     expect(getDoc()).toBe(DRAFT)
   })
 
-  it('片段库已满：保存前告知会清退哪一条，确认后才写入', async () => {
+  it('片段库已满：保存前告知会清退哪一条，确认后才写入；被清退的条目进回收站', async () => {
     const user = userEvent.setup()
     const now = Date.now()
     localStorage.setItem(
@@ -969,40 +1019,91 @@ describe('保存结果以实际落盘为准', () => {
           content: `content-${i}`,
           langId: 'plaintext',
           createdAt: now,
-          // i 越大越新：最早更新的「在用 0」会被清退
-          updatedAt: now + i,
+          // i 越大越旧：最久未更新的是「在用 29」
+          updatedAt: now - i * 1000,
+          // 最旧的那条置顶：它不参与清退，候选顺延到「在用 28」
+          pinned: i === 29,
         })),
       ),
     )
     render(<App />)
     setDoc('echo new one')
     await waitFor(() => expect(saveBtn()).toBeEnabled())
-    // 属性面板提前说明会清退谁
+    // 属性面板提前说明会清退谁（置顶的「在用 29」不在候选里）
     const props = await openProps(user)
-    expect(props.getByText(/片段库已满/)).toHaveTextContent('在用 0')
+    expect(props.getByText(/片段库已满/)).toHaveTextContent('在用 28')
 
     await clickSave(user)
     const dialog = screen.getByRole('dialog', { name: '片段库已满' })
-    expect(dialog).toHaveTextContent('片段库已满（上限 30 条）：保存后会移除最早的「在用 0」')
+    expect(dialog).toHaveTextContent(
+      '片段库已满（上限 30 条）：保存后会把最久未更新的「在用 28」移入回收站，30 天内可恢复。',
+    )
     // 默认聚焦取消：不确认就不动任何东西
     expect(within(dialog).getByRole('button', { name: '取消' })).toHaveFocus()
     await user.click(within(dialog).getByRole('button', { name: '取消' }))
     expect(stored()).toHaveLength(30)
-    expect(stored().some((e) => e.title === '在用 0')).toBe(true)
+    expect(stored().some((e) => e.title === '在用 28')).toBe(true)
 
     await clickSave(user)
     await user.click(
       within(screen.getByRole('dialog', { name: '片段库已满' })).getByRole('button', {
-        name: '移除最早的一条并保存',
+        name: '移入回收站并保存',
       }),
     )
-    const list = stored<{ title: string }>()
-    expect(list).toHaveLength(30)
-    expect(list.some((e) => e.title === '在用 0')).toBe(false)
-    expect(list.some((e) => e.title.startsWith('echo new one'))).toBe(true)
+    const list = stored<{ title: string; deletedAt?: number | null }>()
+    // 在用条目仍是 30 条；被清退的那条带着墓碑留在存储里，没有被抹掉
+    expect(list.filter((e) => e.deletedAt == null)).toHaveLength(30)
+    expect(list).toHaveLength(31)
+    expect(list.find((e) => e.title === '在用 28')?.deletedAt).toEqual(expect.any(Number))
+    // 置顶的最旧条目安然无恙
+    expect(list.find((e) => e.title === '在用 29')?.deletedAt).toBeNull()
+    expect(list.some((e) => e.title.startsWith('echo new one') && e.deletedAt == null)).toBe(true)
     expect(await screen.findByRole('status')).toHaveTextContent(
-      '已保存到本机，并移除了最早的「在用 0」',
+      '已保存到本机，并把最早的「在用 28」移入回收站',
     )
+
+    // 回收站里看得到它（匿名版不标「未同步」）
+    await openLibrary(user)
+    await user.click(screen.getByRole('button', { name: /^回收站（1 条）/ }))
+    expect(await screen.findByRole('heading', { name: '回收站' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '恢复「在用 28」' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('尚未同步到服务器')).not.toBeInTheDocument()
+  })
+
+  it('片段库已满且全部置顶：不清退，保存对话框说明原因并只留「取消」', async () => {
+    const user = userEvent.setup()
+    const now = Date.now()
+    localStorage.setItem(
+      HISTORY_KEY,
+      JSON.stringify(
+        Array.from({ length: 30 }, (_, i) => ({
+          id: `a${i}`,
+          title: `在用 ${i}`,
+          content: `content-${i}`,
+          langId: 'plaintext',
+          createdAt: now,
+          updatedAt: now - i * 1000,
+          pinned: true,
+        })),
+      ),
+    )
+    render(<App />)
+    setDoc('echo new one')
+    await waitFor(() => expect(saveBtn()).toBeEnabled())
+
+    await clickSave(user)
+    const dialog = screen.getByRole('dialog', { name: '片段库已满' })
+    expect(dialog).toHaveTextContent('每一条都已置顶')
+    expect(dialog).toHaveTextContent('请先取消置顶，或删除一条')
+    // 没有可清退的条目：对话框里没有「保存」按钮，只有取消
+    expect(within(dialog).queryByRole('button', { name: /并保存/ })).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '取消' })).toHaveFocus()
+
+    await user.click(within(dialog).getByRole('button', { name: '取消' }))
+    // 一条都没动：没有新条目落盘，也没有条目被清退
+    const list = stored<{ title: string; deletedAt?: number | null }>()
+    expect(list).toHaveLength(30)
+    expect(list.every((e) => e.deletedAt == null)).toBe(true)
   })
 })
 

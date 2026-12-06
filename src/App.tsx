@@ -46,7 +46,12 @@ import {
   trashedSnippets,
 } from './storage/snippets'
 import { LocalSnippetStore } from './storage/SnippetStore'
-import type { SnippetStore, UpsertFailure, UpsertResult } from './storage/SnippetStore'
+import type {
+  EvictionPreview,
+  SnippetStore,
+  UpsertFailure,
+  UpsertResult,
+} from './storage/SnippetStore'
 import { loadPrefs, savePrefs } from './storage/prefs'
 import { createHistoryId, deriveTitle } from './storage/history'
 import { SAVED_PATH, TRASH_PATH, navigate, useHashRoute } from './router'
@@ -55,8 +60,8 @@ import type { SnippetKindFilter } from './pages/SavedPage'
 import { SnippetDetailPage } from './pages/SnippetDetailPage'
 import { TrashPage } from './pages/TrashPage'
 import { mergeTrashEntries } from './utils/trash'
-import { isThemeId } from './theme/themes'
-import type { ThemeId } from './theme/themes'
+import { isThemePreference, resolveTheme, SYSTEM_THEME_QUERY } from './theme/themes'
+import type { ThemeId, ThemePreference } from './theme/themes'
 import { copyText } from './utils/clipboard'
 import { countWords, estimateTokens } from './utils/textStats'
 import {
@@ -81,6 +86,8 @@ const DIRTY_MARK = '●'
 /** 匿名版 / 未登录时右下角的隐私说明 */
 const PRIVACY_LOCAL = '仅本机 · 不上传'
 const KIND_LABEL: Record<SnippetKind, string> = { command: '命令', prompt: 'Prompt' }
+/** Prompt 的语言只有这两种（其余语言对 Prompt 没有意义），在「属性」面板里选 */
+const PROMPT_LANGUAGE_IDS: LangId[] = ['plaintext', 'markdown']
 
 type EditorPanel = 'props' | 'vars'
 
@@ -169,7 +176,7 @@ export default function App() {
   const [editorMode, setEditorMode] = useState<EditorMode>(() => loadPrefs().editorMode)
   const [fontSize, setFontSize] = useState<number>(() => loadPrefs().fontSize)
   const [hintDismissed, setHintDismissed] = useState(() => loadPrefs().hintDismissed)
-  const [theme, setTheme] = useState<ThemeId>(() => loadPrefs().theme)
+  const [theme, setTheme] = useState<ThemePreference>(() => loadPrefs().theme)
   const [rememberVars, setRememberVars] = useState<boolean>(() => loadPrefs().rememberVarValues)
   /** 命令的长行折行（偏好）：默认横向滚动，开了之后长命令在编辑器内折行显示 */
   const [lineWrap, setLineWrap] = useState<boolean>(() => loadPrefs().lineWrap)
@@ -420,6 +427,20 @@ export default function App() {
   useEffect(() => () => window.clearTimeout(toastTimer.current), [])
   useEffect(() => () => window.clearTimeout(copyTimer.current), [])
 
+  // 切换页面时清掉只属于上一页的提示（例如在编辑器保存后切到片段库，「已保存到本机」不该跟着过去）。
+  // 带后续动作且换页后仍然有用的反馈（删除后的「撤销 / 查看回收站」）用 keepOnNavigate 留下来。
+  const noticeRef = useRef<NoticeState | null>(null)
+  useEffect(() => {
+    noticeRef.current = notice
+  }, [notice])
+  const noticeRouteRef = useRef(route.view)
+  useEffect(() => {
+    if (noticeRouteRef.current === route.view) return
+    noticeRouteRef.current = route.view
+    if (noticeRef.current?.keepOnNavigate === true) return
+    dismissNotice()
+  }, [route.view, dismissNotice])
+
   // 云端会话静默恢复（VITE_CLOUD_ENABLED 构建；匿名构建整段摇掉）
   useEffect(() => {
     if (import.meta.env.VITE_CLOUD_ENABLED !== 'true') return
@@ -504,10 +525,27 @@ export default function App() {
     })
   }, [editorMode, fontSize, hintDismissed, theme, rememberVars, lineWrap])
 
-  // 颜色主题：同步到 <html data-theme>，样式全部由 CSS 变量驱动
+  // 「跟随系统」：系统明暗一变就实时切换（只在这个偏好下监听）
+  const [systemThemeId, setSystemThemeId] = useState<ThemeId>(() => resolveTheme('system'))
   useEffect(() => {
-    document.documentElement.dataset.theme = theme
+    if (theme !== 'system' || typeof window.matchMedia !== 'function') return
+    const query = window.matchMedia(SYSTEM_THEME_QUERY)
+    const sync = () => setSystemThemeId(query.matches ? 'light' : 'dark')
+    sync()
+    if (typeof query.addEventListener === 'function') {
+      query.addEventListener('change', sync)
+      return () => query.removeEventListener('change', sync)
+    }
+    // 旧版 Safari 只有 addListener / removeListener
+    query.addListener(sync)
+    return () => query.removeListener(sync)
   }, [theme])
+
+  // 颜色主题：同步到 <html data-theme>，样式全部由 CSS 变量驱动
+  const resolvedTheme: ThemeId = theme === 'system' ? systemThemeId : theme
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme
+  }, [resolvedTheme])
 
   // 未保存标记进标签页标题：切到别的标签页也能一眼看出这里还有没入库的内容
   useEffect(() => {
@@ -611,8 +649,8 @@ export default function App() {
     setFontSize(normalizeFontSize(size))
   }, [])
 
-  const handleThemeChange = useCallback((next: ThemeId) => {
-    if (isThemeId(next)) setTheme(next)
+  const handleThemeChange = useCallback((next: ThemePreference) => {
+    if (isThemePreference(next)) setTheme(next)
   }, [])
 
   /** 保存失败：草稿原地不动，给出带出路的说明；reveal 时回到编辑器让用户看见它 */
@@ -701,10 +739,14 @@ export default function App() {
         return
       }
       const where = sessionRef.current && !localOnly ? '已保存在本机 · 待同步' : '已保存到本机'
-      showNotice({
-        text: evicted ? `${where}，并移除了最早的「${evicted.title}」` : where,
-        kind: 'ok',
-      })
+      // 匿名本地路径的清退是移入回收站；登录版缓存仍是旧行为（直接丢弃）
+      const evictionNote =
+        evicted === undefined
+          ? ''
+          : sessionRef.current !== null
+            ? `，并移除了最早的「${evicted.title}」`
+            : `，并把最早的「${evicted.title}」移入回收站`
+      showNotice({ text: `${where}${evictionNote}`, kind: 'ok' })
     },
     [showNotice],
   )
@@ -745,8 +787,8 @@ export default function App() {
         performSave({ localOnly: false, after })
         return
       }
-      const eviction = storeRef.current.evictionCandidate()
-      if (sessionRef.current !== null || eviction !== null) {
+      const preview = storeRef.current.evictionPreview()
+      if (sessionRef.current !== null || preview.kind !== 'room') {
         const request: SaveRequest = { after }
         pendingSaveRef.current = request
         setSaveLocalOnly(false)
@@ -907,6 +949,7 @@ export default function App() {
         showNotice({
           text: `已把「${entry.title}」移入回收站`,
           kind: 'info',
+          keepOnNavigate: true,
           actions: [
             { label: '撤销', onClick: () => handleRestoreFromTrash(id) },
             { label: '查看回收站', onClick: () => navigate(TRASH_PATH) },
@@ -946,6 +989,7 @@ export default function App() {
       showNotice({
         text: `已把 ${ids.length} 条片段移入回收站`,
         kind: 'info',
+        keepOnNavigate: true,
         actions: [{ label: '查看回收站', onClick: () => navigate(TRASH_PATH) }],
       })
     },
@@ -1625,7 +1669,20 @@ export default function App() {
     copyFeedback === 'ok' ? '已复制' : copyFeedback === 'err' ? '复制失败，重试' : '复制全部'
 
   const privacyLabel = loggedIn ? null : PRIVACY_LOCAL
-  const eviction = editingExisting ? null : store.evictionCandidate()
+  // 新片段才会遇到清退；编辑已有条目只是写回这一条，不占新名额
+  const evictionPreview: EvictionPreview = editingExisting
+    ? { kind: 'room' }
+    : store.evictionPreview()
+  /** 匿名本地路径：清退进回收站（30 天内可恢复）；登录版缓存仍是旧行为（直接丢弃） */
+  const evictToTrash = store.evictsToTrash
+  const evictionNote =
+    evictionPreview.kind === 'room'
+      ? null
+      : evictionPreview.kind === 'blocked'
+        ? `片段库已满（上限 ${store.maxEntries} 条），而且每一条都已置顶，没有可以腾出位置的条目：请先取消置顶，或删除一条。`
+        : evictToTrash
+          ? `片段库已满（上限 ${store.maxEntries} 条）：保存后会把最久未更新的「${evictionPreview.entry.title}」移入回收站，${TRASH_RETENTION_DAYS} 天内可恢复。`
+          : `片段库已满（上限 ${store.maxEntries} 条）：保存后会移除最早的「${evictionPreview.entry.title}」，无法恢复。`
   const filledVars = promptVarNames.filter((n) => (varValues[n] ?? '').trim() !== '').length
   // 导航上常驻的隐私说明：匿名版 / 未登录都说清楚「内容只在这台设备」
   const navPrivacyLabel = cloudBuild && !loggedIn ? '未登录 · 仅本机' : PRIVACY_LOCAL
@@ -1671,13 +1728,14 @@ export default function App() {
         }
         createdAt={activeEntry?.createdAt}
         updatedAt={activeEntry?.updatedAt}
-        langId={editorKind === 'command' ? langId : undefined}
+        langId={langId}
+        languageIds={isPrompt ? PROMPT_LANGUAGE_IDS : undefined}
         manualLanguage={manualOverride}
         onLanguageChange={handleLanguageChange}
-        onLanguageAuto={() => setManualOverride(false)}
+        onLanguageAuto={isPrompt ? undefined : () => setManualOverride(false)}
         contentChars={content.length}
         overLimit={overLimit}
-        evictionTitle={eviction?.title ?? null}
+        evictionNote={evictionNote}
         onClose={closePanel}
       />
     ) : (
@@ -1709,10 +1767,7 @@ export default function App() {
       value={langId}
       onChange={(e) => handleLanguageChange(e.target.value as LangId)}
     >
-      {(isPrompt
-        ? LANGUAGES.filter((l) => l.id === 'plaintext' || l.id === 'markdown')
-        : LANGUAGES
-      ).map((l) => (
+      {LANGUAGES.map((l) => (
         <option key={l.id} value={l.id}>
           {l.label}
         </option>
@@ -1884,21 +1939,25 @@ export default function App() {
               {/* 编辑条：语言、占位符导航（为零时收起）、按需面板的入口——紧贴正文 */}
               {isDesktop && (
                 <div className="editor-strip">
-                  <span className="strip-lang">
-                    {languageSelect}
-                    <span className={`lang-mode ${manualOverride ? 'manual' : 'auto'}`}>
-                      {manualOverride ? '手动' : '自动识别'}
+                  {/* Prompt 只有「纯文本 / Markdown」两种语言，编辑条上不再放语言下拉与自动/手动徽标：
+                      语言在「属性」面板里改（见 editorPanel 的 languageIds） */}
+                  {!isPrompt && (
+                    <span className="strip-lang">
+                      {languageSelect}
+                      <span className={`lang-mode ${manualOverride ? 'manual' : 'auto'}`}>
+                        {manualOverride ? '手动' : '自动识别'}
+                      </span>
+                      {manualOverride && (
+                        <button
+                          type="button"
+                          className="btn ghost sm lang-auto"
+                          onClick={() => setManualOverride(false)}
+                        >
+                          恢复自动识别
+                        </button>
+                      )}
                     </span>
-                    {manualOverride && !isPrompt && (
-                      <button
-                        type="button"
-                        className="btn ghost sm lang-auto"
-                        onClick={() => setManualOverride(false)}
-                      >
-                        恢复自动识别
-                      </button>
-                    )}
-                  </span>
+                  )}
                   {!isPrompt && placeholderNav(false)}
                   {!isPrompt && (
                     <label className="strip-check">
@@ -2215,7 +2274,7 @@ export default function App() {
         open={saveRequest !== null}
         onClose={closeSaveRequest}
         title={loggedIn ? '保存新片段' : '片段库已满'}
-        initialFocusRef={eviction && !loggedIn ? cancelSaveRef : undefined}
+        initialFocusRef={!loggedIn ? cancelSaveRef : undefined}
       >
         {loggedIn ? (
           <fieldset className="choice-group">
@@ -2250,18 +2309,30 @@ export default function App() {
             </label>
           </fieldset>
         ) : (
-          <p className="confirm-text">再保存一条新的，就得给片段库腾位置。</p>
+          <p className="confirm-text">
+            {evictionPreview.kind === 'blocked'
+              ? '这次存不进去：片段库里的每一条都已置顶，没有可以腾出位置的条目。'
+              : '再保存一条新的，就得给片段库腾位置。'}
+          </p>
         )}
-        {eviction && (
+        {evictionNote !== null && (
           <p className="warn-note" role="note">
-            片段库已满（上限 {store.maxEntries} 条）：保存后会移除最早的「{eviction.title}
-            」，无法恢复。
+            {evictionNote}
           </p>
         )}
         <div className="dialog-actions">
-          <button type="button" className="btn primary" onClick={confirmSaveRequest}>
-            {loggedIn ? (saveLocalOnly ? '仅保存在本机' : '保存并同步') : '移除最早的一条并保存'}
-          </button>
+          {/* 全部置顶时没有可清退的条目：只留「取消」，引导用户先去取消置顶或删除 */}
+          {evictionPreview.kind !== 'blocked' && (
+            <button type="button" className="btn primary" onClick={confirmSaveRequest}>
+              {loggedIn
+                ? saveLocalOnly
+                  ? '仅保存在本机'
+                  : '保存并同步'
+                : evictToTrash
+                  ? '移入回收站并保存'
+                  : '移除最早的一条并保存'}
+            </button>
+          )}
           <button
             ref={cancelSaveRef}
             type="button"

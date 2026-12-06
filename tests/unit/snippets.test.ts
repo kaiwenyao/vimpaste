@@ -6,6 +6,7 @@ import {
   MAX_LOCAL_SNIPPETS,
   TRASH_RETENTION_DAYS,
   dropSnippets,
+  evictionCandidateOf,
   isTrashed,
   loadSnippetsFrom,
   LOCAL_SNIPPET_STORAGE,
@@ -96,13 +97,46 @@ describe('sanitizeSnippet（白名单清洗）', () => {
 })
 
 describe('本地存储（匿名路径沿用 vimpaste.history.v1）', () => {
-  it('写入与读取一致，超过 30 条截断保留最新', () => {
+  it('超过 30 条：最旧的非置顶条目移入回收站（写墓碑），置顶的不参与', () => {
     const list = Array.from({ length: 35 }, (_, i) => snippet({ id: `s${i}`, updatedAt: i }))
     saveSnippetsTo(LOCAL_SNIPPET_STORAGE, list)
     const loaded = loadSnippetsFrom(LOCAL_SNIPPET_STORAGE)
-    expect(loaded).toHaveLength(MAX_LOCAL_SNIPPETS)
-    expect(loaded[0].id).toBe('s34')
-    expect(JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) ?? '[]')).toHaveLength(30)
+    const active = loaded.filter((s) => !isTrashed(s))
+    const trash = loaded.filter(isTrashed)
+
+    expect(active).toHaveLength(MAX_LOCAL_SNIPPETS)
+    expect(active[0].id).toBe('s34')
+    // 被挤出的 5 条没有消失：它们在回收站里，30 天内可恢复
+    expect(trash.map((s) => s.id).sort()).toEqual(['s0', 's1', 's2', 's3', 's4'])
+    expect(trash.every((s) => typeof s.deletedAt === 'number')).toBe(true)
+    expect(JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) ?? '[]')).toHaveLength(35)
+  })
+
+  it('全部置顶时不清退：宁可超过上限也不丢数据', () => {
+    const list = Array.from({ length: 35 }, (_, i) =>
+      snippet({ id: `s${i}`, updatedAt: i, pinned: true }),
+    )
+    saveSnippetsTo(LOCAL_SNIPPET_STORAGE, list)
+    const loaded = loadSnippetsFrom(LOCAL_SNIPPET_STORAGE)
+    expect(loaded.filter((s) => !isTrashed(s))).toHaveLength(35)
+    expect(loaded.filter(isTrashed)).toHaveLength(0)
+  })
+
+  it('evictionCandidateOf：满了才给候选，置顶不参与，全部置顶返回 null', () => {
+    const now = Date.now()
+    const entries = [
+      snippet({ id: 'pinned-old', updatedAt: now - 3000, pinned: true }),
+      snippet({ id: 'plain-old', updatedAt: now - 2000 }),
+      snippet({ id: 'plain-new', updatedAt: now - 1000 }),
+    ]
+    expect(evictionCandidateOf(entries.slice(0, 2), 3)).toBeNull() // 未满
+    expect(evictionCandidateOf(entries, 3)?.id).toBe('plain-old') // 满了：最旧的非置顶
+    expect(
+      evictionCandidateOf(
+        entries.map((s) => ({ ...s, pinned: true })),
+        3,
+      ),
+    ).toBeNull()
   })
 
   it('清空时移除存储键（与 v1 行为一致）', () => {
@@ -295,10 +329,28 @@ describe('回收站：墓碑保留 30 天（本地路径与 v1 键共用同一�
       { ...snippet({ id: 'old-delete' }), deletedAt: now - 2 * DAY },
       { ...snippet({ id: 'new-delete' }), deletedAt: now - 1 * DAY },
     ]
+    // 不带 evictToTrash 的配置（登录版缓存）：旧行为——直接截断丢弃
     const { active, trash } = splitByTrash(entries, { maxEntries: 1, maxTrashEntries: 1 }, now)
     expect(active.map((s) => s.id)).toEqual(['a'])
     expect(trash.map((s) => s.id)).toEqual(['new-delete'])
     expect(dropSnippets(entries, ['a']).map((s) => s.id)).toEqual(['b', 'old-delete', 'new-delete'])
+  })
+
+  it('splitByTrash（evictToTrash）：溢出的在用条目变成墓碑，置顶的不参与', () => {
+    const now = Date.now()
+    const entries = [
+      snippet({ id: 'pinned', updatedAt: now - 3000, pinned: true }),
+      snippet({ id: 'plain-old', updatedAt: now - 2000 }),
+      snippet({ id: 'plain-new', updatedAt: now - 1000 }),
+    ]
+    const { active, trash } = splitByTrash(
+      entries,
+      { maxEntries: 2, maxTrashEntries: 5, evictToTrash: true },
+      now,
+    )
+    expect(active.map((s) => s.id)).toEqual(['plain-new', 'pinned'])
+    expect(trash.map((s) => s.id)).toEqual(['plain-old'])
+    expect(trash[0].deletedAt).toBe(now)
   })
 
   it('restoreBlockedByCap：在用条目满了就不能再恢复，墓碑不计入', () => {

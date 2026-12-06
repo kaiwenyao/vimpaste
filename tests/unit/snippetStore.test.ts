@@ -347,20 +347,20 @@ describe('LocalSnippetStore（保存结果以实际落盘为准）', () => {
     expect(store.current().map((s) => s.id)).toEqual(['a'])
   })
 
-  it('片段库已满：evictionCandidate 指出将被挤掉的那一条；未满时为 null', () => {
+  it('片段库已满：evictionPreview 指出将被挤掉的那一条；未满时为 room', () => {
     const storage = { key: 'vimpaste.cap.preview', maxEntries: 2, maxTrashEntries: 2 }
     const store = new LocalSnippetStore(storage)
-    expect(store.evictionCandidate()).toBeNull()
+    expect(store.evictionPreview()).toEqual({ kind: 'room' })
 
     store.upsert(snippet({ id: 'older', content: 'a', updatedAt: 1 }))
-    expect(store.evictionCandidate()).toBeNull()
+    expect(store.evictionPreview()).toEqual({ kind: 'room' })
 
     store.upsert(snippet({ id: 'newer', content: 'b', updatedAt: 2 }))
     // 满了：再存一条新的，最早更新的「older」会被清退
-    expect(store.evictionCandidate()?.id).toBe('older')
+    expect(store.evictionPreview()).toMatchObject({ kind: 'evict', entry: { id: 'older' } })
     // 墓碑不占在用名额：删掉一条后就不满了
     store.trash('newer')
-    expect(store.evictionCandidate()).toBeNull()
+    expect(store.evictionPreview()).toEqual({ kind: 'room' })
   })
 
   it('片段库已满时保存新条目：最早的在用条目被清退，结果里如实报告', () => {
@@ -419,5 +419,123 @@ describe('LocalSnippetStore（保存结果以实际落盘为准）', () => {
       fail.mockRestore()
     }
     expect(localStorage.getItem(KEY)).toBe(diskBefore)
+  })
+})
+
+describe('匿名本地路径的清退（置顶豁免 + 移入回收站）', () => {
+  /** 匿名路径的存储形状：与 LOCAL_SNIPPET_STORAGE 同一套规则，只是把上限调小便于测试 */
+  const storage = {
+    key: 'vimpaste.evict.trash',
+    maxEntries: 2,
+    maxTrashEntries: 5,
+    evictToTrash: true,
+  }
+
+  function stored(): Snippet[] {
+    return JSON.parse(localStorage.getItem(storage.key) ?? '[]') as Snippet[]
+  }
+
+  it('置顶条目不参与清退：候选是最久未更新的非置顶条目', () => {
+    const store = new LocalSnippetStore(storage)
+    store.upsert(snippet({ id: 'pinned-old', content: 'a', updatedAt: 1, pinned: true }))
+    store.upsert(snippet({ id: 'plain', content: 'b', updatedAt: 2 }))
+
+    // 满了：最旧的是置顶的那条，但它不参与清退
+    expect(store.evictionPreview()).toMatchObject({ kind: 'evict', entry: { id: 'plain' } })
+  })
+
+  it('被清退的条目进回收站（写墓碑、内容一字不少），腾出位置后可以恢复', () => {
+    const store = new LocalSnippetStore(storage)
+    store.upsert(snippet({ id: 'pinned', title: '置顶的', content: 'keep-me', updatedAt: 1, pinned: true }))
+    store.upsert(snippet({ id: 'oldest', title: '最早的', content: 'evict-me', updatedAt: 2 }))
+
+    const result = store.upsert(snippet({ id: 'fresh', content: 'new', updatedAt: 3 }))
+    expect(result.ok).toBe(true)
+    expect(result.ok && result.evicted.map((s) => s.id)).toEqual(['oldest'])
+
+    // 在用条目仍是 2 条，置顶的还在
+    const alive = store.current().filter((s) => s.deletedAt == null)
+    expect(alive.map((s) => s.id).sort()).toEqual(['fresh', 'pinned'])
+
+    // 被清退的那条在回收站里，内容与标题原样保留，磁盘上也有墓碑
+    const trash = store.trashEntries()
+    expect(trash.map((s) => s.id)).toEqual(['oldest'])
+    expect(trash[0]).toMatchObject({ title: '最早的', content: 'evict-me' })
+    expect(trash[0].deletedAt).toBeGreaterThan(0)
+    expect(stored().find((s) => s.id === 'oldest')?.deletedAt).toBeGreaterThan(0)
+
+    // 片段库满着时恢复会被拒绝（不挤掉另一条）；腾出位置后恢复成功
+    expect(() => store.restore('oldest')).toThrow(RestoreCapError)
+    store.trash('fresh')
+    store.restore('oldest')
+    // 回收站里只剩刚手动删掉的 fresh；被清退的 oldest 回到了片段库
+    expect(store.trashEntries().map((s) => s.id)).toEqual(['fresh'])
+    expect(store.current().find((s) => s.id === 'oldest')).toMatchObject({
+      content: 'evict-me',
+      deletedAt: null,
+    })
+  })
+
+  it('全部条目都已置顶：不清退，保存被拒绝且不碰存储', () => {
+    const store = new LocalSnippetStore(storage)
+    store.upsert(snippet({ id: 'p1', content: 'a', updatedAt: 1, pinned: true }))
+    store.upsert(snippet({ id: 'p2', content: 'b', updatedAt: 2, pinned: true }))
+
+    expect(store.evictionPreview()).toEqual({ kind: 'blocked' })
+
+    const diskBefore = localStorage.getItem(storage.key)
+    const result = store.upsert(snippet({ id: 'fresh', content: 'c', updatedAt: 3 }))
+    expect(result).toEqual({ ok: false, reason: 'full' })
+    // 一条都没动：新条目没落盘，置顶的两条也没进回收站
+    expect(store.current().map((s) => s.id).sort()).toEqual(['p1', 'p2'])
+    expect(store.trashEntries()).toHaveLength(0)
+    expect(localStorage.getItem(storage.key)).toBe(diskBefore)
+  })
+
+  it('更新已置顶的条目不受影响（不是新条目，不触发清退）', () => {
+    const store = new LocalSnippetStore(storage)
+    store.upsert(snippet({ id: 'p1', content: 'a', updatedAt: 1, pinned: true }))
+    store.upsert(snippet({ id: 'p2', content: 'b', updatedAt: 2, pinned: true }))
+
+    const result = store.upsert(snippet({ id: 'p1', content: 'a2', updatedAt: 3, pinned: true }))
+    expect(result).toMatchObject({ ok: true, evicted: [] })
+    expect(store.current().find((s) => s.id === 'p1')?.content).toBe('a2')
+  })
+})
+
+describe('登录版缓存的清退行为保持不变（云端缓存是服务端数据的镜像）', () => {
+  /** 与 cloudCacheStorage 同一形状（不开启 evictToTrash），只是把上限调小便于测试 */
+  const storage = { key: 'vimpaste.snippets.v2.7', maxEntries: 2, maxTrashEntries: 5 }
+
+  it('登录版缓存不开启「清退进回收站」：规则仍由服务端与同步引擎决定', () => {
+    expect(cloudCacheStorage(7).evictToTrash).toBeUndefined()
+    expect(LOCAL_SNIPPET_STORAGE.evictToTrash).toBe(true)
+    expect(new LocalSnippetStore(storage).evictsToTrash).toBe(false)
+    expect(new LocalSnippetStore(LOCAL_SNIPPET_STORAGE).evictsToTrash).toBe(true)
+  })
+
+  it('置顶不豁免：仍然按 updatedAt 清退最旧的一条，且直接丢弃（不进回收站）', () => {
+    const store = new LocalSnippetStore(storage)
+    store.upsert(snippet({ id: 'pinned-old', content: 'a', updatedAt: 1, pinned: true }))
+    store.upsert(snippet({ id: 'newer', content: 'b', updatedAt: 2 }))
+
+    expect(store.evictionPreview()).toMatchObject({ kind: 'evict', entry: { id: 'pinned-old' } })
+
+    const result = store.upsert(snippet({ id: 'fresh', content: 'c', updatedAt: 3 }))
+    expect(result.ok && result.evicted.map((s) => s.id)).toEqual(['pinned-old'])
+    // 被挤掉的那条彻底消失：既不在在用列表里，也不在回收站里
+    expect(store.current().map((s) => s.id).sort()).toEqual(['fresh', 'newer'])
+    expect(store.trashEntries()).toHaveLength(0)
+    expect(JSON.parse(localStorage.getItem(storage.key) ?? '[]')).toHaveLength(2)
+  })
+
+  it('云端缓存不会因为「全部置顶」而拒绝写入', () => {
+    const store = new LocalSnippetStore(storage)
+    store.upsert(snippet({ id: 'p1', content: 'a', updatedAt: 1, pinned: true }))
+    store.upsert(snippet({ id: 'p2', content: 'b', updatedAt: 2, pinned: true }))
+    expect(store.evictionPreview().kind).not.toBe('blocked')
+
+    const result = store.upsert(snippet({ id: 'fresh', content: 'c', updatedAt: 3 }))
+    expect(result.ok).toBe(true)
   })
 })

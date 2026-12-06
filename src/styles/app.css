@@ -746,7 +746,10 @@
   flex: none;
 }
 
-/* 编辑器视图：反馈条停在状态栏上方；打开面板时以正文区（不含面板）为中心 */
+/*
+ * 编辑器与片段库共用同一个位置：底部居中、浮在内容之上。
+ * 编辑器里要让开状态栏（否则会压住模式与光标信息）；片段库没有状态栏，直接贴底。
+ */
 .app[data-view='editor'] .notice {
   bottom: calc(var(--status-h) + var(--space-3));
 }
@@ -757,31 +760,6 @@
 
 .app:has(.editor-alert) .notice {
   bottom: calc(var(--status-h) + 116px);
-}
-
-/*
- * 片段库（桌面主从布局）：反馈条落在列表列的左下角，宽度不出这一列。
- * 底部居中会压在预览区底边的「属性与同步详情」上；列表列的下方通常没有内容。
- */
-@media (min-width: 1024px) {
-  .app:is([data-view='saved'], [data-view='detail']) .notice {
-    left: var(--space-4);
-    transform: none;
-    max-width: min(440px, calc(38% - var(--space-6)));
-    flex-wrap: wrap;
-    animation-name: notice-in-left;
-  }
-}
-
-@keyframes notice-in-left {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 /* ---------- 保存失败的常驻提示：贴在编辑区底部，正文原地不动 ---------- */

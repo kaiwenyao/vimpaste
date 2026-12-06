@@ -8,17 +8,18 @@ async function chooseMode(page: Page, modeLabel: string): Promise<void> {
   await closeSettings(page)
 }
 
-test.describe('编辑器设置（键位模式与字体大小）', () => {
+test.describe('设置（键位模式与字体大小）', () => {
   test('设置面板可访问：键位单选、字号滑块、主题下拉', async ({ page }) => {
     await page.goto('/')
     await openSettings(page)
-    const dialog = page.getByRole('dialog', { name: '编辑器设置' })
+    const dialog = page.getByRole('dialog', { name: '设置' })
     await expect(page.getByRole('radiogroup', { name: '编辑器键位' })).toBeVisible()
     await expect(page.getByRole('radio', { name: /普通编辑器/ })).toBeVisible()
     await expect(page.getByRole('radio', { name: /^Vim/ })).toBeChecked()
     await expect(page.getByRole('radio', { name: /Emacs/ })).toBeVisible()
     await expect(page.getByRole('slider', { name: '字体大小' })).toHaveValue('14')
-    await expect(dialog.getByRole('combobox', { name: '颜色主题' })).toHaveValue('dark')
+    // 没选过主题：默认「跟随系统」
+    await expect(dialog.getByRole('combobox', { name: '颜色主题' })).toHaveValue('system')
     await closeSettings(page)
   })
 

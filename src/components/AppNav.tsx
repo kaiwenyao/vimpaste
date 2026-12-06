@@ -1,5 +1,5 @@
 import { THEMES } from '../theme/themes'
-import type { ThemeId } from '../theme/themes'
+import type { ThemePreference } from '../theme/themes'
 import { Menu, NewMenu } from './Menu'
 import { IconSettings, IconUser } from './icons'
 
@@ -28,8 +28,8 @@ export interface AppNavProps {
   onNewPrompt: () => void
   onOpenSettings: () => void
   onOpenHelp: () => void
-  theme: ThemeId
-  onThemeChange: (theme: ThemeId) => void
+  theme: ThemePreference
+  onThemeChange: (theme: ThemePreference) => void
   /** null = 匿名构建（没有账号这回事） */
   account: AccountNavState | null
   /** 匿名 / 未登录时的隐私说明：窄屏菜单底部常驻 */

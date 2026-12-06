@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_PREFS, loadPrefs, preferredTheme, savePrefs } from '../../src/storage/prefs'
+import { DEFAULT_PREFS, loadPrefs, savePrefs } from '../../src/storage/prefs'
+import { resolveTheme, systemTheme } from '../../src/theme/themes'
 
 const KEY = 'vimpaste.prefs.v1'
 
@@ -36,22 +37,29 @@ afterEach(() => {
 })
 
 describe('prefs（非敏感偏好）', () => {
-  it('默认：Vim 键位、字号 14、提示未关闭、深色主题、不记住变量填写值、长行不折行', () => {
+  it('默认：Vim 键位、字号 14、提示未关闭、跟随系统主题、不记住变量填写值、长行不折行', () => {
     systemPrefersLight(false)
     expect(loadPrefs()).toEqual(DEFAULT_PREFS)
     expect(DEFAULT_PREFS.editorMode).toBe('vim')
     expect(DEFAULT_PREFS.fontSize).toBe(14)
     expect(DEFAULT_PREFS.rememberVarValues).toBe(false)
     expect(DEFAULT_PREFS.lineWrap).toBe(false)
+    expect(DEFAULT_PREFS.theme).toBe('system')
   })
 
-  it('新用户首开跟随系统明暗：系统是浅色就用雾灰浅色', () => {
+  it('没有存过主题时偏好是「跟随系统」，实际配色按系统明暗解析', () => {
     systemPrefersLight(true)
-    expect(preferredTheme()).toBe('light')
-    // 没有存过偏好 → 跟随系统
-    expect(loadPrefs().theme).toBe('light')
+    expect(loadPrefs().theme).toBe('system')
+    expect(systemTheme()).toBe('light')
+    expect(resolveTheme('system')).toBe('light')
 
-    // 已经选过主题的用户：选择直接映射到对应的新配色，不被系统偏好覆盖
+    systemPrefersLight(false)
+    expect(resolveTheme('system')).toBe('dark')
+    // 显式选过的主题不被系统偏好覆盖
+    expect(resolveTheme('light')).toBe('light')
+    expect(resolveTheme('contrast')).toBe('contrast')
+
+    // 已经选过主题的用户：偏好原样保留
     savePrefs({ ...DEFAULT_PREFS, theme: 'contrast' })
     expect(loadPrefs().theme).toBe('contrast')
   })
@@ -102,7 +110,7 @@ describe('prefs（非敏感偏好）', () => {
       editorMode: 'standard',
       fontSize: 20,
       hintDismissed: false,
-      theme: 'dark',
+      theme: 'system',
       rememberVarValues: false,
       lineWrap: false,
     })
@@ -127,7 +135,7 @@ describe('prefs（非敏感偏好）', () => {
       editorMode: 'standard',
       fontSize: 14,
       hintDismissed: false,
-      theme: 'dark',
+      theme: 'system',
       rememberVarValues: false,
       lineWrap: false,
     })

@@ -37,7 +37,7 @@ test.describe('对话框的键盘与焦点（真实浏览器）', () => {
     await trigger.focus()
     await page.keyboard.press('Enter')
 
-    const dialog = page.getByRole('dialog', { name: '编辑器设置' })
+    const dialog = page.getByRole('dialog', { name: '设置' })
     await expect(dialog).toBeVisible()
     // 焦点进得去：落在弹窗里的第一个控件（主题下拉）
     expect(await focusInsideDialog(page)).toBe(true)
@@ -86,7 +86,7 @@ test.describe('对话框的键盘与焦点（真实浏览器）', () => {
     await page.keyboard.press('ArrowDown')
     await menu.getByRole('menuitem', { name: '编辑器设置' }).focus()
     await page.keyboard.press('Enter')
-    const dialog = page.getByRole('dialog', { name: '编辑器设置' })
+    const dialog = page.getByRole('dialog', { name: '设置' })
     await expect(dialog).toBeVisible()
     await tabAround(page, 10)
     await page.keyboard.press('Escape')

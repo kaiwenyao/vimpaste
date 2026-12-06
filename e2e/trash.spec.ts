@@ -56,6 +56,9 @@ test.describe('回收站（本地路径）', () => {
     await expect(page.getByRole('button', { name: /^恢复「curl -sfL/ })).toBeVisible()
     await expect(page.getByText(/剩余 30 天/)).toBeVisible()
     await expect(page.getByText(/保留 30 天/)).toBeVisible()
+    // 匿名版没有服务器：本地墓碑一律 pending，但界面上不该出现「未同步」
+    await expect(page.getByText('未同步')).toHaveCount(0)
+    await expect(page.getByLabel('尚未同步到服务器')).toHaveCount(0)
     // 每一行自带删除时间
     await expect(page.locator('.trash-row .row-meta').first()).toContainText('删除于 ')
 

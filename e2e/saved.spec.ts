@@ -252,7 +252,15 @@ test.describe('手动保存与片段库', () => {
     await expect(row(page, ITEM)).toBeVisible()
     await search.fill('不存在的命令')
     await expect(page.getByText('没有匹配「不存在的命令」的片段')).toBeVisible()
+    if (!isNarrow(page)) {
+      // 搜索没有结果时，右侧预览区不再写「选择一条片段预览」——没有可选的
+      await expect(page.locator('.library-preview')).toContainText('没有可预览的片段')
+      await expect(page.locator('.library-preview')).not.toContainText('选择一条片段预览')
+    }
     await search.fill('')
+    if (!isNarrow(page)) {
+      await expect(page.locator('.library-preview')).toContainText('curl -sfL')
+    }
 
     // 删除单条：行菜单 → 删除 → 确认框。打开对话框时列表原封不动
     await rowMenu(page, ITEM).click()
@@ -492,6 +500,32 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
 
     await saveViaToolbar(page)
     await expect(page).toHaveTitle(/^VimPaste — /)
+  })
+
+  test('提示条在编辑器与片段库里位置一致（底部居中），切页时清掉只属于上一页的提示', async ({ page }) => {
+    await page.goto('/')
+    await setDoc(page, K3S)
+    await saveViaToolbar(page)
+    // 保存后的提示只属于编辑器这一页
+    await expect(page.getByRole('status')).toHaveText(/^已保存到本机/)
+
+    await openLibrary(page)
+    // 切到片段库：「已保存到本机」不该跟着过来
+    await expect(page.getByRole('status')).toHaveCount(0)
+
+    // 在片段库里再产生一条提示：位置与编辑器一致（底部居中）
+    await rowMenu(page, ITEM).click()
+    await page.getByRole('menuitem', { name: '复制内容', exact: true }).click()
+    const notice = page.locator('.notice')
+    await expect(notice).toBeVisible()
+    const box = await notice.boundingBox()
+    const viewport = page.viewportSize()
+    expect(box).not.toBeNull()
+    if (box && viewport) {
+      const center = box.x + box.width / 2
+      expect(Math.abs(center - viewport.width / 2)).toBeLessThanOrEqual(2)
+      expect(box.y + box.height).toBeLessThanOrEqual(viewport.height)
+    }
   })
 
   test('属性面板按需出现：打开后正文仍可见，页面不横向溢出；关闭回到入口', async ({ page }) => {

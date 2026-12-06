@@ -193,9 +193,20 @@ describe('TrashPage', () => {
     expect(screen.getByRole('button', { name: '刷新回收站' })).toBeInTheDocument()
   })
 
-  it('尚未送达服务端的墓碑标「未同步」', () => {
+  it('「未同步」只在登录版出现：匿名版没有服务器，标了只会让人以为同步出错', () => {
+    // 匿名版：本地墓碑一律 pending=true，但界面上不该有「未同步」
     renderTrashPage({ entries: [entry({ pending: true })] })
+    expect(screen.queryByLabelText('尚未同步到服务器')).not.toBeInTheDocument()
+    expect(screen.queryByText('未同步')).not.toBeInTheDocument()
+
+    cleanup()
+    renderTrashPage({ entries: [entry({ pending: true })], cloudMode: true })
     expect(screen.getByLabelText('尚未同步到服务器')).toBeInTheDocument()
+
+    // 登录版里已经送达服务端的墓碑照旧不标
+    cleanup()
+    renderTrashPage({ entries: [entry({ pending: false })], cloudMode: true })
+    expect(screen.queryByLabelText('尚未同步到服务器')).not.toBeInTheDocument()
   })
 
   it('未登录页脚不提「服务器」（匿名路径没有服务器）；登录时才提', () => {

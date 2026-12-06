@@ -151,8 +151,6 @@ function CommitInput({
   )
 }
 
-const KIND_LABEL: Record<SnippetKind, string> = { command: '命令', prompt: 'Prompt' }
-
 export function PropertiesPanel({
   kind,
   onKindChange,
@@ -171,12 +169,13 @@ export function PropertiesPanel({
   createdAt,
   updatedAt,
   langId,
+  languageIds,
   manualLanguage = false,
   onLanguageChange,
   onLanguageAuto,
   contentChars,
   overLimit,
-  evictionTitle,
+  evictionNote,
   onClose,
   framed = true,
 }: {
@@ -198,18 +197,20 @@ export function PropertiesPanel({
   onCollectionChange: (collectionId: number | null) => void
   createdAt?: number
   updatedAt?: number
-  /** 命令的语言（窄屏没有编辑条，语言选择放在这里）；prompt 不传 */
+  /** 片段的语言；不传则面板里没有语言这一项 */
   langId?: LangId
+  /** 可选的语言范围（Prompt 只有「纯文本 / Markdown」）；不传则列出全部语言 */
+  languageIds?: readonly LangId[]
   /** 用户手动选过语言（否则是自动识别） */
   manualLanguage?: boolean
   onLanguageChange?: (id: LangId) => void
-  /** 回到自动识别 */
+  /** 回到自动识别；Prompt 不做语言识别，不传就没有这个入口 */
   onLanguageAuto?: () => void
   contentChars: number
   /** 超过单条上限：这里直接说明保存会被拒绝 */
   overLimit: boolean
-  /** 片段库已满时将被清退的条目标题；未满为 null */
-  evictionTitle: string | null
+  /** 片段库已满时的说明（会清退哪一条 / 全部置顶所以不清退）；未满为 null */
+  evictionNote: string | null
   onClose: () => void
   framed?: boolean
 }) {
@@ -242,7 +243,10 @@ export function PropertiesPanel({
             value={langId}
             onChange={(e) => onLanguageChange?.(e.target.value as LangId)}
           >
-            {LANGUAGES.map((l) => (
+            {(languageIds === undefined
+              ? LANGUAGES
+              : languageIds.flatMap((id) => LANGUAGES.filter((l) => l.id === id))
+            ).map((l) => (
               <option key={l.id} value={l.id}>
                 {l.label}
               </option>
@@ -346,11 +350,7 @@ export function PropertiesPanel({
           </>
         )}
       </p>
-      {evictionTitle !== null && (
-        <p className="field-hint warn-line">
-          片段库已满：保存新的{KIND_LABEL[kind]}会移除最早的「{evictionTitle}」。
-        </p>
-      )}
+      {evictionNote !== null && <p className="field-hint warn-line">{evictionNote}</p>}
     </Panel>
   )
 }
