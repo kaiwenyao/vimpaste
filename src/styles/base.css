@@ -160,6 +160,14 @@ h3 {
   background: var(--bg-hover);
 }
 
+/* 描边按钮的禁用态：中性的边框与文字，不用半透明去压（空文档的主按钮就是这样） */
+.btn.outline:disabled {
+  opacity: 1;
+  border-color: var(--border);
+  background: transparent;
+  color: var(--text-3);
+}
+
 /* 每个任务只有一个主操作：实色填充 */
 .btn.primary {
   background: var(--accent);

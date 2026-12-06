@@ -50,8 +50,6 @@ function renderSavedPage(overrides: Partial<SavedPageProps> = {}) {
     renderDetail: fakeRenderDetail(),
     onOpenDetail: vi.fn(),
     onShowList: vi.fn(),
-    onNewCommand: vi.fn(),
-    onNewPrompt: vi.fn(),
     onOpenInEditor: vi.fn(),
     onCopy: vi.fn(),
     onTogglePin: vi.fn(),
@@ -237,16 +235,10 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
     expect(screen.getByText('Prompt', { selector: '.tag.kind-prompt' })).toBeInTheDocument()
   })
 
-  it('「新建」菜单与全局导航共用：新建命令 / 新建 Prompt', async () => {
-    const user = userEvent.setup()
-    const { props } = renderSavedPage()
-    await user.click(screen.getByRole('button', { name: '新建' }))
-    const menu = screen.getByRole('menu', { name: '新建' })
-    await user.click(within(menu).getByRole('menuitem', { name: '新建命令' }))
-    expect(props.onNewCommand).toHaveBeenCalledTimes(1)
-    await user.click(screen.getByRole('button', { name: '新建' }))
-    await user.click(screen.getByRole('menuitem', { name: '新建 Prompt' }))
-    expect(props.onNewPrompt).toHaveBeenCalledTimes(1)
+  it('页头不再有「新建」入口：新建统一走全局导航', () => {
+    renderSavedPage()
+    expect(screen.queryByRole('button', { name: '新建' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menu', { name: '新建' })).not.toBeInTheDocument()
   })
 
   it('导出与清空收在片段库的「⋯」菜单里', async () => {

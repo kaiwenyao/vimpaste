@@ -45,6 +45,8 @@ export interface MenuProps {
   triggerClassName?: string
   /** 触发按钮上的 title（补充快捷键或说明） */
   triggerTitle?: string
+  /** 浮层自己的名称；不传则与触发按钮同名（触发按钮要念出当前状态时用） */
+  menuLabel?: string
   /** 浮层靠左还是靠右对齐触发按钮；默认右对齐（按钮通常在行尾） */
   align?: 'start' | 'end'
   disabled?: boolean
@@ -58,6 +60,7 @@ export function Menu({
   trigger,
   triggerClassName = 'btn ghost icon',
   triggerTitle,
+  menuLabel,
   align = 'end',
   disabled = false,
 }: MenuProps) {
@@ -164,7 +167,7 @@ export function Menu({
           ref={menuRef}
           className="menu"
           role="menu"
-          aria-label={label}
+          aria-label={menuLabel ?? label}
           style={{
             top: pos?.top ?? 0,
             left: pos?.left ?? 0,
@@ -256,14 +259,17 @@ export function Menu({
   )
 }
 
-/** 「＋ 新建」：新建命令 / 新建 Prompt 共用的入口（全局导航与片段库都用它） */
+/** 「＋ 新建」：新建命令 / 新建 Prompt 共用的入口（全局导航用它） */
 export function NewMenu({
   onNewCommand,
   onNewPrompt,
+  onClearEditor,
   withLabel = true,
 }: {
   onNewCommand: () => void
   onNewPrompt: () => void
+  /** 「清空编辑器」放在分隔线之后：破坏性动作离开主操作区，仍走确认框 */
+  onClearEditor?: () => void
   /** 窄屏导航里只放不下文字时关掉 */
   withLabel?: boolean
 }) {
@@ -283,6 +289,17 @@ export function NewMenu({
       entries={[
         { type: 'item', label: '新建命令', onSelect: onNewCommand },
         { type: 'item', label: '新建 Prompt', onSelect: onNewPrompt },
+        ...(onClearEditor
+          ? [
+              { type: 'separator' as const },
+              {
+                type: 'item' as const,
+                label: '清空编辑器',
+                danger: true,
+                onSelect: onClearEditor,
+              },
+            ]
+          : []),
       ]}
     />
   )

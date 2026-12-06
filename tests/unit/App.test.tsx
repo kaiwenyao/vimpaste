@@ -73,9 +73,10 @@ async function openEditor(user: ReturnType<typeof userEvent.setup>) {
   await user.click(within(nav).getByRole('button', { name: '编辑器' }))
 }
 
-/** 确认清空编辑器（显式的「开始新片段」边界） */
+/** 确认清空编辑器（显式的「开始新片段」边界）：桌面在全局「新建 ▾」菜单里 */
 async function clearEditor(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: '清空编辑器' }))
+  await user.click(screen.getByRole('button', { name: '新建' }))
+  await user.click(screen.getByRole('menuitem', { name: '清空编辑器' }))
   await user.click(screen.getByRole('button', { name: '确认清空全部内容' }))
 }
 
@@ -85,7 +86,9 @@ async function openSettings(user: ReturnType<typeof userEvent.setup>) {
 }
 
 async function openProps(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: '属性' }))
+  // 编辑条在正文为空时隐藏：等它出现（setDoc 的内容落到 React 状态之后）
+  const toggle = await waitFor(() => screen.getByRole('button', { name: '属性' }))
+  await user.click(toggle)
   const panel = document.querySelector('.side-panel') as HTMLElement
   return within(panel)
 }
@@ -137,13 +140,29 @@ describe('App 基础渲染与可访问性', () => {
     // 手动保存模型：编辑器为空时保存与复制都不可用
     expect(screen.getByRole('button', { name: '复制' })).toBeDisabled()
     expect(saveBtn()).toBeDisabled()
-    expect(screen.getByRole('button', { name: '清空编辑器' })).toBeDisabled()
-    expect(screen.getByRole('combobox', { name: '语言' })).toBeInTheDocument()
+    // 上下文栏不再有独立的「清空」按钮：它收在全局「新建 ▾」菜单里
+    expect(screen.queryByRole('button', { name: '清空编辑器' })).not.toBeInTheDocument()
+    // 正文为空时编辑条里的语言、自动识别、折行隐藏；「属性」入口仍在
+    expect(screen.queryByRole('combobox', { name: '语言' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: '折行' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '属性' })).toBeInTheDocument()
     // 占位符数量为零时，导航收起（不留两个灰按钮占位）
     expect(screen.queryByRole('group', { name: '占位符导航' })).not.toBeInTheDocument()
     // 默认 Vim 模式：状态栏显示 NORMAL
     expect(screen.getByLabelText('编辑器模式：NORMAL')).toBeInTheDocument()
     expect(document.querySelector('.statusbar')).toHaveTextContent('行 1 · 列 1')
+  })
+
+  it('第一次输入后编辑条出现；空态的主按钮是中性描边禁用态', async () => {
+    render(<App />)
+    const copy = screen.getByRole('button', { name: '复制' })
+    expect(copy).toBeDisabled()
+    expect(copy).toHaveClass('outline')
+    expect(copy).not.toHaveClass('primary')
+
+    setDoc(K3S)
+    expect(await waitFor(() => screen.getByRole('combobox', { name: '语言' }))).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: '折行' })).toBeInTheDocument()
   })
 
   it('空白编辑器显示空态：粘贴入口、新建 Prompt 与隐私说明', () => {
@@ -152,7 +171,35 @@ describe('App 基础渲染与可访问性', () => {
     expect(screen.getByRole('button', { name: '粘贴内容' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '新建 Prompt' })).toBeInTheDocument()
     expect(screen.getByText('内容只在这台设备上处理，不上传')).toBeInTheDocument()
+    expect(screen.getByText(/也可以直接按/)).toHaveTextContent('Ctrl/Cmd+V')
     expect(document.querySelector('.context-bar')).toHaveTextContent('新建命令')
+  })
+
+  it('空态在 Vim Normal 下写明键位，并可一键切到普通编辑器（焦点回到正文）', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const line = screen.getByText(/Vim 键位 · 按/)
+    expect(line).toHaveTextContent('i')
+    expect(line).toHaveTextContent('p')
+
+    await user.click(screen.getByRole('button', { name: '切换到普通编辑器' }))
+    expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').editorMode).toBe('standard')
+    // 切换后首行提示消失，状态栏徽标不再是 NORMAL
+    expect(screen.queryByText(/Vim 键位 · 按/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('编辑器模式：—')).toBeInTheDocument()
+    // 焦点回到正文：接着就能打字
+    await waitFor(() => expect(document.querySelector('.cm-content')).toHaveFocus())
+  })
+
+  it('状态栏的模式徽标是按钮：点开就是三种键位的单选菜单', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: '编辑器模式：NORMAL' }))
+    const menu = screen.getByRole('menu', { name: '编辑器键位' })
+    expect(within(menu).getByRole('menuitemradio', { name: 'Vim' })).toBeChecked()
+    await user.click(within(menu).getByRole('menuitemradio', { name: 'Emacs' }))
+    expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').editorMode).toBe('emacs')
+    expect(screen.getByLabelText('编辑器模式：EMACS')).toBeInTheDocument()
   })
 
   it('切换颜色主题：同步 html[data-theme] 并持久化（偏好不含编辑内容）', async () => {
@@ -325,14 +372,17 @@ describe('设置面板', () => {
   it('长行折行：编辑条上的开关，开了之后持久化', async () => {
     const user = userEvent.setup()
     const { unmount } = render(<App />)
-    const wrap = screen.getByRole('checkbox', { name: '折行' })
+    // 编辑条在正文为空时隐藏：先写点内容
+    setDoc(K3S)
+    const wrap = await waitFor(() => screen.getByRole('checkbox', { name: '折行' }))
     expect(wrap).not.toBeChecked()
     await user.click(wrap)
     expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').lineWrap).toBe(true)
 
     unmount()
     render(<App />)
-    expect(screen.getByRole('checkbox', { name: '折行' })).toBeChecked()
+    setDoc(K3S)
+    expect(await waitFor(() => screen.getByRole('checkbox', { name: '折行' }))).toBeChecked()
   })
 })
 
@@ -430,7 +480,7 @@ describe('编辑内容与占位符', () => {
     const user = userEvent.setup()
     render(<App />)
     setDoc(K3S)
-    const select = screen.getByRole('combobox', { name: '语言' })
+    const select = await waitFor(() => screen.getByRole('combobox', { name: '语言' }))
     await user.selectOptions(select, 'json')
     expect(select).toHaveValue('json')
     expect(document.querySelector('.lang-mode')).toHaveTextContent('手动')
@@ -445,7 +495,8 @@ describe('编辑内容与占位符', () => {
     const user = userEvent.setup()
     render(<App />)
     setDoc(K3S)
-    await user.click(screen.getByRole('button', { name: '清空编辑器' }))
+    await user.click(screen.getByRole('button', { name: '新建' }))
+    await user.click(screen.getByRole('menuitem', { name: '清空编辑器' }))
     const dialog = screen.getByRole('dialog', { name: '清空编辑器？' })
     expect(dialog).toHaveTextContent('清空后无法找回')
     // 危险确认默认聚焦取消；此时内容仍在
@@ -457,17 +508,18 @@ describe('编辑内容与占位符', () => {
     expect(screen.getByRole('heading', { name: '粘贴或输入命令' })).toBeInTheDocument()
   })
 
-  it('清空确认框：Esc 只关闭，内容原封不动，焦点回到编辑器', async () => {
+  it('清空确认框：Esc 只关闭，内容原封不动，焦点回到触发它的「新建」', async () => {
     const user = userEvent.setup()
     render(<App />)
     setDoc(K3S)
     await waitFor(() => expect(saveBtn()).toBeEnabled())
-    await user.click(screen.getByRole('button', { name: '清空编辑器' }))
+    await user.click(screen.getByRole('button', { name: '新建' }))
+    await user.click(screen.getByRole('menuitem', { name: '清空编辑器' }))
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(getDoc()).toBe(K3S)
     // 关闭回到触发按钮
-    expect(screen.getByRole('button', { name: '清空编辑器' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: '新建' })).toHaveFocus()
   })
 })
 
@@ -599,10 +651,11 @@ describe('手动保存（唯一的入库入口）', () => {
     expect(stored()[0].content).toBe(K3S)
     expect(document.querySelector('.context-bar')).toHaveTextContent('已保存')
     expect(document.querySelector('.context-bar')).not.toHaveTextContent('未保存')
-    // 已保存且无修改：按钮回到禁用态，无障碍名称也说明「已入库」
+    // 已保存且无修改：按钮回到禁用态，可见文字仍是「保存」，无障碍名称说明「已入库」
     expect(savedSaveBtn()).toBeDisabled()
-    expect(savedSaveBtn()).toHaveTextContent('已保存')
-    expect(document.querySelector('.statusbar .save-state')).toHaveTextContent('已保存')
+    expect(savedSaveBtn()).toHaveTextContent('保存')
+    // 保存状态只在上下文栏出现一次：状态栏不再重复
+    expect(document.querySelector('.statusbar .save-state')).toBeNull()
   })
 
   it('复制不写入片段库', async () => {
@@ -1329,8 +1382,10 @@ describe('片段标题、备注与标签；编辑身份在上下文栏显示一�
   it('属性面板按需出现，关闭后焦点回到入口', async () => {
     const user = userEvent.setup()
     render(<App />)
+    setDoc(K3S)
+    const toggle = await waitFor(() => screen.getByRole('button', { name: '属性' }))
     expect(document.querySelector('.side-panel')).toBeNull()
-    await user.click(screen.getByRole('button', { name: '属性' }))
+    await user.click(toggle)
     const panel = document.querySelector('.side-panel') as HTMLElement
     expect(panel).toBeInTheDocument()
     expect(panel.contains(document.activeElement)).toBe(true)
@@ -1690,9 +1745,10 @@ describe('保存按钮文案与「当前改的是哪一条」的可见线索', (
     // 无障碍名称与可见文案同源：不再是「保存」这类泛称
     expect(btn).toHaveAccessibleName('保存到片段库')
     expect(btn).toHaveAttribute('title', expect.stringContaining('Ctrl/Cmd+S'))
-    // 编辑身份在上下文栏显示一次
+    // 编辑身份在上下文栏显示一次；状态栏不再重复保存状态
     expect(document.querySelector('.context-bar')).toHaveTextContent('新建命令')
-    expect(document.querySelector('.statusbar .save-state')).toHaveTextContent('本机草稿')
+    expect(document.querySelector('.statusbar .save-state')).toBeNull()
+    expect(document.querySelector('.statusbar')).not.toHaveTextContent('本机草稿')
   })
 
   it('编辑已有片段：按钮变成「保存修改」，名称带上条目标题；上下文栏写明是哪一条', async () => {
@@ -1711,22 +1767,24 @@ describe('保存按钮文案与「当前改的是哪一条」的可见线索', (
     expect(bar).toHaveTextContent('命令')
     expect(bar).toHaveTextContent(title)
     expect(bar).toHaveTextContent('有未保存的修改')
-    expect(document.querySelector('.statusbar .save-state')).toHaveTextContent('未保存')
+    expect(document.querySelector('.statusbar .save-state')).toBeNull()
   })
 
-  it('已保存：按钮显示「已保存」并禁用，名称说明内容已入库', async () => {
+  it('已保存：按钮可见文字仍是「保存」并禁用，名称说明内容已入库；状态只在上下文栏', async () => {
     const user = userEvent.setup()
     render(<App />)
     setDoc(K3S)
     await clickSave(user)
 
     const btn = savedSaveBtn()
-    expect(btn).toHaveTextContent('已保存')
+    expect(btn).toHaveTextContent('保存')
     expect(btn).toBeDisabled()
     expect(btn).toHaveAccessibleName('当前内容已保存到片段库')
-    // 已入库后不再喊未保存
+    // 已入库后不再喊未保存；状态栏里没有任何保存状态
     expect(document.querySelector('.context-bar')).not.toHaveTextContent('未保存')
-    expect(document.querySelector('.statusbar .save-state')).toHaveTextContent('已保存')
+    expect(document.querySelector('.context-bar')).toHaveTextContent('已保存')
+    expect(document.querySelector('.statusbar .save-state')).toBeNull()
+    expect(document.querySelector('.statusbar')).not.toHaveTextContent('已保存')
   })
 
   it('未保存时标签页标题带 ● 标记，保存后恢复干净标题', async () => {

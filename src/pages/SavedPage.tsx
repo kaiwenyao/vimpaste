@@ -7,7 +7,7 @@ import { nextColor } from '../utils/collections'
 import { CollectionFormDialog, ColorDot } from '../components/CollectionDialogs'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { CollectionPanel } from '../components/CollectionPanel'
-import { Menu, NewMenu } from '../components/Menu'
+import { Menu } from '../components/Menu'
 import type { MenuEntry } from '../components/Menu'
 import { IconChevronLeft, IconLock, IconPin, IconSearch, IconTrash } from '../components/icons'
 
@@ -32,9 +32,6 @@ export interface SavedPageProps {
   onOpenDetail: (id: string) => void
   /** 窄屏详情页的「返回片段列表」 */
   onShowList: () => void
-  /** 「新建」入口与全局导航共用：新建命令 / 新建 Prompt */
-  onNewCommand: () => void
-  onNewPrompt: () => void
   onOpenInEditor: (id: string) => void
   onCopy: (entry: Snippet) => void
   onTogglePin: (id: string) => void
@@ -93,8 +90,6 @@ export function SavedPage({
   renderDetail,
   onOpenDetail,
   onShowList,
-  onNewCommand,
-  onNewPrompt,
   onOpenInEditor,
   onCopy,
   onTogglePin,
@@ -428,8 +423,7 @@ export function SavedPage({
               <h1 className="page-title">片段库</h1>
               <span className="page-count">{collectionEntries.length} 条</span>
               <span className="spacer" />
-              {/* 与全局导航同一个「新建」入口：在片段库里也能直接开始一条 */}
-              <NewMenu onNewCommand={onNewCommand} onNewPrompt={onNewPrompt} />
+              {/* 新建统一走全局导航的「新建 ▾」：页头不再重复一个入口 */}
               {onOpenTrash && (
                 <button
                   type="button"

@@ -1,7 +1,7 @@
 import { THEMES } from '../theme/themes'
 import type { ThemePreference } from '../theme/themes'
 import { Menu, NewMenu } from './Menu'
-import { IconSettings, IconUser } from './icons'
+import { IconMenu, IconSettings, IconUser } from './icons'
 
 /** 片段库、详情、回收站都算「片段库」这一页 */
 export type AppView = 'editor' | 'library'
@@ -26,6 +26,8 @@ export interface AppNavProps {
   onOpenLibrary: () => void
   onNewCommand: () => void
   onNewPrompt: () => void
+  /** 「清空编辑器」：桌面放进「新建 ▾」菜单的分隔线之后，仍走确认框 */
+  onClearEditor: () => void
   onOpenSettings: () => void
   onOpenHelp: () => void
   theme: ThemePreference
@@ -49,6 +51,7 @@ export function AppNav({
   onOpenLibrary,
   onNewCommand,
   onNewPrompt,
+  onClearEditor,
   onOpenSettings,
   onOpenHelp,
   theme,
@@ -96,7 +99,11 @@ export function AppNav({
 
       {isDesktop ? (
         <>
-          <NewMenu onNewCommand={onNewCommand} onNewPrompt={onNewPrompt} />
+          <NewMenu
+            onNewCommand={onNewCommand}
+            onNewPrompt={onNewPrompt}
+            onClearEditor={onClearEditor}
+          />
           <button
             type="button"
             className="btn ghost nav-settings"
@@ -147,6 +154,8 @@ export function AppNav({
       ) : (
         <Menu
           label="更多"
+          triggerTitle="全局菜单：新建、外观、设置与帮助"
+          trigger={<IconMenu size={16} />}
           entries={[
             { type: 'item', label: '新建命令', onSelect: onNewCommand },
             { type: 'item', label: '新建 Prompt', onSelect: onNewPrompt },

@@ -645,6 +645,13 @@ export default function App() {
     if (isEditorMode(mode)) setEditorMode(mode)
   }, [])
 
+  /** 空态里的「切换到普通编辑器」：立即换键位，并把焦点放回正文接着打字 */
+  const switchToStandardMode = useCallback(() => {
+    handleEditorModeChange('standard')
+    // 键位重配在下一帧落到编辑器实例上，随后把焦点交还正文
+    window.requestAnimationFrame(() => editorRef.current?.view.focus())
+  }, [handleEditorModeChange])
+
   const handleFontSizeChange = useCallback((size: number) => {
     setFontSize(normalizeFontSize(size))
   }, [])
@@ -1650,7 +1657,9 @@ export default function App() {
       : { text: '已保存', tone: 'clean' }
   })()
 
-  const saveLabel = saveState === 'saved' ? '已保存' : editingExisting ? '保存修改' : '保存到片段库'
+  // 已保存时可见文字仍是「保存」并禁用：状态由上下文栏说，按钮不再用文案表达状态
+  const saveLabel =
+    saveState === 'saved' ? '保存' : editingExisting ? '保存修改' : '保存到片段库'
   const saveActionName = editingExisting ? `保存修改到「${activeEntry.title}」` : '保存到片段库'
   // 无障碍名称与可见文案同源；已保存态说明「已入库」，超限态说明「存不了」
   const saveAccessibleName =
@@ -1667,6 +1676,15 @@ export default function App() {
         : `${saveActionName}（Ctrl/Cmd+S）`
   const copyLabel =
     copyFeedback === 'ok' ? '已复制' : copyFeedback === 'err' ? '复制失败，重试' : '复制全部'
+  /** 正文为空：主按钮退成中性的描边禁用态，不再是半透明的青色块 */
+  const copyTone =
+    content.length === 0
+      ? 'outline'
+      : copyFeedback === 'ok'
+        ? 'success'
+        : copyFeedback === 'err'
+          ? 'failed'
+          : 'primary'
 
   const privacyLabel = loggedIn ? null : PRIVACY_LOCAL
   // 新片段才会遇到清退；编辑已有条目只是写回这一条，不占新名额
@@ -1838,6 +1856,7 @@ export default function App() {
         onOpenLibrary={() => navigate(SAVED_PATH)}
         onNewCommand={() => startNew('command')}
         onNewPrompt={() => startNew('prompt')}
+        onClearEditor={requestClear}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenHelp={() => setHelpOpen(true)}
         theme={theme}
@@ -1873,17 +1892,7 @@ export default function App() {
               <>
                 <button
                   type="button"
-                  className="btn ghost"
-                  aria-label="清空编辑器"
-                  title="清空编辑器（开始一条新片段）"
-                  disabled={content === ''}
-                  onClick={requestClear}
-                >
-                  清空
-                </button>
-                <button
-                  type="button"
-                  className={`btn save-btn ${saveState === 'saved' ? 'success' : 'outline'}`}
+                  className="btn save-btn outline"
                   disabled={!canSave}
                   onClick={handleSave}
                   aria-label={saveAccessibleName}
@@ -1894,13 +1903,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  className={`btn copy-btn ${
-                    copyFeedback === 'ok'
-                      ? 'success'
-                      : copyFeedback === 'err'
-                        ? 'failed'
-                        : 'primary'
-                  }`}
+                  className={`btn copy-btn ${copyTone}`}
                   disabled={content.length === 0}
                   onClick={() => void handleCopy()}
                   aria-label="复制"
@@ -1939,38 +1942,40 @@ export default function App() {
               {/* 编辑条：语言、占位符导航（为零时收起）、按需面板的入口——紧贴正文 */}
               {isDesktop && (
                 <div className="editor-strip">
-                  {/* Prompt 只有「纯文本 / Markdown」两种语言，编辑条上不再放语言下拉与自动/手动徽标：
-                      语言在「属性」面板里改（见 editorPanel 的 languageIds） */}
-                  {!isPrompt && (
-                    <span className="strip-lang">
-                      {languageSelect}
-                      <span className={`lang-mode ${manualOverride ? 'manual' : 'auto'}`}>
-                        {manualOverride ? '手动' : '自动识别'}
+                  {/* 正文为空时语言、自动识别与折行都没有意义：第一次输入后再出现。
+                      「属性」入口始终保留：标题、备注和 Prompt 语言在空文档时也能先设好。 */}
+                  {content !== '' && !isPrompt && (
+                    <>
+                      {/* Prompt 只有「纯文本 / Markdown」两种语言，编辑条上不再放语言下拉与自动/手动徽标：
+                          语言在「属性」面板里改（见 editorPanel 的 languageIds） */}
+                      <span className="strip-lang">
+                        {languageSelect}
+                        <span className={`lang-mode ${manualOverride ? 'manual' : 'auto'}`}>
+                          {manualOverride ? '手动' : '自动识别'}
+                        </span>
+                        {manualOverride && (
+                          <button
+                            type="button"
+                            className="btn ghost sm lang-auto"
+                            onClick={() => setManualOverride(false)}
+                          >
+                            恢复自动识别
+                          </button>
+                        )}
                       </span>
-                      {manualOverride && (
-                        <button
-                          type="button"
-                          className="btn ghost sm lang-auto"
-                          onClick={() => setManualOverride(false)}
-                        >
-                          恢复自动识别
-                        </button>
-                      )}
-                    </span>
-                  )}
-                  {!isPrompt && placeholderNav(false)}
-                  {!isPrompt && (
-                    <label className="strip-check">
-                      <input
-                        type="checkbox"
-                        checked={lineWrap}
-                        onChange={(e) => setLineWrap(e.target.checked)}
-                      />
-                      折行
-                    </label>
+                      {placeholderNav(false)}
+                      <label className="strip-check">
+                        <input
+                          type="checkbox"
+                          checked={lineWrap}
+                          onChange={(e) => setLineWrap(e.target.checked)}
+                        />
+                        折行
+                      </label>
+                    </>
                   )}
                   <span className="spacer" />
-                  {isPrompt && promptVarNames.length > 0 && (
+                  {content !== '' && isPrompt && promptVarNames.length > 0 && (
                     <button
                       type="button"
                       className={`btn ghost strip-toggle ${activePanel === 'vars' ? 'on' : ''}`}
@@ -2006,6 +2011,8 @@ export default function App() {
                   <EmptyState
                     isPrompt={isPrompt}
                     vimKeybindings={editorMode === 'vim'}
+                    vimNormal={editorMode === 'vim' && (vimMode ?? 'NORMAL') === 'NORMAL'}
+                    onSwitchToStandard={switchToStandardMode}
                     hintDismissed={hintDismissed}
                     onDismissHint={() => setHintDismissed(true)}
                     onPaste={() => void pasteFromClipboard()}
@@ -2057,16 +2064,7 @@ export default function App() {
             isPrompt={isPrompt}
             words={countWords(content)}
             tokensEstimate={estimateTokens(content.length)}
-            saveState={
-              saveState === 'saved'
-                ? 'saved'
-                : saveState === 'unsaved' || saveState === 'too-long'
-                  ? editingExisting
-                    ? 'unsaved'
-                    : 'draft'
-                  : undefined
-            }
-            entrySync={activeEntry ? entrySync : null}
+            onEditorModeChange={handleEditorModeChange}
             privacyLabel={privacyLabel}
           />
 
@@ -2075,14 +2073,14 @@ export default function App() {
             <div className="action-bar">
               <button
                 type="button"
-                className={`btn save-btn ${saveState === 'saved' ? 'success' : 'outline'}`}
+                className="btn save-btn outline"
                 disabled={!canSave}
                 onClick={handleSave}
                 aria-label={saveAccessibleName}
                 title={saveTip}
               >
                 <span aria-hidden="true">
-                  {saveState === 'saved' ? '已保存' : editingExisting ? '保存修改' : '保存'}
+                  {saveState === 'saved' ? '保存' : editingExisting ? '保存修改' : '保存'}
                 </span>
               </button>
               {isPrompt && promptVarNames.length > 0 ? (
@@ -2097,26 +2095,14 @@ export default function App() {
               ) : (
                 <button
                   type="button"
-                  className={`btn copy-btn ${
-                    copyFeedback === 'ok'
-                      ? 'success'
-                      : copyFeedback === 'err'
-                        ? 'failed'
-                        : 'primary'
-                  }`}
+                  className={`btn copy-btn ${copyTone}`}
                   disabled={content.length === 0}
                   onClick={() => void handleCopy()}
                   aria-label="复制"
                   title="复制全部内容"
                 >
                   {copyFeedback === 'ok' ? <IconCheck size={15} /> : <IconCopy size={15} />}
-                  <span aria-hidden="true">
-                    {copyFeedback === 'ok'
-                      ? '已复制'
-                      : copyFeedback === 'err'
-                        ? '复制失败，重试'
-                        : '复制全部'}
-                  </span>
+                  <span aria-hidden="true">{copyLabel}</span>
                 </button>
               )}
             </div>
@@ -2147,8 +2133,6 @@ export default function App() {
             retentionDays={trashRetentionDays}
             onOpenDetail={(id) => navigate(`${SAVED_PATH}/${encodeURIComponent(id)}`)}
             onShowList={() => navigate(SAVED_PATH)}
-            onNewCommand={() => startNew('command')}
-            onNewPrompt={() => startNew('prompt')}
             onCopy={(snippet) => void handleCopyEntry(snippet)}
             onTogglePin={handleTogglePin}
             renderDetail={(entry, embedded) => (

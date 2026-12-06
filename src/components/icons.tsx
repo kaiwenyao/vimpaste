@@ -286,6 +286,15 @@ export function IconMore(props: IconProps) {
   )
 }
 
+/** 「☰」：全局导航的入口（与当前页面的「⋯」区分开） */
+export function IconMenu(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </svg>
+  )
+}
+
 /** 侧栏面板：「属性」「填充变量」的入口 */
 export function IconPanel(props: IconProps) {
   return (

@@ -27,6 +27,7 @@ export interface Prefs {
 const STORAGE_KEY = 'vimpaste.prefs.v1'
 
 export const DEFAULT_PREFS: Prefs = {
+  /** 桌面新用户的默认键位；触屏新用户由 preferredEditorMode() 改成普通编辑器 */
   editorMode: 'vim',
   fontSize: 14,
   hintDismissed: false,
@@ -35,6 +36,20 @@ export const DEFAULT_PREFS: Prefs = {
   lineWrap: false,
 }
 
+/**
+ * 新用户首开的键位：触屏设备（`(pointer: coarse)`）默认「普通编辑器」，桌面默认 Vim。
+ * 触屏上的 Normal 模式基本用不上，没用过 Vim 的人点进正文直接打字会被当成命令吞掉。
+ * 只在偏好里没有 editorMode 时生效——已经选过键位的用户不受影响。
+ */
+export function preferredEditorMode(): EditorMode {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function')
+    return DEFAULT_PREFS.editorMode
+  try {
+    return window.matchMedia('(pointer: coarse)').matches ? 'standard' : DEFAULT_PREFS.editorMode
+  } catch {
+    return DEFAULT_PREFS.editorMode
+  }
+}
 function sanitize(raw: unknown): Prefs {
   const source = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
   // 兼容旧版本：只存过 vimEnabled 布尔值时迁移为 editorMode
@@ -44,7 +59,9 @@ function sanitize(raw: unknown): Prefs {
       ? source.editorMode
       : legacyVimEnabled === false
         ? 'standard'
-        : DEFAULT_PREFS.editorMode,
+        : legacyVimEnabled === true
+          ? 'vim'
+          : preferredEditorMode(),
     fontSize: normalizeFontSize(source.fontSize),
     hintDismissed:
       typeof source.hintDismissed === 'boolean'
@@ -60,10 +77,10 @@ function sanitize(raw: unknown): Prefs {
 export function loadPrefs(): Prefs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { ...DEFAULT_PREFS }
+    if (!raw) return { ...DEFAULT_PREFS, editorMode: preferredEditorMode() }
     return sanitize(JSON.parse(raw))
   } catch {
-    return { ...DEFAULT_PREFS }
+    return { ...DEFAULT_PREFS, editorMode: preferredEditorMode() }
   }
 }
 
