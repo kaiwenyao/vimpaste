@@ -23,7 +23,7 @@ test.describe('不做离线缓存：每次加载都取最新版本', () => {
     page.context().on('serviceworker', (worker) => createdServiceWorkers.push(worker.url()))
 
     await page.goto('/')
-    await expect(page.locator('.cm-content')).toBeVisible()
+    await expect(page.locator('.editor-view .cm-content')).toBeVisible()
 
     const swState = await page.evaluate(async () => ({
       registrations: (await navigator.serviceWorker.getRegistrations()).length,
@@ -40,8 +40,8 @@ test.describe('不做离线缓存：每次加载都取最新版本', () => {
 
     // 刷新=重新走网络拿入口页，页面照常可用
     await page.reload()
-    await expect(page.locator('.cm-content')).toBeVisible()
-    await page.locator('.cm-content').click()
+    await expect(page.locator('.editor-view .cm-content')).toBeVisible()
+    await page.locator('.editor-view .cm-content').click()
     await page.keyboard.insertText('echo reload-ok')
     await page.waitForTimeout(200)
     expect(await getDoc(page)).toBe('echo reload-ok')
@@ -72,7 +72,7 @@ test.describe('不做离线缓存：每次加载都取最新版本', () => {
     page.context().on('serviceworker', (worker) => createdServiceWorkers.push(worker.url()))
 
     await page.goto('/')
-    await expect(page.locator('.cm-content')).toBeVisible()
+    await expect(page.locator('.editor-view .cm-content')).toBeVisible()
 
     // 本应用与同 origin 另一个项目的 Workbox 缓存名（Workbox 7 默认命名）
     const scope = new URL('.', page.url()).href

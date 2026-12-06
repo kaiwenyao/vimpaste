@@ -31,7 +31,7 @@ test.describe('K3s 核心验收流程', () => {
 
     // 通过真实剪贴板粘贴 K3s 命令
     await page.evaluate((t) => navigator.clipboard.writeText(t), K3S)
-    await page.locator('.cm-content').click()
+    await page.locator('.editor-view .cm-content').click()
     await page.keyboard.press('ControlOrMeta+v')
     await page.keyboard.press('Escape') // 粘贴后回到 Normal 模式
     await setSel(page, 0)
@@ -45,7 +45,7 @@ test.describe('K3s 核心验收流程', () => {
 
     // 2. YOUR_TOKEN 被标记，计数为 1
     await expect(placeholderNav(page)).toContainText('1 个待替换')
-    const deco = page.locator('.cm-vp-placeholder').filter({ hasText: 'YOUR_TOKEN' })
+    const deco = page.locator('.editor-view .cm-vp-placeholder').filter({ hasText: 'YOUR_TOKEN' })
     await expect(deco).toHaveCount(1)
 
     // 3. ]v 定位到占位符（选中 YOUR_TOKEN）；按 c 直接更改选区并输入替换文本
@@ -92,7 +92,7 @@ test.describe('K3s 核心验收流程', () => {
 
     // 1. 占位值被标记（真实值 BASE_URL 不标记），计数为 1
     await expect(placeholderNav(page)).toContainText('1 个待替换')
-    const deco = page.locator('.cm-vp-placeholder').filter({ hasText: '你的 API Key' })
+    const deco = page.locator('.editor-view .cm-vp-placeholder').filter({ hasText: '你的 API Key' })
     await expect(deco).toHaveCount(1)
 
     // 2. ]v 选中值本身，按 c 输入真实值完成替换

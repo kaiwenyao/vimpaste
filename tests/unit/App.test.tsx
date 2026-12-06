@@ -1594,11 +1594,12 @@ describe('片段库与预览', () => {
     expect(preview).toHaveTextContent('Shell / Bash')
     expect(preview).toHaveTextContent(`${K3S.length} 字符 · 5 行`)
     expect(
-      [...preview.querySelectorAll('.detail-text')].map((el) => el.textContent).join('\n'),
+      [...preview.querySelectorAll('.cm-line')].map((el) => el.textContent).join('\n'),
     ).toBe(K3S)
+    expect(preview).toHaveTextContent('1 个待替换')
 
-    // 预览里的复制与「在编辑器中打开」
-    await user.click(within(preview).getByRole('button', { name: '复制' }))
+    // 预览里：有占位符时主按钮是「填充并复制」，次按钮「复制原文」
+    await user.click(within(preview).getByRole('button', { name: '复制原文' }))
     expect(writeText).toHaveBeenCalledWith(K3S)
     expect(await screen.findByRole('status')).toHaveTextContent(/^已复制「curl/)
     await user.click(within(preview).getByRole('button', { name: '在编辑器中打开' }))

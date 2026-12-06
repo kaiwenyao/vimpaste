@@ -26,7 +26,7 @@ test.describe('设置（键位模式与字体大小）', () => {
   test('普通编辑器模式：按键直接输入，全选覆盖符合文本框语义', async ({ page }) => {
     await page.goto('/')
     await chooseMode(page, '普通编辑器')
-    await page.locator('.cm-content').click()
+    await page.locator('.editor-view .cm-content').click()
     await page.keyboard.type('echo ready')
     expect(await getDoc(page)).toBe('echo ready')
     // 标准文本框语义：Ctrl/Cmd+A 全选后输入直接覆盖

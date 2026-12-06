@@ -732,39 +732,117 @@ describe('SnippetDetailPage（片段详情 / 预览）', () => {
   it('命令按逻辑行显示行号：行号不进正文，各行拼回去就是原文', () => {
     renderDetail({ entry: snippet({ content: 'a\nb\nc' }) })
     const region = screen.getByRole('region', { name: '片段内容' })
-    const rows = Array.from(region.querySelectorAll('.detail-line'))
-    expect(rows.map((el) => el.querySelector('.detail-ln')?.textContent)).toEqual(['1', '2', '3'])
-    expect(rows.map((el) => el.querySelector('.detail-text')?.textContent ?? '').join('\n')).toBe(
-      'a\nb\nc',
+    expect([...region.querySelectorAll('.cm-line')].map((el) => el.textContent)).toEqual([
+      'a',
+      'b',
+      'c',
+    ])
+    // 行号在 gutter 里：只读实例把它标成 aria-hidden，且不参与正文
+    const gutters = [...region.querySelectorAll('.cm-gutterElement')].filter(
+      (el) => (el as HTMLElement).style.visibility !== 'hidden',
     )
+    expect(gutters.map((el) => el.textContent)).toEqual(['1', '2', '3'])
+    expect(region.querySelector('.cm-gutters')).toHaveAttribute('aria-hidden', 'true')
+    expect(region.querySelector('.cm-content')).toHaveAttribute('aria-readonly', 'true')
   })
 
-  it('尾随换行不额外算一行（行数与预览一致）', () => {
+  it('尾随换行如实保留：预览多出一个空行，行数与编辑器一致', () => {
     renderDetail({ entry: snippet({ content: 'a\n' }) })
-    expect(
-      screen.getAllByRole('region', { name: '片段内容' })[0].querySelectorAll('.detail-line'),
-    ).toHaveLength(1)
-    expect(screen.getByText(/1 行/)).toBeInTheDocument()
+    const region = screen.getAllByRole('region', { name: '片段内容' })[0]
+    // 只读实例与编辑器一样保留正文：第二个逻辑行就是空的
+    expect([...region.querySelectorAll('.cm-line')].map((el) => el.textContent)).toEqual(['a', ''])
+    expect(screen.getByText(/2 行/)).toBeInTheDocument()
   })
 
-  it('超过 500 行只渲染前 500 行，并说明总行数', () => {
+  it('长片段不再截断：只读实例只渲染可视区，正文整段保留', () => {
     const content = Array.from({ length: 600 }, (_, i) => `line ${i + 1}`).join('\n')
     renderDetail({ entry: snippet({ content }) })
     const region = screen.getByRole('region', { name: '片段内容' })
-    expect(region.querySelectorAll('.detail-line')).toHaveLength(500)
-    expect(screen.getByText(/仅显示前 500 行（共 600 行）/)).toBeInTheDocument()
+    // CodeMirror 虚拟化：600 行只铺出可视区那几十个节点
+    expect(region.querySelectorAll('.cm-line').length).toBeLessThan(600)
+    expect(region.querySelector('.cm-content')?.textContent).toContain('line 1')
+    expect(screen.queryByText(/仅显示前/)).toBeNull()
+    expect(screen.getByText(/600 行/)).toBeInTheDocument()
   })
 
-  it('Prompt 预览：无衬线、不显示行号，变量名与行内代码用等宽，正文逐字保留', () => {
+  it('命令预览：占位符带与编辑器相同的装饰标记', () => {
+    renderDetail()
+    const region = screen.getByRole('region', { name: '片段内容' })
+    expect([...region.querySelectorAll('.cm-vp-placeholder')].map((el) => el.textContent)).toEqual([
+      'YOUR_TOKEN',
+    ])
+    expect(region.querySelector('.preview-host')).toHaveClass('is-command')
+  })
+
+  it('预览头部显示「N 个待替换」；有占位符时主按钮是「填充并复制」，次按钮是「复制原文」', () => {
+    const { view } = renderDetail()
+    expect(view.container.querySelector('.detail-tags .tag.pending')).toHaveTextContent(
+      '1 个待替换',
+    )
+    expect(screen.getByRole('button', { name: '填充并复制' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '复制原文' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^复制$/ })).toBeNull()
+
+    cleanup()
+    renderDetail({ entry: snippet({ content: 'docker run -d -p 80:80 nginx' }) })
+    // 没有占位符：保持「复制」，也不显示待替换计数
+    expect(screen.getByRole('button', { name: /^复制$/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '填充并复制' })).toBeNull()
+    expect(screen.queryByText(/个待替换/)).toBeNull()
+  })
+
+  it('从预览「填充并复制」：得到替换后的文本，条目原文不变', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    const { props } = renderDetail()
+    await user.click(screen.getByRole('button', { name: '填充并复制' }))
+
+    // 通用变量面板在片段库里直接打开，焦点落在第一个字段
+    const dialog = screen.getByRole('dialog', { name: '填充变量' })
+    const field = within(dialog).getByRole('textbox', { name: '变量 YOUR_TOKEN 的值' })
+    expect(field).toHaveFocus()
+    // 允许部分填写：没填完也能复制（未填字段按偏好保留占位符）
+    expect(within(dialog).getByRole('button', { name: '填充并复制' })).toBeEnabled()
+
+    await user.type(field, 'MY_TOKEN')
+    await user.click(within(dialog).getByRole('button', { name: '填充并复制' }))
+
+    expect(writeText).toHaveBeenCalledWith(CONTENT.replace('YOUR_TOKEN', 'MY_TOKEN'))
+    // 原文与条目都没被动过
+    expect(props.entry.content).toBe(CONTENT)
+    expect(screen.getByRole('region', { name: '片段内容' }).querySelector('.cm-content'))
+      .toHaveTextContent('YOUR_TOKEN')
+    expect(props.onCopy).not.toHaveBeenCalled()
+  })
+
+  it('变量面板里可以跳到编辑器继续填；「复制原模板」复制的是原文', async () => {
+    const user = userEvent.setup()
+    const onOpenInEditor = vi.fn()
+    const onCopy = vi.fn()
+    renderDetail({ onOpenInEditor, onCopy })
+    await user.click(screen.getByRole('button', { name: '填充并复制' }))
+    const dialog = screen.getByRole('dialog', { name: '填充变量' })
+
+    await user.click(within(dialog).getByRole('button', { name: '复制原模板' }))
+    expect(onCopy).toHaveBeenCalledTimes(1)
+
+    await user.click(within(dialog).getByRole('button', { name: '在编辑器中打开' }))
+    expect(onOpenInEditor).toHaveBeenCalledWith('e1')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '填充变量' })).toBeNull())
+  })
+
+  it('Prompt 预览：无衬线、不显示行号，变量名标记为占位符，正文逐字保留', () => {
     const content = '请为 {{service}} 写一份报告，参考 `kubectl top` 的输出'
     renderDetail({ entry: snippet({ kind: 'prompt', langId: 'markdown', content }) })
     const region = screen.getByRole('region', { name: '片段内容' })
-    expect(region.querySelector('.detail-body')).toHaveClass('is-prompt')
-    expect(region.querySelectorAll('.detail-ln')).toHaveLength(0)
-    expect(region.querySelector('.detail-body')?.textContent).toBe(content)
-    expect([...region.querySelectorAll('code.detail-code')].map((el) => el.textContent)).toEqual([
+    expect(region.querySelector('.preview-host')).toHaveClass('is-prompt')
+    expect(region.querySelector('.cm-content')?.textContent).toBe(content)
+    expect([...region.querySelectorAll('.cm-vp-placeholder')].map((el) => el.textContent)).toEqual([
       '{{service}}',
-      '`kubectl top`',
     ])
     expect(screen.getByText('Prompt', { selector: '.tag.kind-prompt' })).toBeInTheDocument()
   })
@@ -781,7 +859,7 @@ describe('SnippetDetailPage（片段详情 / 预览）', () => {
     expect(props.onBack).toHaveBeenCalledTimes(1)
     await user.click(screen.getByRole('button', { name: '在编辑器中打开' }))
     expect(props.onOpenInEditor).toHaveBeenCalledWith('e1')
-    await user.click(screen.getByRole('button', { name: '复制' }))
+    await user.click(screen.getByRole('button', { name: '复制原文' }))
     expect(props.onCopy).toHaveBeenCalledWith(props.entry)
 
     const menu = await openDetailMenu(user)

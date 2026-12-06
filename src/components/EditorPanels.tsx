@@ -373,6 +373,7 @@ export function VariablesPanel({
   fillState,
   onFillAndCopy,
   onCopyTemplate,
+  onOpenInEditor,
   unfilledStrategy,
   onUnfilledStrategyChange,
   onFieldFocus,
@@ -395,6 +396,8 @@ export function VariablesPanel({
   fillState: FillCopyState
   onFillAndCopy: () => void
   onCopyTemplate: () => void
+  /** 片段库里打开时提供：跳到编辑器继续填（编辑器里没有这一步） */
+  onOpenInEditor?: () => void
   /** 未填字段的处理方式（记在非敏感偏好里） */
   unfilledStrategy: UnfilledStrategy
   onUnfilledStrategyChange: (strategy: UnfilledStrategy) => void
@@ -439,6 +442,11 @@ export function VariablesPanel({
       framed={framed}
       foot={
         <>
+          {onOpenInEditor && (
+            <button type="button" className="btn ghost" onClick={onOpenInEditor}>
+              在编辑器中打开
+            </button>
+          )}
           <button type="button" className="btn ghost" onClick={onCopyTemplate}>
             复制原模板
           </button>
