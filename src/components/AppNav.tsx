@@ -1,7 +1,7 @@
 import { THEMES } from '../theme/themes'
 import type { ThemePreference } from '../theme/themes'
 import { Menu, NewMenu } from './Menu'
-import { IconMenu, IconSettings, IconUser } from './icons'
+import { IconHelp, IconMenu, IconSettings, IconUser } from './icons'
 
 /** 片段库、详情、回收站都算「片段库」这一页 */
 export type AppView = 'editor' | 'library'
@@ -113,6 +113,17 @@ export function AppNav({
           >
             <IconSettings size={16} />
             <span aria-hidden="true">设置</span>
+          </button>
+          {/* 帮助就在设置旁边：不用再进设置弹窗才能看到快捷键 */}
+          <button
+            type="button"
+            className="btn ghost nav-help"
+            aria-label="帮助"
+            title="快捷键与使用帮助（?）"
+            onClick={onOpenHelp}
+          >
+            <IconHelp size={16} />
+            <span aria-hidden="true">帮助</span>
           </button>
           {account && (
             <Menu

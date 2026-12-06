@@ -60,6 +60,8 @@ export function HelpDialog({
   retentionDays = 30,
 }: HelpDialogProps) {
   const vim = editorMode === 'vim'
+  // Emacs 模式里 Ctrl-k 是「删除到行尾」、Ctrl/Cmd+Shift+K 是「删除整行」，都不能抢
+  const quickKey = editorMode === 'emacs' ? 'Ctrl/Cmd+Shift+K' : 'Ctrl/Cmd+K'
   return (
     <Dialog
       open={open}
@@ -91,6 +93,7 @@ export function HelpDialog({
           desc="保存：新片段进片段库，编辑已有片段时写回这一条。这是唯一的保存入口，不会自动保存"
         />
         <Row keys="Esc" desc="关闭对话框或面板" />
+        <Row keys="?" desc="打开这份帮助（焦点不在正文或输入框里时）" />
         <p className="help-note">
           没有任何自动保存：未保存的内容在刷新或关闭页面后即消失。「这一条存没存、同步没同步」
           只写在上下文栏里，状态栏只放模式、光标与计数。
@@ -99,6 +102,33 @@ export function HelpDialog({
           编辑已有片段时，输入与粘贴都只修改这一条——哪怕把正文删光再重输，保存的仍是它；
           要开始新的一条，用导航上的「新建命令 / 新建 Prompt」（窄屏在 ☰ 菜单里），
           或在「新建 ▾」菜单里选「清空编辑器」（窄屏在编辑器上下文行的「⋯」里）。
+        </p>
+      </Section>
+
+      <Section title="片段库">
+        <Row keys="/" desc="聚焦搜索框" />
+        <Row keys="j / k 或 ↓ / ↑" desc="移动选中项，选中项自动滚进可视区" />
+        <Row keys="Enter" desc="预览选中项（窄屏为进入详情页）" />
+        <Row keys="y" desc="复制选中项；有占位符时打开「填充并复制」" />
+        <Row keys="e" desc="在编辑器中打开选中项" />
+        <Row keys="Esc" desc="从搜索框回到列表" />
+        <p className="help-note">
+          这些按键只在焦点不在输入框里时生效：搜索框里的 j、k、y、e 仍然是文字。 列表只有一个 Tab
+          停靠点（当前选中项），读屏会把焦点所在的那一行连同标题、备注与元信息一起播报。
+        </p>
+      </Section>
+
+      <Section title="快速取用">
+        <Row keys={quickKey} desc="打开快速取用面板（任何位置都能按，包括编辑器里）" />
+        <Row keys="↑ / ↓" desc="选择条目；第一行固定是「新建命令」和「新建 Prompt」" />
+        <Row keys="Enter" desc="复制选中项；有占位符时进入「填充并复制」" />
+        <Row keys="Shift+Enter" desc="在编辑器中打开选中项" />
+        <Row keys="Esc" desc="关闭面板" />
+        <p className="help-note">
+          关键词同时匹配标题、正文与备注。
+          {editorMode === 'emacs'
+            ? '当前是 Emacs 模式：Ctrl/Cmd+K 属于「删除到行尾」，所以快速取用改用 Ctrl/Cmd+Shift+K。'
+            : 'Vim 与普通编辑器模式下 Ctrl/Cmd+K 没有被占用，可以直接用。'}
         </p>
       </Section>
 
@@ -147,7 +177,6 @@ export function HelpDialog({
           选「仍然保存」照常入库。
         </p>
       </Fold>
-
       <Fold title="Vim 模式按键" open={vim}>
         <Row keys="h j k l" desc="移动；w/b/e 词级移动；0/$ 行首/行尾；gg/G 文件首/尾" />
         <Row keys="f{char} / t{char}" desc="行内查找字符 / 查找前一个字符" />

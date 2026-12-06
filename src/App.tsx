@@ -12,6 +12,8 @@ import type { NoticeState, SaveFailure } from './components/Notice'
 import { SaveNamePopover } from './components/SaveNamePopover'
 import { SaveRiskDialog } from './components/SaveRiskDialog'
 import { HelpDialog } from './components/HelpDialog'
+import { QuickAccess } from './components/QuickAccess'
+import { SnippetFillDialog } from './components/FillDialog'
 import { SettingsDialog } from './components/SettingsDialog'
 import { StatusBar } from './components/StatusBar'
 import { Menu } from './components/Menu'
@@ -70,6 +72,7 @@ import { mergeTrashEntries } from './utils/trash'
 import { isThemePreference, resolveTheme, SYSTEM_THEME_QUERY } from './theme/themes'
 import type { ThemeId, ThemePreference } from './theme/themes'
 import { copyText } from './utils/clipboard'
+import { hasOpenDialog, hasOpenMenu, isTextEntry } from './utils/focus'
 import { countWords, estimateTokens } from './utils/textStats'
 import {
   clearVarValues,
@@ -228,6 +231,10 @@ export default function App() {
   const [vimMode, setVimMode] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  /** 快速取用面板（Ctrl/Cmd+K） */
+  const [quickOpen, setQuickOpen] = useState(false)
+  /** 正在「填充并复制」的已保存片段（片段库与快速取用面板共用） */
+  const [fillEntry, setFillEntry] = useState<Snippet | null>(null)
   const [notice, setNotice] = useState<NoticeState | null>(null)
   /** null=空闲；ok=刚复制成功；err=上次复制失败（按钮原位提示可重试） */
   const [copyFeedback, setCopyFeedback] = useState<'ok' | 'err' | null>(null)
@@ -974,6 +981,37 @@ export default function App() {
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [computeDirty, handleSave])
+
+  /**
+   * 全局快捷键（capture 阶段，先于编辑器与浏览器默认行为）：
+   * - `?` 打开帮助。焦点在正文或输入框里时不触发——那时 `?` 是内容；
+   * - Ctrl/Cmd+K 打开快速取用面板。Emacs 模式下 Ctrl-k 属于 CodeMirror 的「删除到行尾」，
+   *   所以那里改用 Ctrl/Cmd+Shift+K。
+   * 已经开着对话框时一律不抢：面板不与对话框叠放。
+   */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+      const target = e.target instanceof HTMLElement ? e.target : null
+      if (e.key === '?') {
+        if (e.ctrlKey || e.metaKey || e.altKey) return
+        if (isTextEntry(target) || hasOpenDialog() || hasOpenMenu()) return
+        e.preventDefault()
+        e.stopPropagation()
+        setHelpOpen(true)
+        return
+      }
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k') return
+      const wantsShift = editorMode === 'emacs'
+      if (e.altKey || e.shiftKey !== wantsShift) return
+      if (hasOpenDialog() || hasOpenMenu()) return
+      e.preventDefault()
+      e.stopPropagation()
+      setQuickOpen(true)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [editorMode])
 
   /** 有未保存修改时先确认再继续；无修改直接放行 */
   const guardUnsaved = useCallback(
@@ -2387,6 +2425,7 @@ export default function App() {
             onOpenDetail={(id) => navigate(`${SAVED_PATH}/${encodeURIComponent(id)}`)}
             onShowList={() => navigate(SAVED_PATH)}
             onCopy={(snippet) => void handleCopyEntry(snippet)}
+            onFillAndCopy={(snippet) => setFillEntry(snippet)}
             onTogglePin={handleTogglePin}
             renderDetail={(entry, embedded) => (
               <SnippetDetailPage
@@ -2477,7 +2516,42 @@ export default function App() {
         retentionDays={trashRetentionDays}
       />
 
-      {/* 清空编辑器：显式开始新片段的边界。未保存的内容会丢，所以走统一确认框 */}
+      {/* 快速取用：任何位置（含编辑器内）按 Ctrl/Cmd+K 都能搜一条片段复制走 */}
+      <QuickAccess
+        open={quickOpen}
+        onClose={() => setQuickOpen(false)}
+        entries={library}
+        onNewCommand={() => startNew('command')}
+        onNewPrompt={() => startNew('prompt')}
+        onCopy={(entry) => void handleCopyEntry(entry)}
+        onFillAndCopy={(entry) => setFillEntry(entry)}
+        onOpenInEditor={handleOpenEntry}
+      />
+
+      {/* 填充并复制：只影响复制出去的内容，已保存的片段原文不动 */}
+      {fillEntry !== null && (
+        <SnippetFillDialog
+          key={fillEntry.id}
+          entry={fillEntry}
+          variant={isDesktop ? 'center' : 'sheet'}
+          remember={rememberVars}
+          onRememberChange={handleRememberChange}
+          hasMemory={hasVarMemory}
+          onClearMemory={() => {
+            clearVarValues()
+            setHasVarMemory(false)
+          }}
+          unfilledStrategy={unfilledStrategy}
+          onUnfilledStrategyChange={setUnfilledStrategy}
+          onClose={() => setFillEntry(null)}
+          onCopied={(text) =>
+            showNotice({ text: '已复制填充后的内容', kind: 'ok', note: `${text.length} 字符` })
+          }
+          onCopyTemplate={() => void handleCopyEntry(fillEntry)}
+          onRemembered={() => setHasVarMemory(true)}
+        />
+      )}
+
       {/* 清空编辑器：显式开始新片段的边界。未保存的内容会丢，所以走统一确认框 */}
       {clearConfirm && (
         <ConfirmDialog
