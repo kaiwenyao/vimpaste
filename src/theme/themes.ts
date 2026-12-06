@@ -1,22 +1,52 @@
 /** 颜色主题：非敏感偏好，保存在 localStorage（见 storage/prefs.ts）。 */
 
+/** 实际写到 <html data-theme> 上的三套配色 */
 export const THEME_IDS = ['dark', 'light', 'contrast'] as const
 
 export type ThemeId = (typeof THEME_IDS)[number]
 
+/** 用户可选的偏好：比实际配色多一个「跟随系统」 */
+export const THEME_PREFERENCE_IDS = ['system', ...THEME_IDS] as const
+
+export type ThemePreference = (typeof THEME_PREFERENCE_IDS)[number]
+
 export interface ThemeInfo {
-  id: ThemeId
+  id: ThemePreference
   label: string
 }
 
 export const THEMES: ThemeInfo[] = [
+  { id: 'system', label: '跟随系统' },
   { id: 'dark', label: '石墨深色' },
   { id: 'light', label: '雾灰浅色' },
   { id: 'contrast', label: '高对比' },
 ]
 
-export const DEFAULT_THEME: ThemeId = 'dark'
+/** 没有保存过主题时的默认偏好：跟随系统的明暗设置 */
+export const DEFAULT_THEME: ThemePreference = 'system'
+
+/** 跟随系统时监听的媒体查询：命中即浅色，否则石墨深色 */
+export const SYSTEM_THEME_QUERY = '(prefers-color-scheme: light)'
 
 export function isThemeId(value: unknown): value is ThemeId {
   return typeof value === 'string' && (THEME_IDS as readonly string[]).includes(value)
+}
+
+export function isThemePreference(value: unknown): value is ThemePreference {
+  return typeof value === 'string' && (THEME_PREFERENCE_IDS as readonly string[]).includes(value)
+}
+
+/** 系统当前偏好的配色（读不到 matchMedia 时按深色处理） */
+export function systemTheme(): ThemeId {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'dark'
+  try {
+    return window.matchMedia(SYSTEM_THEME_QUERY).matches ? 'light' : 'dark'
+  } catch {
+    return 'dark'
+  }
+}
+
+/** 偏好 → 实际配色：「跟随系统」按系统当前明暗解析成具体的一套 */
+export function resolveTheme(preference: ThemePreference): ThemeId {
+  return preference === 'system' ? systemTheme() : preference
 }

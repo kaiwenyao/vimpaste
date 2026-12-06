@@ -116,14 +116,14 @@ export async function openSettings(page: Page): Promise<Locator> {
   } else {
     await nav(page).getByRole('button', { name: '设置', exact: true }).click()
   }
-  const dialog = page.getByRole('dialog', { name: '编辑器设置' })
+  const dialog = page.getByRole('dialog', { name: '设置' })
   await expect(dialog).toBeVisible()
   return dialog
 }
 
 export async function closeSettings(page: Page): Promise<void> {
   await page.getByRole('button', { name: '关闭设置' }).click()
-  await expect(page.getByRole('dialog', { name: '编辑器设置' })).toBeHidden()
+  await expect(page.getByRole('dialog', { name: '设置' })).toBeHidden()
 }
 
 /** 「新建命令 / 新建 Prompt」：编辑器与片段库共用的入口 */

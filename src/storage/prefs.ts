@@ -6,14 +6,15 @@
 
 import { isEditorMode, normalizeFontSize } from '../editor/editorMode'
 import type { EditorMode } from '../editor/editorMode'
-import { DEFAULT_THEME, isThemeId } from '../theme/themes'
-import type { ThemeId } from '../theme/themes'
+import { DEFAULT_THEME, isThemePreference } from '../theme/themes'
+import type { ThemePreference } from '../theme/themes'
 
 export interface Prefs {
   editorMode: EditorMode
   fontSize: number
   hintDismissed: boolean
-  theme: ThemeId
+  /** 颜色主题偏好；'system' = 跟随系统的明暗设置（没有保存过主题时的默认值） */
+  theme: ThemePreference
   /**
    * 在这台设备记住 Prompt 变量填过的值。默认关闭：填进去的常是给具体项目的细节，
    * 属于「仅本地」的数据，由用户显式开启（开启时界面说明只存在本机，并提供清除入口）。
@@ -34,16 +35,6 @@ export const DEFAULT_PREFS: Prefs = {
   lineWrap: false,
 }
 
-/** 新用户首开的主题：跟随系统明暗（没有 matchMedia 或深色偏好时用默认深色） */
-export function preferredTheme(): ThemeId {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return DEFAULT_THEME
-  try {
-    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : DEFAULT_THEME
-  } catch {
-    return DEFAULT_THEME
-  }
-}
-
 function sanitize(raw: unknown): Prefs {
   const source = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
   // 兼容旧版本：只存过 vimEnabled 布尔值时迁移为 editorMode
@@ -59,8 +50,8 @@ function sanitize(raw: unknown): Prefs {
       typeof source.hintDismissed === 'boolean'
         ? source.hintDismissed
         : DEFAULT_PREFS.hintDismissed,
-    // 已有的主题选择直接映射到对应的新配色；从没选过时跟随系统明暗
-    theme: isThemeId(source.theme) ? source.theme : preferredTheme(),
+    // 已有的主题选择原样保留；从没选过（或值非法）时跟随系统
+    theme: isThemePreference(source.theme) ? source.theme : DEFAULT_THEME,
     rememberVarValues: source.rememberVarValues === true,
     lineWrap: source.lineWrap === true,
   }
@@ -69,10 +60,10 @@ function sanitize(raw: unknown): Prefs {
 export function loadPrefs(): Prefs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { ...DEFAULT_PREFS, theme: preferredTheme() }
+    if (!raw) return { ...DEFAULT_PREFS }
     return sanitize(JSON.parse(raw))
   } catch {
-    return { ...DEFAULT_PREFS, theme: preferredTheme() }
+    return { ...DEFAULT_PREFS }
   }
 }
 

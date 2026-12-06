@@ -130,6 +130,12 @@ export function HelpDialog({
         <Row keys="详情 · ⋯ · 删除" desc="同上；确认框里写明保留天数" />
         <Row keys="片段库 · 回收站" desc="打开回收站：恢复，或彻底删除单条" />
         <Row keys="回收站 · 清空回收站" desc="一次性彻底删除全部回收站内容（确认框，不可恢复）" />
+        {!cloudMode && (
+          <Row
+            keys="片段库已满"
+            desc={`再存一条新片段时，最久未更新的非置顶条目会移入回收站（${retentionDays} 天内可恢复）；全部条目都已置顶时不会清退，需要先取消置顶或删除一条。`}
+          />
+        )}
         <p className="help-note">
           删除的条目会在回收站保留 {retentionDays}{' '}
           天，期间可以随时恢复或手动彻底删除；到期后自动清除。
@@ -182,6 +188,11 @@ export function HelpDialog({
           浏览器扩展或操作系统级剪贴板同步工具不在本应用控制范围内。
         </p>
       </Fold>
+
+      <p className="help-note font-license">
+        界面字体 Inter 与 JetBrains Mono 以 SIL Open Font License 1.1
+        授权，随构建产物一并发布，不从第三方服务器加载。
+      </p>
     </Dialog>
   )
 }

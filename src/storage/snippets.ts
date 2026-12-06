@@ -147,12 +147,21 @@ export interface SnippetStorageConfig {
   maxEntries: number
   /** 回收站墓碑上限：与 maxEntries 分开计算，墓碑绝不占用 active 名额 */
   maxTrashEntries: number
+  /**
+   * 清退策略（仅匿名本地路径开启）：
+   * - true：置顶条目不参与清退；被清退的条目写墓碑移入回收站，保留期内可恢复；
+   * - 省略 / false：沿用旧行为——按 updatedAt 截断，置顶也不例外，被挤掉的条目直接丢弃。
+   * 登录用户的本地缓存（cloudCacheStorage）刻意保持旧行为：它是服务端数据的镜像，
+   * 清退规则由服务端与同步引擎决定。
+   */
+  evictToTrash?: boolean
 }
 
 export const LOCAL_SNIPPET_STORAGE: SnippetStorageConfig = {
   key: LOCAL_STORAGE_KEY,
   maxEntries: MAX_LOCAL_SNIPPETS,
   maxTrashEntries: MAX_LOCAL_TRASH_SNIPPETS,
+  evictToTrash: true,
 }
 
 /** 登录用户的本地缓存存储：键按 user.id 隔离 */
@@ -209,16 +218,57 @@ export function trashDaysLeft(
   return remaining <= 0 ? 0 : Math.ceil(remaining / (24 * 60 * 60 * 1000))
 }
 
+/**
+ * 匿名本地路径的清退：超出上限时把最久未更新的**非置顶**条目移入回收站（写墓碑）。
+ * 置顶条目永远保留——哪怕因此超过上限（此时宁可超限也不丢数据，界面会提前挡住这次保存）。
+ */
+function evictActiveToTrash(
+  active: Snippet[],
+  maxEntries: number,
+  now: number,
+): { active: Snippet[]; evicted: Snippet[] } {
+  if (active.length <= maxEntries) return { active, evicted: [] }
+  const pinned = active.filter((s) => s.pinned === true)
+  const evictable = active.filter((s) => s.pinned !== true)
+  const room = Math.max(0, maxEntries - pinned.length)
+  return {
+    active: sortSnippets([...pinned, ...evictable.slice(0, room)]),
+    evicted: evictable.slice(room).map((s) => ({ ...s, deletedAt: now })),
+  }
+}
+
+/**
+ * 在用条目已满时会被清退的那一条（置顶不参与；没有可清退的返回 null）。
+ * 与 splitByTrash 用同一套规则，界面据此提前告知用户。
+ */
+export function evictionCandidateOf(entries: Snippet[], maxEntries: number): Snippet | null {
+  const active = sortSnippets(entries.filter((s) => !isTrashed(s)))
+  if (active.length < maxEntries) return null
+  const evictable = active.filter((s) => s.pinned !== true)
+  if (evictable.length === 0) return null
+  return evictable.reduce((oldest, s) => (s.updatedAt < oldest.updatedAt ? s : oldest))
+}
+
 /** active / 回收站分桶：各自独立限额，并顺带清掉到期墓碑 */
 export function splitByTrash(
   entries: Snippet[],
-  config: Pick<SnippetStorageConfig, 'maxEntries' | 'maxTrashEntries'>,
+  config: Pick<SnippetStorageConfig, 'maxEntries' | 'maxTrashEntries' | 'evictToTrash'>,
   now = Date.now(),
 ): { active: Snippet[]; trash: Snippet[] } {
   const fresh = purgeExpiredTombstones(entries, now)
+  const active = sortSnippets(fresh.filter((s) => !isTrashed(s)))
+  const trash = sortTrash(fresh.filter(isTrashed))
+  if (config.evictToTrash === true) {
+    // 清退进回收站：墓碑与 active 各自限额，被挤出的条目仍有 30 天可以找回
+    const { active: kept, evicted } = evictActiveToTrash(active, config.maxEntries, now)
+    return {
+      active: kept,
+      trash: sortTrash([...evicted, ...trash]).slice(0, config.maxTrashEntries),
+    }
+  }
   return {
-    active: sortSnippets(fresh.filter((s) => !isTrashed(s))).slice(0, config.maxEntries),
-    trash: sortTrash(fresh.filter(isTrashed)).slice(0, config.maxTrashEntries),
+    active: active.slice(0, config.maxEntries),
+    trash: trash.slice(0, config.maxTrashEntries),
   }
 }
 
@@ -248,7 +298,7 @@ export function loadSnippetsFrom(config: SnippetStorageConfig): Snippet[] {
  *
  * 写不进去（容量不足 / 存储不可用）就是失败：磁盘上原有的数据保持原样。
  * 这里刻意不再「从最旧开始丢弃重试」——那会让一次失败的保存悄悄挤掉别的片段，
- * 而界面照样说「已保存」。要不要清退由用户在知情后决定（见 SnippetStore.evictionCandidate）。
+ * 而界面照样说「已保存」。要不要清退由用户在知情后决定（见 SnippetStore.evictionPreview）。
  */
 export function saveSnippetsTo(config: SnippetStorageConfig, entries: Snippet[]): boolean {
   const { active, trash } = splitByTrash(

@@ -3,9 +3,11 @@ import {
   closePanel,
   copyRawTemplate,
   getDoc,
+  isNarrow,
   openDetail,
   openEditorView,
   openLibrary,
+  openPropsPanel,
   openVarsPanel,
   saveViaToolbar,
   setDoc,
@@ -83,6 +85,42 @@ test.describe('Prompt 类型片段', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PROMPT)
   })
 
+  test('Prompt 的编辑条没有语言下拉与自动/手动徽标；语言只在属性面板里改', async ({ page }) => {
+    await page.goto('/')
+    await startNew(page, 'Prompt')
+
+    if (!isNarrow(page)) {
+      // 桌面的编辑条上不再有语言下拉，也不再标「自动识别 / 手动」
+      await expect(page.locator('.editor-strip').getByRole('combobox', { name: '语言' })).toHaveCount(
+        0,
+      )
+      await expect(page.locator('.editor-strip .lang-mode')).toHaveCount(0)
+      await expect(page.locator('.editor-strip').getByRole('button', { name: '恢复自动识别' })).toHaveCount(
+        0,
+      )
+    }
+
+    // 语言在「属性」面板里改，只有「纯文本 / Markdown」两个选项
+    const props = await openPropsPanel(page)
+    const lang = props.getByRole('combobox', { name: '语言' })
+    await expect(lang).toHaveValue('markdown')
+    expect(await lang.locator('option').evaluateAll((els) => els.map((el) => el.value))).toEqual([
+      'plaintext',
+      'markdown',
+    ])
+    await lang.selectOption('plaintext')
+    await expect(lang).toHaveValue('plaintext')
+    await closePanel(page)
+
+    // 命令的编辑条保持现状：语言下拉与徽标都在
+    await startNew(page, '命令')
+    await setDoc(page, 'echo hi')
+    if (!isNarrow(page)) {
+      await expect(page.locator('.editor-strip').getByRole('combobox', { name: '语言' })).toBeVisible()
+      await expect(page.locator('.editor-strip .lang-mode')).toBeVisible()
+    }
+  })
+
   test('填充并复制：得到替换后的成品，原文不被修改，也不写入片段库', async ({ page }) => {
     await page.goto('/')
     await startNew(page, 'Prompt')
@@ -156,12 +194,16 @@ test.describe('Prompt 类型片段', () => {
     )
     await page.goto('/')
     await startNew(page, 'Prompt')
-    const langSelect = page.locator('.editor-strip').getByRole('combobox', { name: '语言' })
-    // prompt 形态：语言下拉只剩 纯文本 / Markdown
-    await expect(langSelect.locator('option')).toHaveCount(2)
+    // Prompt 的语言只在属性面板里改：只剩 纯文本 / Markdown
+    const promptProps = await openPropsPanel(page)
+    await expect(
+      promptProps.getByRole('combobox', { name: '语言' }).locator('option'),
+    ).toHaveCount(2)
+    await closePanel(page)
 
     // 「新建命令」把编辑器切回命令形态（空编辑器不弹未保存确认）
     await startNew(page, '命令')
+    const langSelect = page.locator('.editor-strip').getByRole('combobox', { name: '语言' })
     await expect(langSelect.locator('option')).toHaveCount(12)
     // 命令形态：识别生效（长串放在注释里，不改变识别结果），长行不换行
     await setDoc(

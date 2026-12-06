@@ -15,6 +15,8 @@ export interface NoticeState {
   actions?: NoticeAction[]
   /** true = 不自动消失，直到用户处理或关闭（需要用户行动的反馈才用） */
   sticky?: boolean
+  /** true = 切换页面时不清掉（换页后仍然有用的反馈，如删除后的「撤销 / 查看回收站」） */
+  keepOnNavigate?: boolean
 }
 
 /**
@@ -63,7 +65,7 @@ export function Notice({ notice, onDismiss }: { notice: NoticeState; onDismiss: 
 }
 
 export interface SaveFailure {
-  reason: 'too-long' | 'storage' | 'empty'
+  reason: 'too-long' | 'storage' | 'empty' | 'full'
   /** 保存失败那一刻的字符数（用于解释超限） */
   chars: number
 }
@@ -97,7 +99,9 @@ export function SaveAlert({
             ? `内容 ${failure.chars.toLocaleString('en-US')} 字符，超过单条上限 ${SNIPPET_LIMIT_LABEL} 字符。`
             : failure.reason === 'empty'
               ? '编辑器是空的，没有可保存的内容。'
-              : '本机浏览器存储写入失败（通常是空间已满或被禁用）。'}
+              : failure.reason === 'full'
+                ? '片段库已满，而且每一条都已置顶，没有可以腾出位置的条目。请先取消置顶，或删除一条。'
+                : '本机浏览器存储写入失败（通常是空间已满或被禁用）。'}
         </span>
         <span className="editor-alert-note">内容还在编辑器里，没有丢。</span>
       </div>

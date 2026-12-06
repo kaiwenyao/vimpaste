@@ -33,13 +33,11 @@ export function IconHistory(props: IconProps) {
   )
 }
 
-/** 保存：箭头落入托盘（手动保存到片段库） */
+/** 保存：书签（存进片段库）。刻意不用「箭头落入托盘」——那和「下载为文件」撞含义 */
 export function IconSave(props: IconProps) {
   return (
     <svg {...base(props)}>
-      <path d="M12 3v10" />
-      <path d="m7.5 9 4.5 4.5L16.5 9" />
-      <path d="M4 15v3.4A2.6 2.6 0 0 0 6.6 21h10.8a2.6 2.6 0 0 0 2.6-2.6V15" />
+      <path d="M6 3.5h12A1.5 1.5 0 0 1 19.5 5v15.5L12 15.8l-7.5 4.7V5A1.5 1.5 0 0 1 6 3.5Z" />
     </svg>
   )
 }
