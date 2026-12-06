@@ -2,6 +2,8 @@ import { expect, test, type Page } from '@playwright/test'
 import {
   HISTORY_KEY,
   K3S,
+  K3S_ROW,
+  K3S_TITLE,
   SAVE_BTN,
   backToList,
   clearEditor,
@@ -28,7 +30,7 @@ import {
   statusBar,
 } from './helpers'
 
-const ITEM = /^curl -sfL https/
+const ITEM = K3S_ROW
 
 /** 详情 / 预览里的逐字正文（行号不进正文） */
 async function detailText(page: Page): Promise<string> {
@@ -86,6 +88,9 @@ test.describe('手动保存与片段库', () => {
     await setDoc(page, K3S)
     await expect(saveButton(page)).toBeEnabled()
     await page.keyboard.press('ControlOrMeta+s')
+    // 命名框不是阻塞式弹窗：回车即保存
+    await expect(page.locator('.save-name-popover')).toBeVisible()
+    await page.keyboard.press('Enter')
     await expect(page.getByRole('status')).toHaveText('已保存到本机')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)).toContain('YOUR_TOKEN')
@@ -100,7 +105,7 @@ test.describe('手动保存与片段库', () => {
 
     await openLibrary(page)
     const detail = await openDetail(page, ITEM)
-    await expect(detail.locator('.detail-title')).toContainText('curl -sfL https://get.k3s.io')
+    await expect(detail.locator('.detail-title')).toContainText(K3S_TITLE)
     await expect(detail.locator('.tag.kind-command')).toHaveText('命令')
     await expect(detail.locator('.detail-meta')).toContainText(`${K3S.length} 字符 · 5 行`)
 
@@ -268,7 +273,7 @@ test.describe('手动保存与片段库', () => {
     // 删除单条：行菜单 → 删除 → 确认框。打开对话框时列表原封不动
     await rowMenu(page, ITEM).click()
     await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-    const confirmDelete = page.getByRole('dialog', { name: /^删除「curl -sfL/ })
+    const confirmDelete = page.getByRole('dialog', { name: /^删除「curl · get\.k3s\.io/ })
     await expect(confirmDelete).toBeVisible()
     await expect(confirmDelete).toContainText('这条命令会移入回收站，30 天内仍可恢复。')
     // 危险确认默认聚焦取消
@@ -287,7 +292,7 @@ test.describe('手动保存与片段库', () => {
     // 确认后才进回收站
     await rowMenu(page, ITEM).click()
     await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-    await confirmDelete.getByRole('button', { name: /^确认删除「curl -sfL/ }).click()
+    await confirmDelete.getByRole('button', { name: /^确认删除「curl · get\.k3s\.io/ }).click()
     await expect(page.getByText('片段库是空的')).toBeVisible()
     let history = await readHistory(page)
     expect(history).toHaveLength(1)
@@ -452,7 +457,9 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
     await page.keyboard.press('Escape')
 
     // 粘贴后身份不变：保存按钮是「保存修改到「这一条」」
-    await expect(page.getByRole('button', { name: /^保存修改到「curl -sfL/ })).toBeEnabled()
+    await expect(
+      page.getByRole('button', { name: /^保存修改到「curl · get\.k3s\.io/ }),
+    ).toBeEnabled()
     expect(await getDoc(page)).toBe(K3S.replace('YOUR_TOKEN', 'MY_TOKEN'))
 
     await saveViaToolbar(page)
@@ -481,7 +488,7 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
 
     // 再改动内容：按钮变「保存修改」，名称带上条目标题
     await setDoc(page, K3S.replace('YOUR_TOKEN', 'MY_TOKEN'))
-    const editButton = page.getByRole('button', { name: /^保存修改到「curl -sfL/ })
+    const editButton = page.getByRole('button', { name: /^保存修改到「curl · get\.k3s\.io/ })
     await expect(editButton).toBeEnabled()
     await expect(editButton).toContainText('保存修改')
     await expect(contextBar(page)).toContainText('有未保存的修改')

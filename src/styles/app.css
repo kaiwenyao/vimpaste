@@ -216,6 +216,65 @@
   min-width: 140px;
 }
 
+/* 「只是填了值」：上下文栏里的一行提示（窄屏上会被截断，完整文案在 title 里） */
+.ctx-hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--pending);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  white-space: nowrap;
+}
+
+/* 首次保存的命名框：贴在保存按钮旁，不遮挡正文 */
+.save-anchor {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  min-width: 0;
+}
+
+.save-name-popover {
+  position: absolute;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(320px, calc(100vw - var(--space-4) * 2));
+  padding: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-overlay);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow);
+}
+
+.save-name-popover.below {
+  top: calc(100% + var(--space-2));
+}
+
+.save-name-popover.above {
+  bottom: calc(100% + var(--space-2));
+}
+
+.save-name-popover .choice-group.compact {
+  gap: var(--space-1);
+}
+
+.save-name-popover .choice-group.compact legend {
+  margin-bottom: var(--space-1);
+}
+
+.save-name-popover .choice {
+  padding: var(--space-1) var(--space-2);
+}
+
+.save-name-popover .popover-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
 .editor-main {
   flex: 1;
   min-height: 0;
@@ -918,6 +977,29 @@
     min-width: 0;
     height: 52px;
     font-size: 15px;
+  }
+
+  /* 保存按钮外层的定位容器（命名框挂在它上面）也要跟着一起伸缩 */
+  .action-bar .save-anchor {
+    flex: 1 1 0;
+  }
+
+  .action-bar .save-anchor .btn {
+    width: 100%;
+  }
+
+  /*
+   * 命名框固定在动作条上方、左右留出安全边距。
+   * 动作条里的保存按钮只占半行，向右对齐会让 320px 宽的框跑出屏幕左侧。
+   */
+  .action-bar .save-name-popover {
+    position: fixed;
+    left: var(--space-3);
+    right: var(--space-3);
+    bottom: calc(var(--action-bar-h) + env(safe-area-inset-bottom, 0px) + var(--space-2));
+    width: auto;
+    max-height: calc(100vh - var(--action-bar-h) - var(--space-6));
+    overflow-y: auto;
   }
 
   .side-panel {

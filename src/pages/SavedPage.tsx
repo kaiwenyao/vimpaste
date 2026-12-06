@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { languageLabel } from '../detection/language'
 import type { Snippet, SnippetKind } from '../storage/snippets'
+import { isAutoTitle } from '../storage/snippets'
 import { formatRelativeTime } from '../utils/time'
 import type { ApiCollection, CollectionPatch } from '../cloud/api'
 import { nextColor } from '../utils/collections'
@@ -307,7 +308,12 @@ export function SavedPage({
                 onClick={() => openRow(entry.id)}
               >
                 <span className="row-title-line">
-                  <span className="row-title truncate">{entry.title}</span>
+                  <span
+                    className={`row-title truncate${isAutoTitle(entry) ? ' auto' : ''}`}
+                    title={isAutoTitle(entry) ? '点击补一个标题' : entry.title}
+                  >
+                    {entry.title}
+                  </span>
                   {entry.pinned === true && (
                     <span className="tag pinned" aria-label="已置顶">
                       <IconPin size={11} />

@@ -241,6 +241,12 @@ button.row-main:focus-visible {
   font-weight: var(--fw-medium);
 }
 
+/* 自动生成的标题：次要色，悬停提示「点击补一个标题」 */
+.row-title.auto {
+  color: var(--text-2);
+  font-weight: var(--fw-regular);
+}
+
 .row-note {
   color: var(--text-2);
   font-size: var(--fs-meta);
@@ -400,6 +406,35 @@ button.row-main:focus-visible {
   font-weight: var(--fw-strong);
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
+}
+
+/* 自动生成的标题：次要色 + 可点（点了就地补一个标题） */
+.detail-title.auto {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: var(--fw-strong);
+  letter-spacing: -0.01em;
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.detail-title.auto:hover {
+  color: var(--text);
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}
+
+.detail-title-input {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: var(--fw-strong);
 }
 
 .detail-meta {

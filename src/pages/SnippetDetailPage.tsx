@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { languageLabel } from '../detection/language'
 import type { ApiCollection } from '../cloud/api'
 import type { Snippet, SnippetKind } from '../storage/snippets'
@@ -54,6 +54,10 @@ export interface SnippetDetailPageProps {
   onMoveEntry?: (entryId: string, collectionId: number | null) => void
   onCreateCollection?: (name: string, color: string) => Promise<ApiCollection | null>
   onKindChange?: (id: string, kind: SnippetKind) => void
+  /** 标题是不是自动生成的（列表里用次要色 + 「点击补一个标题」提示） */
+  autoTitle?: boolean
+  /** 改标题（立即入库）；留空 = 恢复自动标题 */
+  onTitleChange?: (id: string, title: string) => void
 }
 
 /**
@@ -75,9 +79,16 @@ export function SnippetDetailPage({
   onMoveEntry,
   onCreateCollection,
   onKindChange,
+  autoTitle = false,
+  onTitleChange,
 }: SnippetDetailPageProps) {
   const [pendingDelete, setPendingDelete] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  /** 自动标题：点一下就地补一个标题（回车 / 失焦提交，Esc 放弃） */
+  const [renaming, setRenaming] = useState(false)
+  const [titleDraft, setTitleDraft] = useState('')
+  const cancelRename = useRef(false)
+  const canRename = autoTitle && onTitleChange !== undefined
 
   const kind = entry.kind ?? 'command'
   const isPrompt = kind === 'prompt'
@@ -157,9 +168,54 @@ export function SnippetDetailPage({
       <header className="detail-head">
         <div className="detail-heading">
           <span className={`tag ${isPrompt ? 'kind-prompt' : 'kind-command'}`}>{kindWord}</span>
-          <h1 className="detail-title" title={entry.title}>
-            {entry.title}
-          </h1>
+          {renaming ? (
+            <input
+              className="input detail-title-input"
+              aria-label="片段标题"
+              autoFocus
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={() => {
+                if (cancelRename.current) {
+                  cancelRename.current = false
+                  return
+                }
+                setRenaming(false)
+                onTitleChange?.(entry.id, titleDraft)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  e.currentTarget.blur()
+                  return
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  // Esc 只收起输入框，不提交（元素卸载时可能补发一次 blur）
+                  cancelRename.current = true
+                  setRenaming(false)
+                }
+              }}
+            />
+          ) : canRename ? (
+            <button
+              type="button"
+              className="detail-title auto"
+              title="点击补一个标题"
+              aria-label={`点击补一个标题：${entry.title}`}
+              onClick={() => {
+                setTitleDraft(entry.title)
+                setRenaming(true)
+              }}
+            >
+              {entry.title}
+            </button>
+          ) : (
+            <h1 className="detail-title" title={entry.title}>
+              {entry.title}
+            </h1>
+          )}
           {/* 动作位置固定在标题行右侧：复制（主操作）、在编辑器中打开、⋯ */}
           <div className="detail-actions">
             <button

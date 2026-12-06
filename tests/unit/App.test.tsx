@@ -52,12 +52,37 @@ function savedSaveBtn(): HTMLElement {
 }
 
 /**
+ * 首次保存会先弹命名框（预填建议标题）：这里按回车确认。
+ * 编辑已有片段时没有这个框，函数直接返回。
+ */
+async function confirmNamePopover(user: ReturnType<typeof userEvent.setup>) {
+  const popover = document.querySelector('.save-name-popover')
+  if (!popover) return
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(document.querySelector('.save-name-popover')).toBeNull())
+}
+
+/** 保存前的疑似凭据确认（内容命中检测时）：选「仍然保存」 */
+async function confirmRiskIfAsked(user: ReturnType<typeof userEvent.setup>) {
+  const dialog = screen.queryByRole('dialog', { name: '保存前确认' })
+  if (!dialog) return
+  await user.click(within(dialog).getByRole('button', { name: '仍然保存' }))
+}
+
+/** 保存入口之后的收尾：先过疑似凭据确认，再过命名框 */
+async function finishSave(user: ReturnType<typeof userEvent.setup>) {
+  await confirmRiskIfAsked(user)
+  await confirmNamePopover(user)
+}
+
+/**
  * 点保存：先等它真的可点（setDoc 的内容落到 React 状态后才由「已保存」变回可操作）。
  * 少了这一步，点击会落在禁用按钮上被静默吞掉。
  */
 async function clickSave(user: ReturnType<typeof userEvent.setup>) {
   await waitFor(() => expect(saveBtn()).toBeEnabled())
   await user.click(saveBtn())
+  await finishSave(user)
 }
 
 /** 打开片段库并等待页面出现（导航上的名称带条数：片段库 3） */
@@ -673,10 +698,13 @@ describe('手动保存（唯一的入库入口）', () => {
   })
 
   it('Ctrl/Cmd+S 保存；无修改时按键不重复写入', async () => {
+    const user = userEvent.setup()
     render(<App />)
     setDoc(K3S)
     await waitFor(() => expect(saveBtn()).toBeEnabled())
     fireEvent.keyDown(window, { key: 's', ctrlKey: true })
+    // 新片段：命名框弹出来，回车即保存
+    await confirmNamePopover(user)
     await waitFor(() => expect(stored()).toHaveLength(1))
 
     // 无修改再按：不产生新条目，也不刷新 updatedAt
@@ -723,8 +751,12 @@ describe('手动保存（唯一的入库入口）', () => {
     await waitFor(() => expect(saveBtn()).toBeEnabled())
     expect(saveBtn()).toHaveTextContent('保存修改')
     await user.click(saveBtn())
+    // 只问一次疑似凭据（占位符被填了值），不再问保存去向
+    const risk = screen.getByRole('dialog', { name: '保存前确认' })
+    expect(risk).toHaveTextContent('原占位符的位置被填进了值')
+    await user.click(within(risk).getByRole('button', { name: '仍然保存' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(await screen.findByRole('status')).toHaveTextContent(/^已保存对「curl -sfL/)
+    expect(await screen.findByRole('status')).toHaveTextContent(/^已保存对「curl/)
 
     const props = await openProps(user)
     await user.selectOptions(props.getByRole('combobox', { name: '片段类型' }), 'prompt')
@@ -750,8 +782,8 @@ describe('手动保存（唯一的入库入口）', () => {
     await clickSave(user)
     const titles = stored<{ title: string }>().map((e) => e.title)
     expect(titles).toHaveLength(2)
-    expect(titles.some((t) => t.startsWith('docker run'))).toBe(true)
-    expect(titles.some((t) => t.startsWith('curl -sfL'))).toBe(true)
+    expect(titles.some((t) => t === 'docker run')).toBe(true)
+    expect(titles.some((t) => t === 'curl · get.k3s.io | sh')).toBe(true)
   })
 
   it('编辑已有片段时粘贴新内容：保存写回原条目，不产生副本', async () => {
@@ -791,7 +823,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
     // 打开 A，粘贴替换内容后保存
     await openLibrary(user)
-    await user.click(screen.getByRole('button', { name: /^curl -sfL/ }))
+    await user.click(screen.getByRole('button', { name: /^curl · get\.k3s\.io/ }))
     await user.click(screen.getByRole('button', { name: '在编辑器中打开' }))
     await waitFor(() => expect(getDoc()).toBe(K3S))
     const cmContent = document.querySelector('.cm-content')
@@ -801,10 +833,10 @@ describe('手动保存（唯一的入库入口）', () => {
 
     const list = stored<{ title: string; content: string }>()
     expect(list).toHaveLength(2)
-    expect(list.find((e) => e.title.startsWith('curl -sfL'))?.content).toBe(
+    expect(list.find((e) => e.title === 'curl · get.k3s.io | sh')?.content).toBe(
       K3S.replace('YOUR_TOKEN', 'MY_TOKEN'),
     )
-    expect(list.find((e) => e.title.startsWith('docker run'))?.content).toBe(DOCKER)
+    expect(list.find((e) => e.title === 'docker run')?.content).toBe(DOCKER)
   })
 
   it('已保存片段的正文删到空再重输：保存的仍是这一条（身份只被明确的动作改变）', async () => {
@@ -897,7 +929,7 @@ describe('手动保存（唯一的入库入口）', () => {
     // 修改当前条目（产生未保存修改），然后从片段库打开另一条
     setDoc('docker run -d -p 80:80 nginx --restart=always')
     await openLibrary(user)
-    await user.click(screen.getByRole('button', { name: /^curl -sfL/ }))
+    await user.click(screen.getByRole('button', { name: /^curl · get\.k3s\.io/ }))
     await user.click(screen.getByRole('button', { name: '在编辑器中打开' }))
     const dialog = screen.getByRole('dialog', { name: '有未保存的修改' })
     expect(dialog).toBeInTheDocument()
@@ -922,7 +954,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
     const openOther = async () => {
       await openLibrary(user)
-      await user.click(screen.getByRole('button', { name: /^curl -sfL/ }))
+      await user.click(screen.getByRole('button', { name: /^curl · get\.k3s\.io/ }))
       await user.click(screen.getByRole('button', { name: '在编辑器中打开' }))
       return screen.getByRole('dialog', { name: '有未保存的修改' })
     }
@@ -948,7 +980,7 @@ describe('手动保存（唯一的入库入口）', () => {
     setDoc(K3S)
     await clickSave(user)
     await openLibrary(user)
-    await user.click(screen.getByRole('button', { name: /^curl -sfL/ }))
+    await user.click(screen.getByRole('button', { name: /^curl · get\.k3s\.io/ }))
     await user.click(screen.getByRole('button', { name: '在编辑器中打开' }))
     await waitFor(() => expect(getDoc()).toBe(K3S))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -967,7 +999,7 @@ describe('保存结果以实际落盘为准', () => {
     // 按钮仍可点：点了会得到带出路的说明
     expect(saveBtn()).toBeEnabled()
     expect(saveBtn()).toHaveAccessibleName(/内容超过单条上限，无法保存/)
-    await user.click(saveBtn())
+    await clickSave(user)
 
     const alert = screen.getByRole('alert')
     expect(alert).toHaveTextContent('没能保存到片段库')
@@ -989,8 +1021,7 @@ describe('保存结果以实际落盘为准', () => {
     const broken = breakStorage()
     render(<App />)
     setDoc(K3S)
-    await waitFor(() => expect(saveBtn()).toBeEnabled())
-    await user.click(saveBtn())
+    await clickSave(user)
 
     const alert = screen.getByRole('alert')
     expect(alert).toHaveTextContent('没能保存到片段库')
@@ -1003,6 +1034,7 @@ describe('保存结果以实际落盘为准', () => {
     // 存储恢复后重试：这次真的写进去了
     broken.mockRestore()
     await user.click(within(alert).getByRole('button', { name: '重试保存' }))
+    await finishSave(user)
     expect(await screen.findByRole('status')).toHaveTextContent('已保存到本机')
     expect(stored()[0].content).toBe(K3S)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -1018,8 +1050,7 @@ describe('保存结果以实际落盘为准', () => {
     breakStorage()
     render(<App />)
     setDoc(K3S)
-    await waitFor(() => expect(saveBtn()).toBeEnabled())
-    await user.click(saveBtn())
+    await clickSave(user)
     await user.click(within(screen.getByRole('alert')).getByRole('button', { name: '复制内容' }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(K3S))
   })
@@ -1038,13 +1069,14 @@ describe('保存结果以实际落盘为准', () => {
     // 存储坏掉后从片段库打开已保存的那条
     const broken = breakStorage()
     await openLibrary(user)
-    await user.click(screen.getByRole('button', { name: /^curl -sfL/ }))
+    await user.click(screen.getByRole('button', { name: /^curl · get\.k3s\.io/ }))
     await user.click(screen.getByRole('button', { name: '在编辑器中打开' }))
     await user.click(
       within(screen.getByRole('dialog', { name: '有未保存的修改' })).getByRole('button', {
         name: '保存并继续',
       }),
     )
+    await finishSave(user)
 
     // 写失败：回到编辑器、草稿原样保留、失败说明可见；没有载入另一条
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('没能保存到片段库'))
@@ -1055,12 +1087,13 @@ describe('保存结果以实际落盘为准', () => {
     // 存储恢复后重试成功：草稿入库，不会悄悄跳走
     broken.mockRestore()
     await user.click(within(screen.getByRole('alert')).getByRole('button', { name: '重试保存' }))
+    await finishSave(user)
     expect(await screen.findByRole('status')).toHaveTextContent('已保存到本机')
     expect(stored()).toHaveLength(2)
     expect(getDoc()).toBe(DRAFT)
   })
 
-  it('片段库已满：保存前告知会清退哪一条，确认后才写入；被清退的条目进回收站', async () => {
+  it('片段库已满：命名框里就说明会清退哪一条，确认后才写入', async () => {
     const user = userEvent.setup()
     const now = Date.now()
     localStorage.setItem(
@@ -1086,20 +1119,20 @@ describe('保存结果以实际落盘为准', () => {
     const props = await openProps(user)
     expect(props.getByText(/片段库已满/)).toHaveTextContent('在用 28')
 
-    await clickSave(user)
-    const dialog = screen.getByRole('dialog', { name: '片段库已满' })
-    expect(dialog).toHaveTextContent(
+    // 清退说明并进同一个命名框，不再连弹两次
+    await user.click(saveBtn())
+    const popover = document.querySelector('.save-name-popover') as HTMLElement
+    expect(popover).toHaveTextContent(
       '片段库已满（上限 30 条）：保存后会把最久未更新的「在用 28」移入回收站，30 天内可恢复。',
     )
-    // 默认聚焦取消：不确认就不动任何东西
-    expect(within(dialog).getByRole('button', { name: '取消' })).toHaveFocus()
-    await user.click(within(dialog).getByRole('button', { name: '取消' }))
+    // 不确认就不动任何东西
+    await user.click(within(popover).getByRole('button', { name: '取消' }))
     expect(stored()).toHaveLength(30)
     expect(stored().some((e) => e.title === '在用 28')).toBe(true)
 
-    await clickSave(user)
+    await user.click(saveBtn())
     await user.click(
-      within(screen.getByRole('dialog', { name: '片段库已满' })).getByRole('button', {
+      within(document.querySelector('.save-name-popover') as HTMLElement).getByRole('button', {
         name: '移入回收站并保存',
       }),
     )
@@ -1123,7 +1156,7 @@ describe('保存结果以实际落盘为准', () => {
     expect(screen.queryByLabelText('尚未同步到服务器')).not.toBeInTheDocument()
   })
 
-  it('片段库已满且全部置顶：不清退，保存对话框说明原因并只留「取消」', async () => {
+  it('片段库已满且全部置顶：不清退，命名框说明原因并只留「取消」', async () => {
     const user = userEvent.setup()
     const now = Date.now()
     localStorage.setItem(
@@ -1144,15 +1177,15 @@ describe('保存结果以实际落盘为准', () => {
     setDoc('echo new one')
     await waitFor(() => expect(saveBtn()).toBeEnabled())
 
-    await clickSave(user)
-    const dialog = screen.getByRole('dialog', { name: '片段库已满' })
-    expect(dialog).toHaveTextContent('每一条都已置顶')
-    expect(dialog).toHaveTextContent('请先取消置顶，或删除一条')
-    // 没有可清退的条目：对话框里没有「保存」按钮，只有取消
-    expect(within(dialog).queryByRole('button', { name: /并保存/ })).not.toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: '取消' })).toHaveFocus()
+    await user.click(saveBtn())
+    const popover = document.querySelector('.save-name-popover') as HTMLElement
+    expect(popover).toHaveTextContent('每一条都已置顶')
+    expect(popover).toHaveTextContent('请先取消置顶，或删除一条')
+    // 没有可清退的条目：命名框里没有「保存」按钮，只有取消
+    expect(within(popover).queryByRole('button', { name: /并保存/ })).not.toBeInTheDocument()
+    expect(within(popover).getByRole('button', { name: '取消' })).toHaveFocus()
 
-    await user.click(within(dialog).getByRole('button', { name: '取消' }))
+    await user.click(within(popover).getByRole('button', { name: '取消' }))
     // 一条都没动：没有新条目落盘，也没有条目被清退
     const list = stored<{ title: string; deletedAt?: number | null }>()
     expect(list).toHaveLength(30)
@@ -1489,7 +1522,9 @@ describe('片段标题、备注与标签；编辑身份在上下文栏显示一�
     expect(list.some((e) => e.title === '同名内容的另一份' && e.note === '给新片段的备注')).toBe(
       true,
     )
-    expect(list.some((e) => e.title.startsWith('curl -sfL') && e.note === undefined)).toBe(true)
+    expect(list.some((e) => e.title === 'curl · get.k3s.io | sh' && e.note === undefined)).toBe(
+      true,
+    )
   })
 
   it('标题留空提交时恢复自动标题（取内容首行）', async () => {
@@ -1545,13 +1580,16 @@ describe('片段库与预览', () => {
     await openLibrary(user)
 
     expect(screen.getByText('1 条')).toBeInTheDocument()
-    const row = screen.getByRole('button', { name: /^curl -sfL/ })
+    const row = screen.getByRole('button', { name: /^curl · get\.k3s\.io/ })
     expect(row).toHaveAttribute('aria-current', 'true')
 
     // 预览区：标题、元信息与逐字全文
     const preview = screen.getByRole('article')
+    // 自动生成的标题：不是标题而是一个可点的按钮（点了就地补一个标题）
     expect(
-      within(preview).getByRole('heading', { name: stored<{ title: string }>()[0].title }),
+      within(preview).getByRole('button', {
+        name: `点击补一个标题：${stored<{ title: string }>()[0].title}`,
+      }),
     ).toBeInTheDocument()
     expect(preview).toHaveTextContent('Shell / Bash')
     expect(preview).toHaveTextContent(`${K3S.length} 字符 · 5 行`)
@@ -1562,7 +1600,7 @@ describe('片段库与预览', () => {
     // 预览里的复制与「在编辑器中打开」
     await user.click(within(preview).getByRole('button', { name: '复制' }))
     expect(writeText).toHaveBeenCalledWith(K3S)
-    expect(await screen.findByRole('status')).toHaveTextContent(/^已复制「curl -sfL/)
+    expect(await screen.findByRole('status')).toHaveTextContent(/^已复制「curl/)
     await user.click(within(preview).getByRole('button', { name: '在编辑器中打开' }))
     await waitFor(() => expect(getDoc()).toBe(K3S))
     // 载入的条目成为活动条目：保存按钮显示已保存
@@ -1811,7 +1849,7 @@ describe('片段库与预览', () => {
     render(<App />)
     expect(getDoc()).toBe('')
     await openLibrary(user)
-    expect(screen.getByRole('button', { name: /^curl -sfL/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^curl · get\.k3s\.io/ })).toBeInTheDocument()
 
     // 从片段库恢复到编辑器
     await user.click(screen.getByRole('button', { name: '在编辑器中打开' }))
@@ -1948,5 +1986,232 @@ describe('保存按钮文案与「当前改的是哪一条」的可见线索', (
     const cleanLeave = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(cleanLeave)
     expect(cleanLeave.defaultPrevented).toBe(false)
+  })
+})
+
+describe('一次性填写与疑似密钥：保存前的提醒', () => {
+  const FILLED = K3S.replace('YOUR_TOKEN', 'K10f8a7c-real-token')
+  const SECRET = K3S.replace('YOUR_TOKEN', 'sk-abcdefghijklmnopqrstuvwxyz012345')
+
+  it('只填了占位符：上下文栏提示一次性填写，「保存修改」降为次要样式，可「放弃修改」', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    setDoc(K3S)
+    await clickSave(user)
+
+    setDoc(FILLED)
+    const bar = document.querySelector('.context-bar') as HTMLElement
+    await waitFor(() => expect(bar).toHaveTextContent('看起来是一次性填写：复制后可以放弃修改'))
+    // 保存降为次要样式（ghost），不再是描边主操作
+    expect(saveBtn()).toHaveClass('ghost')
+    expect(saveBtn()).not.toHaveClass('outline')
+
+    await user.click(screen.getByRole('button', { name: '放弃修改' }))
+    await waitFor(() => expect(getDoc()).toBe(K3S))
+    expect(stored()).toHaveLength(1)
+    expect(stored<{ content: string }>()[0].content).toBe(K3S)
+    expect(bar).not.toHaveTextContent('看起来是一次性填写')
+  })
+
+  it('占位符之外也有改动：不提示一次性填写，保存仍是主样式', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    setDoc(K3S)
+    await clickSave(user)
+
+    setDoc(`${FILLED}\n  --node-label x=1`)
+    await waitFor(() => expect(saveBtn()).toBeEnabled())
+    expect(document.querySelector('.context-bar')).not.toHaveTextContent('看起来是一次性填写')
+    expect(saveBtn()).toHaveClass('outline')
+    expect(screen.queryByRole('button', { name: '放弃修改' })).not.toBeInTheDocument()
+  })
+
+  it('填入疑似密钥后保存：先确认，默认聚焦「取消」，可「仍然保存」', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    setDoc(K3S)
+    await clickSave(user)
+
+    setDoc(SECRET)
+    await waitFor(() => expect(saveBtn()).toBeEnabled())
+    await user.click(saveBtn())
+
+    const dialog = screen.getByRole('dialog', { name: '保存前确认' })
+    expect(dialog).toHaveTextContent('保存会把这些值写进片段库')
+    expect(dialog).not.toHaveTextContent('同步到服务器')
+    expect(dialog).toHaveTextContent('原占位符的位置被填进了值')
+    expect(dialog).toHaveTextContent('疑似密钥')
+    // 危险动作不抢焦点：默认落在「取消」
+    expect(within(dialog).getByRole('button', { name: '取消' })).toHaveFocus()
+    // 取消：什么都不写
+    await user.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(stored<{ content: string }>()[0].content).toBe(K3S)
+
+    await user.click(saveBtn())
+    await user.click(
+      within(screen.getByRole('dialog', { name: '保存前确认' })).getByRole('button', {
+        name: '仍然保存',
+      }),
+    )
+    await waitFor(() => expect(stored<{ content: string }>()[0].content).toBe(SECRET))
+  })
+
+  it('「保存为模板（还原占位符）」：把填进去的值换回占位符再入库，正文同步还原', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    setDoc(K3S)
+    await clickSave(user)
+
+    setDoc(SECRET)
+    await waitFor(() => expect(saveBtn()).toBeEnabled())
+    await user.click(saveBtn())
+    await user.click(
+      within(screen.getByRole('dialog', { name: '保存前确认' })).getByRole('button', {
+        name: '保存为模板（还原占位符）',
+      }),
+    )
+
+    await waitFor(() => expect(stored<{ content: string }>()[0].content).toBe(K3S))
+    expect(getDoc()).toBe(K3S)
+    expect(localStorage.getItem(HISTORY_KEY) ?? '').not.toContain('sk-abcdefghijklmnopqrstuvwxyz')
+  })
+
+  it('新片段里的疑似密钥：没有已保存版本可对照，只给「仍然保存」与「取消」', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    setDoc('export OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz012345')
+    await waitFor(() => expect(saveBtn()).toBeEnabled())
+    await user.click(saveBtn())
+
+    const dialog = screen.getByRole('dialog', { name: '保存前确认' })
+    expect(
+      within(dialog).queryByRole('button', { name: '保存为模板（还原占位符）' }),
+    ).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: '仍然保存' }))
+    // 过了确认才到命名框
+    const popover = document.querySelector('.save-name-popover') as HTMLElement
+    expect(popover).toBeInTheDocument()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(stored()).toHaveLength(1))
+  })
+
+  it('正文里没有占位符、也没有疑似密钥：直接保存，不打扰', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    setDoc('kubectl get pods -A')
+    await clickSave(user)
+    expect(screen.queryByRole('dialog', { name: '保存前确认' })).not.toBeInTheDocument()
+    expect(stored()).toHaveLength(1)
+  })
+})
+
+describe('首次保存的命名框与自动标题', () => {
+  it('预填建议标题；回车按输入框保存；取消不保存', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    setDoc(K3S)
+    await waitFor(() => expect(saveBtn()).toBeEnabled())
+
+    await user.click(saveBtn())
+    const popover = document.querySelector('.save-name-popover') as HTMLElement
+    const input = within(popover).getByRole('textbox', { name: '片段标题' })
+    expect(input).toHaveValue('curl · get.k3s.io | sh')
+    expect(input).toHaveFocus()
+    // 非阻塞：没有遮罩、没有 role=dialog
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    await user.click(within(popover).getByRole('button', { name: '取消' }))
+    expect(document.querySelector('.save-name-popover')).toBeNull()
+    expect(localStorage.getItem(HISTORY_KEY)).toBeNull()
+
+    await user.click(saveBtn())
+    const again = document.querySelector('.save-name-popover') as HTMLElement
+    await user.clear(within(again).getByRole('textbox', { name: '片段标题' }))
+    await user.type(within(again).getByRole('textbox', { name: '片段标题' }), '重装 k3s')
+    await user.keyboard('{Enter}')
+
+    const list = stored<{ title: string; titleAuto?: boolean }>()
+    expect(list).toHaveLength(1)
+    expect(list[0].title).toBe('重装 k3s')
+    expect(list[0].titleAuto).toBe(false)
+  })
+
+  it('Esc 也保存：用的是建议标题，并记为自动生成', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    setDoc(K3S)
+    await waitFor(() => expect(saveBtn()).toBeEnabled())
+    await user.click(saveBtn())
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => expect(stored()).toHaveLength(1))
+    const [entry] = stored<{ title: string; titleAuto?: boolean }>()
+    expect(entry.title).toBe('curl · get.k3s.io | sh')
+    expect(entry.titleAuto).toBe(true)
+    expect(document.querySelector('.save-name-popover')).toBeNull()
+  })
+
+  it('片段库里自动生成的标题用次要色，悬停提示「点击补一个标题」；点了就地补标题', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    setDoc(K3S)
+    await clickSave(user)
+    await openLibrary(user)
+
+    const row = screen.getByRole('button', { name: /^curl · get\.k3s\.io/ })
+    const title = row.querySelector('.row-title') as HTMLElement
+    expect(title).toHaveClass('auto')
+    expect(title).toHaveAttribute('title', '点击补一个标题')
+
+    // 详情 / 预览里点标题 → 就地输入 → 回车入库
+    const preview = screen.getByRole('article')
+    await user.click(
+      within(preview).getByRole('button', { name: '点击补一个标题：curl · get.k3s.io | sh' }),
+    )
+    const input = within(preview).getByRole('textbox', { name: '片段标题' })
+    await user.clear(input)
+    await user.type(input, '重装 k3s')
+    await user.keyboard('{Enter}')
+
+    await waitFor(() => expect(stored<{ title: string }>()[0].title).toBe('重装 k3s'))
+    expect(stored<{ titleAuto?: boolean }>()[0].titleAuto).toBe(false)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /^重装 k3s/ }).querySelector('.row-title'),
+      ).not.toHaveClass('auto'),
+    )
+  })
+
+  it('旧数据没有 titleAuto：标题等于第一行时按自动生成处理，起了标题就不算', async () => {
+    const user = userEvent.setup()
+    const now = Date.now()
+    localStorage.setItem(
+      HISTORY_KEY,
+      JSON.stringify([
+        {
+          id: 'old-auto',
+          title: 'docker run -d -p 80:80 nginx',
+          content: 'docker run -d -p 80:80 nginx',
+          langId: 'shell',
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: 'old-manual',
+          title: '启动 nginx',
+          content: 'docker run -d -p 80:80 nginx',
+          langId: 'shell',
+          createdAt: now,
+          updatedAt: now - 1000,
+        },
+      ]),
+    )
+    render(<App />)
+    await openLibrary(user)
+
+    const auto = screen.getByRole('button', { name: /^docker run -d/ }).querySelector('.row-title')
+    expect(auto).toHaveClass('auto')
+    const manual = screen.getByRole('button', { name: /^启动 nginx/ }).querySelector('.row-title')
+    expect(manual).not.toHaveClass('auto')
   })
 })

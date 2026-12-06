@@ -12,6 +12,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { cloudCacheStorage, type Snippet } from '../src/storage/snippets'
 import {
   K3S,
+  K3S_ROW,
   contextBar,
   getDoc,
   isNarrow,
@@ -137,12 +138,17 @@ async function openAccount(page: Page): Promise<Locator> {
   return menu
 }
 
-/** 登录版把一条新片段存成「仅本机」：弹窗里选「仅本机」，确认按钮的文案随之变化 */
+/** 首次保存的命名框：登录版的去向选择也并在这一个框里（不是阻塞式弹窗） */
+function namePopover(page: Page): Locator {
+  return page.getByRole('group', { name: '给这条片段起个标题' })
+}
+
+/** 登录版把一条新片段存成「仅本机」：命名框里选「仅本机」，确认按钮的文案随之变化 */
 async function saveAsLocalOnly(page: Page) {
   await saveButton(page).click()
-  const dialog = page.getByRole('dialog', { name: '保存新片段' })
-  await dialog.getByRole('radio', { name: /^仅本机/ }).check()
-  await dialog.getByRole('button', { name: '仅保存在本机' }).click()
+  const popover = namePopover(page)
+  await popover.getByRole('radio', { name: /^仅本机/ }).check()
+  await popover.getByRole('button', { name: '仅保存在本机' }).click()
 }
 
 async function seedCloudSnippets(
@@ -183,14 +189,18 @@ test.describe('登录版：首次保存的去向', () => {
     // —— 仅本机 ——
     await setDoc(page, K3S)
     await saveButton(page).click()
-    const dialog = page.getByRole('dialog', { name: '保存新片段' })
-    await expect(dialog).toBeVisible()
-    // 默认去向是同步，焦点落在选中的那一项
-    const syncChoice = dialog.getByRole('radio', { name: /同步到我的服务器/ })
+    const popover = namePopover(page)
+    await expect(popover).toBeVisible()
+    // 不是阻塞式弹窗：没有遮罩，焦点落在预填了建议标题的输入框
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(popover.getByRole('textbox', { name: '片段标题' })).toHaveValue(
+      'curl · get.k3s.io | sh',
+    )
+    // 默认去向是同步
+    const syncChoice = popover.getByRole('radio', { name: /同步到我的服务器/ })
     await expect(syncChoice).toBeChecked()
-    await expect(syncChoice).toBeFocused()
-    await dialog.getByRole('radio', { name: /^仅本机/ }).check()
-    await dialog.getByRole('button', { name: '仅保存在本机' }).click()
+    await popover.getByRole('radio', { name: /^仅本机/ }).check()
+    await popover.getByRole('button', { name: '仅保存在本机' }).click()
     await expect(page.getByRole('status')).toHaveText('已保存到本机')
     // 当前条目的去向写在上下文栏里
     await expect(contextBar(page)).toContainText('已保存 · 仅本机')
@@ -204,14 +214,14 @@ test.describe('登录版：首次保存的去向', () => {
 
     // 详情里的「仅本机」是开着的；列表行也标出来
     await openLibrary(page)
-    await expect(row(page, /^curl -sfL/)).toContainText('仅本机')
+    await expect(row(page, K3S_ROW)).toContainText('仅本机')
 
     // —— 同步到我的服务器 ——
     await nav(page).getByRole('button', { name: '编辑器', exact: true }).click()
     await startNew(page, '命令')
     await setDoc(page, 'echo push-me')
     await saveButton(page).click()
-    await dialog.getByRole('button', { name: '保存并同步' }).click()
+    await namePopover(page).getByRole('button', { name: '保存并同步' }).click()
     await expect(page.getByRole('status')).toHaveText('已保存在本机 · 待同步')
     await expect(contextBar(page)).toContainText('已保存 · 待同步')
     // 服务器确认后更新
@@ -233,10 +243,7 @@ test.describe('登录版：首次保存的去向', () => {
     await page.goto('/')
     await setDoc(page, 'echo retry-me')
     await saveButton(page).click()
-    await page
-      .getByRole('dialog', { name: '保存新片段' })
-      .getByRole('button', { name: '保存并同步' })
-      .click()
+    await namePopover(page).getByRole('button', { name: '保存并同步' }).click()
     // 已经写在本机：播报如实说「已保存在本机 · 待同步」
     await expect(page.getByRole('status')).toHaveText('已保存在本机 · 待同步')
     expect(await getDoc(page)).toBe('echo retry-me')
@@ -310,9 +317,9 @@ test.describe('登录版：首次保存的去向', () => {
     // 片段库里的删除确认写的是服务端配置的保留期
     await openLibrary(page)
     await expect(row(page, /^另一台/)).toHaveCount(0) // 别的设备删的不在片段库里
-    await rowMenu(page, /^curl -sfL/).click()
+    await rowMenu(page, K3S_ROW).click()
     await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-    const confirm = page.getByRole('dialog', { name: /^删除「curl -sfL/ })
+    const confirm = page.getByRole('dialog', { name: /^删除「curl · get\.k3s\.io/ })
     await expect(confirm).toContainText(`${RETENTION_DAYS} 天内仍可恢复`)
     await confirm.getByRole('button', { name: '取消' }).click()
 
@@ -340,9 +347,9 @@ test.describe('登录版：首次保存的去向', () => {
 
     await openLibrary(page)
     await expect(page.getByRole('region', { name: '收藏夹' })).toBeVisible()
-    await rowMenu(page, /^curl -sfL/).click()
+    await rowMenu(page, K3S_ROW).click()
     await page.getByRole('menuitemradio', { name: '运维手册' }).click()
-    await expect(row(page, /^curl -sfL/)).toContainText('运维手册')
+    await expect(row(page, K3S_ROW)).toContainText('运维手册')
   })
 
   test('在收藏夹里清空：按弹窗所报条数移入回收站', async ({ page }) => {
@@ -417,8 +424,10 @@ test.describe('未登录的云端构建', () => {
     await page.goto('/')
     await setDoc(page, K3S)
     await saveButton(page).click()
-    // 没有去向选择：直接存本机
-    await expect(page.getByRole('dialog')).toHaveCount(0)
+    // 没有去向选择：只有命名框，回车即存本机
+    const popover = namePopover(page)
+    await expect(popover.getByRole('radio')).toHaveCount(0)
+    await page.keyboard.press('Enter')
     await expect(page.getByRole('status')).toHaveText('已保存到本机')
     await expect(contextBar(page)).toContainText('已保存')
 

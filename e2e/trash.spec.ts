@@ -9,6 +9,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import {
   K3S,
+  K3S_ROW,
   clearEditor,
   HISTORY_KEY,
   isNarrow,
@@ -23,7 +24,7 @@ import {
   setDoc,
 } from './helpers'
 
-const ITEM = /^curl -sfL https/
+const ITEM = K3S_ROW
 const DAY = 24 * 60 * 60 * 1000
 
 /** 存一条 K3S 片段，然后在片段库里把它删除（进回收站） */
@@ -36,8 +37,8 @@ async function saveAndDelete(page: Page) {
   await rowMenu(page, ITEM).click()
   await page.getByRole('menuitem', { name: '删除', exact: true }).click()
   await page
-    .getByRole('dialog', { name: /^删除「curl -sfL/ })
-    .getByRole('button', { name: /^确认删除「curl -sfL/ })
+    .getByRole('dialog', { name: /^删除「curl · get\.k3s\.io/ })
+    .getByRole('button', { name: /^确认删除「curl · get\.k3s\.io/ })
     .click()
   await expect(page.getByText('片段库是空的')).toBeVisible()
 }
@@ -53,7 +54,7 @@ test.describe('回收站（本地路径）', () => {
 
     // 片段库标题行的入口显示条数；回收站里有刚删的条目与剩余天数
     await openTrash(page)
-    await expect(page.getByRole('button', { name: /^恢复「curl -sfL/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /^恢复「curl · get\.k3s\.io/ })).toBeVisible()
     await expect(page.getByText(/剩余 30 天/)).toBeVisible()
     await expect(page.getByText(/保留 30 天/)).toBeVisible()
     // 匿名版没有服务器：本地墓碑一律 pending，但界面上不该出现「未同步」
@@ -65,10 +66,10 @@ test.describe('回收站（本地路径）', () => {
     // 刷新（#/trash 直达）：仍在回收站页面，条目还在
     await page.reload()
     await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
-    await expect(page.getByRole('button', { name: /^恢复「curl -sfL/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /^恢复「curl · get\.k3s\.io/ })).toBeVisible()
 
     // 恢复 → 回收站清空
-    await page.getByRole('button', { name: /^恢复「curl -sfL/ }).click()
+    await page.getByRole('button', { name: /^恢复「curl · get\.k3s\.io/ }).click()
     await expect(page.getByText('回收站是空的')).toBeVisible()
     history = await readHistory(page)
     expect(history[0].deletedAt).toBeFalsy()
@@ -89,7 +90,7 @@ test.describe('回收站（本地路径）', () => {
 
     await page.goForward()
     await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
-    await expect(page.getByRole('button', { name: /^恢复「curl -sfL/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /^恢复「curl · get\.k3s\.io/ })).toBeVisible()
   })
 
   test('保留期说明与列表同处一列，不被甩到页面最左；页面无横向溢出', async ({ page }) => {
@@ -115,8 +116,8 @@ test.describe('回收站（本地路径）', () => {
     await openTrash(page)
 
     // 单条彻底删除：先弹确认框（焦点在取消），存储不变
-    await page.getByRole('button', { name: /^彻底删除「curl -sfL/ }).click()
-    const purge = page.getByRole('dialog', { name: /^彻底删除「curl -sfL/ })
+    await page.getByRole('button', { name: /^彻底删除「curl · get\.k3s\.io/ }).click()
+    const purge = page.getByRole('dialog', { name: /^彻底删除「curl · get\.k3s\.io/ })
     await expect(purge).toContainText('这条内容会立即从这台设备上删除，无法恢复。')
     await expect(purge.getByRole('button', { name: '取消' })).toBeFocused()
     expect(await readHistory(page)).toHaveLength(1)
@@ -125,8 +126,8 @@ test.describe('回收站（本地路径）', () => {
     await expect(purge).toBeHidden()
     expect(await readHistory(page)).toHaveLength(1)
     // 再来一次并确认：真的删了
-    await page.getByRole('button', { name: /^彻底删除「curl -sfL/ }).click()
-    await purge.getByRole('button', { name: /^确认彻底删除「curl -sfL/ }).click()
+    await page.getByRole('button', { name: /^彻底删除「curl · get\.k3s\.io/ }).click()
+    await purge.getByRole('button', { name: /^确认彻底删除「curl · get\.k3s\.io/ }).click()
     await expect(page.getByText('回收站是空的')).toBeVisible()
     expect(await readHistory(page)).toHaveLength(0)
 
@@ -180,9 +181,9 @@ test.describe('回收站（本地路径）', () => {
     await openLibrary(page)
     await rowMenu(page, ITEM).click()
     await page.getByRole('menuitem', { name: '删除', exact: true }).click()
-    await page.getByRole('button', { name: /^确认删除「curl -sfL/ }).click()
+    await page.getByRole('button', { name: /^确认删除「curl · get\.k3s\.io/ }).click()
 
-    await expect(page.getByRole('status')).toContainText('已把「curl -sfL https://get.k3s.io')
+    await expect(page.getByRole('status')).toContainText('已把「curl · get.k3s.io')
     await page.getByRole('button', { name: '撤销' }).click()
     await expect(page.getByRole('status')).toHaveText('已恢复到片段库')
     await expect(row(page, ITEM)).toBeVisible()

@@ -34,6 +34,12 @@ export interface Snippet extends HistoryEntry {
   /** 软删除墓碑（epoch ms）：云端路径删除的传播标记 */
   deletedAt?: number | null
   syncState?: SnippetSyncState
+  /**
+   * 标题是否由应用自动生成（建议标题 / 第一行）。
+   * 可选字段：旧数据没有它时按「标题 === 第一行」推断（见 isAutoTitle）；
+   * 只存在本机，不进服务端 schema。
+   */
+  titleAuto?: boolean
 }
 
 /** 匿名上限：沿用 v1 的 30 条（避免未登录用户撑爆 localStorage） */
@@ -108,7 +114,19 @@ export function sanitizeSnippet(raw: unknown): Snippet | null {
     tags: sanitizeTags(r.tags),
     deletedAt: toTimeOrNull(r.deletedAt),
     syncState: r.syncState === 'pending' || r.syncState === 'synced' ? r.syncState : 'local',
+    // 缺省（旧数据）时保持 undefined：交由 isAutoTitle 按「标题 === 第一行」推断
+    ...(typeof r.titleAuto === 'boolean' ? { titleAuto: r.titleAuto } : {}),
   }
+}
+
+/**
+ * 这条片段的标题是不是自动生成的。
+ * 新数据看 titleAuto；旧数据没有这个字段时，按「标题 === 第一行」推断——
+ * 那正是旧版 deriveTitle 的行为，所以历史条目不会被误判成「用户起过标题」。
+ */
+export function isAutoTitle(entry: Pick<Snippet, 'title' | 'content' | 'titleAuto'>): boolean {
+  if (typeof entry.titleAuto === 'boolean') return entry.titleAuto
+  return entry.title === deriveTitle(entry.content)
 }
 
 function toTime(value: unknown): number {

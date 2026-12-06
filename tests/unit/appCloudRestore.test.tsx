@@ -61,6 +61,11 @@ function stored(): Snippet[] {
 
 const SAVE_BTN_NAME = /^保存(到片段库|修改)/
 
+/** 首次保存的命名框（登录版的去向选择也并在这一个框里） */
+async function namePopover() {
+  return screen.findByRole('group', { name: '给这条片段起个标题' })
+}
+
 /** 输入一段正文并点保存（等按钮真的可点） */
 async function typeAndSave(user: ReturnType<typeof userEvent.setup>) {
   await act(async () => {
@@ -100,13 +105,13 @@ describe('云端构建：会话恢复期间的保存', () => {
     await act(async () => {
       restore.settle?.(session)
     })
-    const dialog = await screen.findByRole('dialog', { name: '保存新片段' })
+    const popover = await namePopover()
     expect(session.store.current()).toHaveLength(0)
     // 默认去向是同步；确认按钮的文案跟着所选的去向走
-    expect(within(dialog).getByRole('button', { name: '保存并同步' })).toBeInTheDocument()
+    expect(within(popover).getByRole('button', { name: '保存并同步' })).toBeInTheDocument()
 
-    await user.click(within(dialog).getByRole('radio', { name: /^仅本机/ }))
-    await user.click(within(dialog).getByRole('button', { name: '仅保存在本机' }))
+    await user.click(within(popover).getByRole('radio', { name: /^仅本机/ }))
+    await user.click(within(popover).getByRole('button', { name: '仅保存在本机' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已保存到本机'))
     // 落在会话的片段库里（不是匿名存储），并且从第一条起就是「仅本机」
     expect(session.store.current()).toHaveLength(1)
@@ -125,6 +130,10 @@ describe('云端构建：会话恢复期间的保存', () => {
     await act(async () => {
       restore.settle?.(null)
     })
+    // 未登录：不问去向，但仍然弹命名框（回车即保存）
+    const popover = await namePopover()
+    expect(within(popover).queryByRole('radio')).not.toBeInTheDocument()
+    await user.keyboard('{Enter}')
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已保存到本机'))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(stored()).toHaveLength(1)
@@ -145,7 +154,7 @@ describe('云端构建：会话恢复期间的保存', () => {
     )
 
     await typeAndSave(user)
-    expect(await screen.findByRole('dialog', { name: '保存新片段' })).toBeInTheDocument()
+    expect(await namePopover()).toBeInTheDocument()
   })
 
   it('恢复期间编辑匿名片段：即使新片段库有同一个 id，也先选择保存去向', async () => {
@@ -170,11 +179,13 @@ describe('云端构建：会话恢复期间的保存', () => {
     await waitFor(() => expect(restore.settle).not.toBeNull())
     await act(async () => restore.settle?.(session))
 
-    const dialog = await screen.findByRole('dialog', { name: '保存新片段' })
+    const popover = await namePopover()
     expect(session.store.current()).toHaveLength(1)
     expect(session.store.current()[0]).toMatchObject(accountCopy)
-    await user.click(within(dialog).getByRole('radio', { name: /^仅本机/ }))
-    await user.click(within(dialog).getByRole('button', { name: '仅保存在本机' }))
+    // 命名框预填的是这条草稿原来的标题：回车保存即可，再选去向
+    expect(within(popover).getByRole('textbox', { name: '片段标题' })).toHaveValue(source.title)
+    await user.click(within(popover).getByRole('radio', { name: /^仅本机/ }))
+    await user.click(within(popover).getByRole('button', { name: '仅保存在本机' }))
 
     expect(stored()).toEqual([source])
     expect(session.store.current()).toHaveLength(2)

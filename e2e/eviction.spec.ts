@@ -40,13 +40,13 @@ async function seedFullLibrary(page: Page, pinnedIndexes: number[]): Promise<voi
   await expect(page.locator('.cm-content')).toBeVisible()
 }
 
-/** 在编辑器里写一条新片段并点保存（此时片段库已满，必然弹清退确认） */
+/** 在编辑器里写一条新片段并点保存（此时片段库已满，命名框里会说明清退谁） */
 async function saveNew(page: Page, text: string): Promise<void> {
   await setDoc(page, text)
   const button = saveButton(page)
   await expect(button).toBeEnabled()
   await button.click()
-  await expect(page.getByRole('dialog', { name: '片段库已满' })).toBeVisible()
+  await expect(page.locator('.save-name-popover')).toBeVisible()
 }
 
 test.describe('片段库满时的清退（本地路径）', () => {
@@ -55,15 +55,13 @@ test.describe('片段库满时的清退（本地路径）', () => {
     await seedFullLibrary(page, [29])
     await saveNew(page, 'echo evicted')
 
-    const dialog = page.getByRole('dialog', { name: '片段库已满' })
-    await expect(dialog).toContainText('把最久未更新的「在用 28」移入回收站')
-    await expect(dialog).toContainText('30 天内可恢复')
+    const popover = page.locator('.save-name-popover')
+    await expect(popover).toContainText('把最久未更新的「在用 28」移入回收站')
+    await expect(popover).toContainText('30 天内可恢复')
     // 不再是「无法恢复」
-    await expect(dialog).not.toContainText('无法恢复')
-    // 默认聚焦取消：误按回车不会动任何东西
-    await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused()
+    await expect(popover).not.toContainText('无法恢复')
 
-    await dialog.getByRole('button', { name: '移入回收站并保存' }).click()
+    await popover.getByRole('button', { name: '移入回收站并保存' }).click()
     await expect(page.getByRole('status')).toContainText('已保存到本机')
     await expect(page.getByRole('status')).toContainText('把最早的「在用 28」移入回收站')
 
@@ -98,18 +96,18 @@ test.describe('片段库满时的清退（本地路径）', () => {
     await expect(page.locator('.row-list .row-main').filter({ hasText: '在用 28' })).toBeVisible()
   })
 
-  test('全部条目都已置顶：不清退，对话框说明原因并只留「取消」', async ({ page }) => {
+  test('全部条目都已置顶：不清退，命名框说明原因并只留「取消」', async ({ page }) => {
     await seedFullLibrary(page, Array.from({ length: 30 }, (_, i) => i))
     await saveNew(page, 'echo blocked')
 
-    const dialog = page.getByRole('dialog', { name: '片段库已满' })
-    await expect(dialog).toContainText('每一条都已置顶')
-    await expect(dialog).toContainText('请先取消置顶，或删除一条')
-    await expect(dialog.getByRole('button', { name: /并保存/ })).toHaveCount(0)
-    await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused()
+    const popover = page.locator('.save-name-popover')
+    await expect(popover).toContainText('每一条都已置顶')
+    await expect(popover).toContainText('请先取消置顶，或删除一条')
+    await expect(popover.getByRole('button', { name: /并保存/ })).toHaveCount(0)
+    await expect(popover.getByRole('button', { name: '取消' })).toBeFocused()
 
-    await dialog.getByRole('button', { name: '取消' }).click()
-    await expect(dialog).toBeHidden()
+    await popover.getByRole('button', { name: '取消' }).click()
+    await expect(popover).toHaveCount(0)
 
     // 一条都没动：没有新条目落盘，也没有任何条目被清退
     const history = await readHistory(page)

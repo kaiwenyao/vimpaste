@@ -9,6 +9,8 @@ import { PropertiesPanel, VariablesPanel } from './components/EditorPanels'
 import type { FillCopyState } from './components/EditorPanels'
 import { Notice, SaveAlert } from './components/Notice'
 import type { NoticeState, SaveFailure } from './components/Notice'
+import { SaveNamePopover } from './components/SaveNamePopover'
+import { SaveRiskDialog } from './components/SaveRiskDialog'
 import { HelpDialog } from './components/HelpDialog'
 import { SettingsDialog } from './components/SettingsDialog'
 import { StatusBar } from './components/StatusBar'
@@ -27,6 +29,8 @@ import { detectLanguage } from './detection/language'
 import { LANGUAGES } from './detection/language'
 import { collectFillFields, fillProgress, fillTemplate } from './detection/variables'
 import type { UnfilledStrategy } from './detection/variables'
+import { hasFilledPlaceholders, isOneOffFill, restorePlaceholders } from './detection/oneOffFill'
+import { hasSuspectedSecret } from './detection/secrets'
 import type { EditorApi } from './editor/createEditor'
 import { isEditorMode, normalizeFontSize } from './editor/editorMode'
 import type { EditorMode } from './editor/editorMode'
@@ -44,6 +48,7 @@ import {
   SNIPPET_NOTE_MAX_CHARS,
   SNIPPET_TITLE_MAX_CHARS,
   TRASH_RETENTION_DAYS,
+  isAutoTitle,
   trashedSnippets,
 } from './storage/snippets'
 import { LocalSnippetStore } from './storage/SnippetStore'
@@ -54,7 +59,8 @@ import type {
   UpsertResult,
 } from './storage/SnippetStore'
 import { loadPrefs, savePrefs } from './storage/prefs'
-import { createHistoryId, deriveTitle } from './storage/history'
+import { createHistoryId } from './storage/history'
+import { suggestTitle } from './utils/suggestTitle'
 import { SAVED_PATH, TRASH_PATH, navigate, useHashRoute } from './router'
 import { SavedPage } from './pages/SavedPage'
 import type { SnippetKindFilter } from './pages/SavedPage'
@@ -95,10 +101,25 @@ type EditorPanel = 'props' | 'vars'
 /** 编辑器当前这份内容的保存状态（只看这一条，不混入全库同步） */
 type EditorSaveState = 'empty' | 'unsaved' | 'saved' | 'too-long'
 
-/** 新片段入库前的确认：登录版先选去向，片段库满了先告知会清退哪一条 */
+/** 新片段入库前的一次确认：命名框里同时选去向、说明会清退哪一条 */
 interface SaveRequest {
   /** 保存成功之后要继续的动作（「保存并继续」）；写失败时不会执行 */
   after: (() => void) | null
+  /** 建议标题（Esc 或没改就保存时用它，并记为自动生成） */
+  suggested: string
+  /** 命名框的初值：属性面板里已经起过草稿标题就优先用它 */
+  initial: string
+}
+
+/** 保存前的疑似凭据确认：命中时先问一句，再决定存什么 */
+interface RiskRequest {
+  after: (() => void) | null
+  /** 原占位符的位置被填进了值 */
+  filled: boolean
+  /** 正文里有疑似密钥 */
+  secret: boolean
+  /** 有已保存版本可对照：才提供「保存为模板（还原占位符）」 */
+  canRestore: boolean
 }
 
 declare global {
@@ -219,6 +240,8 @@ export default function App() {
   const [saveRequest, setSaveRequest] = useState<SaveRequest | null>(null)
   /** 保存去向对话框里选中的去向（登录版首次保存） */
   const [saveLocalOnly, setSaveLocalOnly] = useState(false)
+  /** 保存前的疑似凭据确认（命中才弹） */
+  const [riskRequest, setRiskRequest] = useState<RiskRequest | null>(null)
   const [clearConfirm, setClearConfirm] = useState(false)
   // 云端（VITE_CLOUD_ENABLED）状态；匿名构建恒为 null / idle
   const [cloudUser, setCloudUser] = useState<{ email: string } | null>(null)
@@ -257,7 +280,6 @@ export default function App() {
   const copyTimer = useRef(0)
   const firstVarFieldRef = useRef<HTMLInputElement | null>(null)
   const stayRef = useRef<HTMLButtonElement | null>(null)
-  const cancelSaveRef = useRef<HTMLButtonElement | null>(null)
 
   // 保存/守卫需要读取最新值，用 ref 镜像状态（回调里避免闭包过期）
   const libraryRef = useRef(library)
@@ -412,6 +434,14 @@ export default function App() {
   }, [])
   /** 有内容可保存（超过上限时也可点：点了会得到带出路的失败说明） */
   const canSave = saveState === 'unsaved' || saveState === 'too-long'
+  /**
+   * 「只是填了值」：编辑已保存片段时，改动只发生在原占位符的位置。
+   * 这时正文多半是一次性可用的命令——提示可以复制后放弃修改，保存降为次要动作。
+   */
+  const oneOffFill =
+    activeEntry !== null &&
+    saveState === 'unsaved' &&
+    isOneOffFill(activeEntry.content, content, editorKind)
   /** 同步引擎停摆（断网 / 服务端不可达）时还挂着待同步，对用户来说就是「同步失败」 */
   const syncPaused = syncStatus.state === 'paused'
   const entrySync = activeEntry && loggedIn ? entrySyncLabel(activeEntry, syncPaused) : null
@@ -730,9 +760,12 @@ export default function App() {
         newCollectionRef.current === 'auto'
           ? defaultCollectionId(collectionsRef.current)
           : newCollectionRef.current
+      // 标题：用户没起过（或起的正是建议标题）就按建议标题入库，并记为自动生成
+      const suggested = suggestTitle(text, kind)
+      const titleAuto = draftTitle === '' || draftTitle === suggested
       const result = storeNow.upsert({
         id: createHistoryId(),
-        title: draftTitle !== '' ? draftTitle : deriveTitle(text),
+        title: titleAuto ? suggested : draftTitle,
         content: text,
         ...(draftNote !== '' ? { note: draftNote } : {}),
         ...(draftTags.length > 0 ? { tags: draftTags } : {}),
@@ -741,6 +774,7 @@ export default function App() {
         createdAt: now,
         updatedAt: now,
         kind,
+        titleAuto,
         // 「仅本机」从创建起就带上：同步队列看到 localOnly 根本不会入队，正文不会离开浏览器
         localOnly,
         syncState: session && !localOnly ? 'pending' : 'local',
@@ -793,8 +827,33 @@ export default function App() {
   )
 
   /**
+   * 保存的第二步：已有片段直接写回；新片段先弹一次命名框
+   * （登录版的去向、片段库已满的清退说明都并在这一个框里，不连弹两次）。
+   */
+  const proceedSave = useCallback(
+    (after: (() => void) | null) => {
+      if (libraryRef.current.some((entry) => entry.id === activeEntryIdRef.current)) {
+        performSave({ localOnly: false, after })
+        return
+      }
+      const suggested = suggestTitle(contentRef.current, editorKindRef.current)
+      const request: SaveRequest = {
+        after,
+        suggested,
+        // 属性面板里已经起过草稿标题：命名框预填它，Esc 才回到建议标题
+        initial: newTitleRef.current.trim() || suggested,
+      }
+      pendingSaveRef.current = request
+      setSaveLocalOnly(false)
+      setSaveRequest(request)
+    },
+    [performSave],
+  )
+
+  /**
    * 保存入口（按钮 / Ctrl+Cmd+S / 保存并继续）。
-   * 已有片段直接更新；新片段按情况先问一次：登录版选去向，片段库满了告知会清退哪一条。
+   * 先在本机做一次疑似凭据检查：原占位符位置被填入了值，或正文里有疑似密钥时先确认；
+   * 确认后按「保存为模板 / 仍然保存」分别处理，再进入命名或写回。
    * 空内容不弹任何东西（「保存并继续」照常继续）。
    */
   const requestSave = useCallback(
@@ -807,21 +866,26 @@ export default function App() {
         deferredSaveRef.current = { after }
         return
       }
-      if (libraryRef.current.some((entry) => entry.id === activeEntryIdRef.current)) {
-        performSave({ localOnly: false, after })
+      // 命名框已经开着：Ctrl/Cmd+S 不再重开一次，交给框里的回车
+      if (pendingSaveRef.current !== null) return
+      const current = contentRef.current
+      const kind = editorKindRef.current
+      const saved =
+        libraryRef.current.find((entry) => entry.id === activeEntryIdRef.current)?.content ?? null
+      const filled = saved !== null && hasFilledPlaceholders(saved, current, kind)
+      const secret = hasSuspectedSecret(current)
+      if (filled || secret) {
+        setRiskRequest({
+          after,
+          filled,
+          secret,
+          canRestore: saved !== null && restorePlaceholders(saved, current, kind) !== null,
+        })
         return
       }
-      const preview = storeRef.current.evictionPreview()
-      if (sessionRef.current !== null || preview.kind !== 'room') {
-        const request: SaveRequest = { after }
-        pendingSaveRef.current = request
-        setSaveLocalOnly(false)
-        setSaveRequest(request)
-        return
-      }
-      performSave({ localOnly: false, after })
+      proceedSave(after)
     },
-    [performSave],
+    [proceedSave],
   )
 
   const closeSaveRequest = useCallback(() => {
@@ -834,13 +898,55 @@ export default function App() {
     requestSaveRef.current = requestSave
   }, [requestSave])
 
-  const confirmSaveRequest = useCallback(() => {
-    const request = pendingSaveRef.current
-    pendingSaveRef.current = null
-    setSaveRequest(null)
+  /** 命名框确认：按输入框里的标题保存（回车 / 点保存 / Esc 都走这里） */
+  const confirmSaveRequest = useCallback(
+    (title: string) => {
+      const request = pendingSaveRef.current
+      pendingSaveRef.current = null
+      setSaveRequest(null)
+      if (!request) return
+      handleNewTitleChange(title)
+      performSave({ localOnly: saveLocalOnly, after: request.after })
+    },
+    [handleNewTitleChange, performSave, saveLocalOnly],
+  )
+
+  /** 疑似凭据确认：仍然保存（照原样入库） */
+  const confirmRiskSave = useCallback(() => {
+    const request = riskRequest
+    setRiskRequest(null)
     if (!request) return
-    performSave({ localOnly: saveLocalOnly, after: request.after })
-  }, [performSave, saveLocalOnly])
+    proceedSave(request.after)
+  }, [proceedSave, riskRequest])
+
+  /** 疑似凭据确认：保存为模板（把填进去的值换回占位符，模板原文一字不动） */
+  const confirmRiskAsTemplate = useCallback(() => {
+    const request = riskRequest
+    setRiskRequest(null)
+    if (!request) return
+    const saved = libraryRef.current.find((entry) => entry.id === activeEntryIdRef.current)
+    const restored = saved
+      ? restorePlaceholders(saved.content, contentRef.current, editorKindRef.current)
+      : null
+    if (restored === null) {
+      proceedSave(request.after)
+      return
+    }
+    contentRef.current = restored
+    editorRef.current?.setDoc(restored)
+    proceedSave(request.after)
+  }, [proceedSave, riskRequest])
+
+  const closeRiskRequest = useCallback(() => setRiskRequest(null), [])
+
+  /** 「放弃修改」：把正文换回已保存的版本（一次性填写不该留在库里） */
+  const discardOneOff = useCallback(() => {
+    const entry = libraryRef.current.find((e) => e.id === activeEntryIdRef.current)
+    if (!entry) return
+    editorRef.current?.setDoc(entry.content)
+    pendingFocusRef.current = true
+    showNotice({ text: '已放弃修改，恢复了已保存的内容', kind: 'info' })
+  }, [showNotice])
 
   /** 「保存」按钮：编辑中的片段被清空时说明原因，而不是无声无息 */
   const handleSave = useCallback(() => {
@@ -1216,15 +1322,20 @@ export default function App() {
     [showNotice],
   )
 
-  /** 编辑已有片段的标题（立即入库，与标签同策略）：留空 = 恢复自动标题（取内容首行） */
+  /** 编辑已有片段的标题（立即入库，与标签同策略）：留空 = 恢复自动标题（建议标题） */
   const handleTitleChange = useCallback((id: string, rawTitle: string) => {
     const entry = libraryRef.current.find((e) => e.id === id)
     if (!entry) return
-    const title = rawTitle.trim().slice(0, SNIPPET_TITLE_MAX_CHARS) || deriveTitle(entry.content)
-    if (title === entry.title) return
+    const trimmed = rawTitle.trim().slice(0, SNIPPET_TITLE_MAX_CHARS)
+    const suggested = suggestTitle(entry.content, entry.kind ?? 'command')
+    // 没填、或填的正是建议标题：仍算自动生成（列表里继续用次要色提示「点一下补个标题」）
+    const titleAuto = trimmed === '' || trimmed === suggested
+    const title = titleAuto ? suggested : trimmed
+    if (title === entry.title && titleAuto === isAutoTitle(entry)) return
     storeRef.current.upsert({
       ...entry,
       title,
+      titleAuto,
       syncState: (sessionRef.current && !entry.localOnly ? 'pending' : 'local') as SnippetSyncState,
       updatedAt: Date.now(),
     })
@@ -1943,63 +2054,95 @@ export default function App() {
                   {contextState.text}
                 </span>
               )}
+              {oneOffFill && (
+                <span className="ctx-hint truncate" title="看起来是一次性填写：复制后可以放弃修改">
+                  看起来是一次性填写：复制后可以放弃修改
+                </span>
+              )}
             </div>
             {isDesktop ? (
               <>
-                <button
-                  type="button"
-                  className="btn save-btn outline"
-                  disabled={!canSave}
-                  onClick={handleSave}
-                  aria-label={saveAccessibleName}
-                  title={saveTip}
-                >
-                  <IconSave size={15} />
-                  <span aria-hidden="true">{saveLabel}</span>
-                </button>
-                {promptFillPrimary ? (
-                  <>
-                    {/* Prompt 的主任务是「填充并复制」；复制原模板降为次要按钮 */}
-                    <button
+                {oneOffFill && (
+                  <button
                       type="button"
                       className="btn ghost"
-                      aria-label="复制原模板"
-                      title="复制带占位符的模板原文（不替换变量）"
-                      disabled={content.length === 0}
-                      onClick={() => void handleCopy()}
+                      onClick={discardOneOff}
+                      title="把正文换回已保存的版本"
                     >
-                      <IconCopy size={15} />
-                      <span aria-hidden="true">复制原模板</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn ${fillCopy.state === 'ok' ? 'success' : 'primary'}`}
-                      aria-label={`填充并复制（已填写 ${filledVars}/${fillFields.length}）`}
-                      title={
-                        unfilledFields.length === 0
-                          ? '替换变量后复制，原文不变'
-                          : '还有未填的变量：打开面板，可以只填一部分就复制'
-                      }
-                      onClick={handleFillPrimary}
-                    >
-                      <span aria-hidden="true">
-                        填充并复制 · {filledVars}/{fillFields.length}
-                      </span>
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className={`btn copy-btn ${copyTone}`}
-                    disabled={content.length === 0}
-                    onClick={() => void handleCopy()}
-                    aria-label="复制"
-                    title="复制全部内容（Ctrl/Cmd+Enter）"
-                  >
-                    {copyFeedback === 'ok' ? <IconCheck size={15} /> : <IconCopy size={15} />}
-                    <span aria-hidden="true">{copyLabel}</span>
+                    放弃修改
                   </button>
                 )}
+                <span className="save-anchor">
+                    <button
+                      type="button"
+                      className={`btn save-btn ${oneOffFill ? 'ghost' : 'outline'}`}
+                      disabled={!canSave}
+                      onClick={handleSave}
+                      aria-label={saveAccessibleName}
+                      title={saveTip}
+                    >
+                      <IconSave size={15} />
+                      <span aria-hidden="true">{saveLabel}</span>
+                    </button>
+                    {saveRequest !== null && (
+                      <SaveNamePopover
+                        suggestedTitle={saveRequest.suggested}
+                        initialTitle={saveRequest.initial}
+                        loggedIn={loggedIn}
+                        localOnly={saveLocalOnly}
+                        onLocalOnlyChange={setSaveLocalOnly}
+                        evictionNote={evictionNote}
+                        blocked={evictionPreview.kind === 'blocked'}
+                        evictsToTrash={evictToTrash}
+                        onSave={confirmSaveRequest}
+                        onCancel={closeSaveRequest}
+                        placement="below"
+                      />
+                    )}
+                  </span>
+                  {promptFillPrimary ? (
+                    <>
+                      {/* Prompt 的主任务是「填充并复制」；复制原模板降为次要按钮 */}
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        aria-label="复制原模板"
+                        title="复制带占位符的模板原文（不替换变量）"
+                        disabled={content.length === 0}
+                        onClick={() => void handleCopy()}
+                      >
+                        <IconCopy size={15} />
+                        <span aria-hidden="true">复制原模板</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn ${fillCopy.state === 'ok' ? 'success' : 'primary'}`}
+                        aria-label={`填充并复制（已填写 ${filledVars}/${fillFields.length}）`}
+                        title={
+                          unfilledFields.length === 0
+                            ? '替换变量后复制，原文不变'
+                            : '还有未填的变量：打开面板，可以只填一部分就复制'
+                        }
+                        onClick={handleFillPrimary}
+                      >
+                        <span aria-hidden="true">
+                          填充并复制 · {filledVars}/{fillFields.length}
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`btn copy-btn ${copyTone}`}
+                      disabled={content.length === 0}
+                      onClick={() => void handleCopy()}
+                      aria-label="复制"
+                      title="复制全部内容（Ctrl/Cmd+Enter）"
+                    >
+                      {copyFeedback === 'ok' ? <IconCheck size={15} /> : <IconCopy size={15} />}
+                      <span aria-hidden="true">{copyLabel}</span>
+                    </button>
+                  )}
               </>
             ) : (
               <>
@@ -2159,18 +2302,40 @@ export default function App() {
           {/* 窄屏：固定底部的一行动作条，贴合安全区。位置不随内容变化 */}
           {!isDesktop && (
             <div className="action-bar">
-              <button
-                type="button"
-                className="btn save-btn outline"
-                disabled={!canSave}
-                onClick={handleSave}
-                aria-label={saveAccessibleName}
-                title={saveTip}
-              >
-                <span aria-hidden="true">
-                  {saveState === 'saved' ? '保存' : editingExisting ? '保存修改' : '保存'}
-                </span>
-              </button>
+              {oneOffFill && (
+                <button type="button" className="btn ghost" onClick={discardOneOff}>
+                  放弃修改
+                </button>
+              )}
+              <span className="save-anchor">
+                <button
+                  type="button"
+                  className={`btn save-btn ${oneOffFill ? 'ghost' : 'outline'}`}
+                  disabled={!canSave}
+                  onClick={handleSave}
+                  aria-label={saveAccessibleName}
+                  title={saveTip}
+                >
+                  <span aria-hidden="true">
+                    {saveState === 'saved' ? '保存' : editingExisting ? '保存修改' : '保存'}
+                  </span>
+                </button>
+                {saveRequest !== null && (
+                  <SaveNamePopover
+                    suggestedTitle={saveRequest.suggested}
+                    initialTitle={saveRequest.initial}
+                    loggedIn={loggedIn}
+                    localOnly={saveLocalOnly}
+                    onLocalOnlyChange={setSaveLocalOnly}
+                    evictionNote={evictionNote}
+                    blocked={evictionPreview.kind === 'blocked'}
+                    evictsToTrash={evictToTrash}
+                    onSave={confirmSaveRequest}
+                    onCancel={closeSaveRequest}
+                    placement="above"
+                  />
+                )}
+              </span>
               {promptFillPrimary ? (
                 <button
                   type="button"
@@ -2239,6 +2404,8 @@ export default function App() {
                 onMoveEntry={loggedIn ? handleCollectionChange : undefined}
                 onCreateCollection={loggedIn ? handleCreateCollection : undefined}
                 onKindChange={handleKindChange}
+                autoTitle={isAutoTitle(entry)}
+                onTitleChange={handleTitleChange}
               />
             )}
             onOpenInEditor={handleOpenEntry}
@@ -2341,80 +2508,18 @@ export default function App() {
         </div>
       </Dialog>
 
-      {/* 新片段入库前的一次确认：登录版选去向；片段库已满时说明会清退哪一条 */}
-      <Dialog
-        open={saveRequest !== null}
-        onClose={closeSaveRequest}
-        title={loggedIn ? '保存新片段' : '片段库已满'}
-        initialFocusRef={!loggedIn ? cancelSaveRef : undefined}
-      >
-        {loggedIn ? (
-          <fieldset className="choice-group">
-            <legend className="confirm-text">
-              选择这条新片段的保存去向。保存之后仍可以在详情里改成「仅本机」。
-            </legend>
-            <label className="choice">
-              <input
-                type="radio"
-                name="save-destination"
-                value="sync"
-                checked={!saveLocalOnly}
-                onChange={() => setSaveLocalOnly(false)}
-              />
-              <span className="choice-text">
-                <span className="choice-label">同步到我的服务器</span>
-                <span className="choice-desc">保存后上传到你自托管的服务器，其它设备也能用。</span>
-              </span>
-            </label>
-            <label className="choice">
-              <input
-                type="radio"
-                name="save-destination"
-                value="local"
-                checked={saveLocalOnly}
-                onChange={() => setSaveLocalOnly(true)}
-              />
-              <span className="choice-text">
-                <span className="choice-label">仅本机</span>
-                <span className="choice-desc">只留在这台浏览器，正文不会发送到服务器。</span>
-              </span>
-            </label>
-          </fieldset>
-        ) : (
-          <p className="confirm-text">
-            {evictionPreview.kind === 'blocked'
-              ? '这次存不进去：片段库里的每一条都已置顶，没有可以腾出位置的条目。'
-              : '再保存一条新的，就得给片段库腾位置。'}
-          </p>
-        )}
-        {evictionNote !== null && (
-          <p className="warn-note" role="note">
-            {evictionNote}
-          </p>
-        )}
-        <div className="dialog-actions">
-          {/* 全部置顶时没有可清退的条目：只留「取消」，引导用户先去取消置顶或删除 */}
-          {evictionPreview.kind !== 'blocked' && (
-            <button type="button" className="btn primary" onClick={confirmSaveRequest}>
-              {loggedIn
-                ? saveLocalOnly
-                  ? '仅保存在本机'
-                  : '保存并同步'
-                : evictToTrash
-                  ? '移入回收站并保存'
-                  : '移除最早的一条并保存'}
-            </button>
-          )}
-          <button
-            ref={cancelSaveRef}
-            type="button"
-            className="btn ghost"
-            onClick={closeSaveRequest}
-          >
-            取消
-          </button>
-        </div>
-      </Dialog>
+      {/* 保存前的疑似凭据确认：原占位符被填了值，或正文里有疑似密钥 */}
+      {riskRequest !== null && (
+        <SaveRiskDialog
+          filled={riskRequest.filled}
+          secret={riskRequest.secret}
+          canRestore={riskRequest.canRestore}
+          loggedIn={loggedIn}
+          onRestoreTemplate={confirmRiskAsTemplate}
+          onSaveAnyway={confirmRiskSave}
+          onCancel={closeRiskRequest}
+        />
+      )}
 
       {AccountDialog && accountOpen && (
         <Suspense fallback={null}>
