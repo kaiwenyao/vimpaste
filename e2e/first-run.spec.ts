@@ -37,7 +37,9 @@ test.describe('新用户首开：第一次输入不被 Vim 吞掉', () => {
     const line = page.getByText(/Vim 键位 · 按/)
     await expect(line).toBeVisible()
     await expect(line).toContainText('开始输入')
-    await expect(line).toContainText('粘贴')
+    // 不能教「按 p 粘贴」：Vim 的 p 贴的是 Vim 寄存器，空文档里什么都没有
+    await expect(line).not.toContainText('按 p')
+    await expect(page.locator('.empty-paste-tip')).toContainText('Ctrl/Cmd+V')
 
     await page.getByRole('button', { name: '切换到普通编辑器' }).click()
     // 立即切换：提示消失，徽标不再是 NORMAL，焦点回到正文

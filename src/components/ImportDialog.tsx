@@ -11,6 +11,8 @@ export interface ImportDialogProps {
   maxEntries: number
   /** 回收站保留天数 */
   retentionDays: number
+  /** 匿名版超出上限移入回收站、置顶受保护；登录版只是移出本机缓存（按时间，置顶不例外） */
+  evictsToTrash: boolean
   onConfirm: () => void
   onClose: () => void
 }
@@ -20,6 +22,7 @@ export function ImportDialog({
   state,
   maxEntries,
   retentionDays,
+  evictsToTrash,
   onConfirm,
   onClose,
 }: ImportDialogProps) {
@@ -48,7 +51,8 @@ export function ImportDialog({
               条不会被清退：剩下的位置放不下要导入的内容。请先取消置顶或删除一条再导入。
             </p>
           ) : (
-            plan.overflow > 0 && (
+            plan.overflow > 0 &&
+            (evictsToTrash ? (
               <p className="warn-note" role="note">
                 片段库上限 {maxEntries} 条：超出 {plan.overflow}{' '}
                 条。置顶条目不会被清退；最久未更新的 {plan.overflow} 条会移入回收站，{retentionDays}{' '}
@@ -57,7 +61,15 @@ export function ImportDialog({
                 {plan.importedEvicted > 0 &&
                   `其中 ${plan.importedEvicted} 条是这次导入的条目（时间戳最旧），导入后会直接出现在回收站里。`}
               </p>
-            )
+            ) : (
+              <p className="warn-note" role="note">
+                本机缓存上限 {maxEntries} 条：超出 {plan.overflow} 条。最久未更新的 {plan.overflow}{' '}
+                条会移出本机缓存（不会因此从云端删除）。
+                {plan.evictedTitles.length > 0 && `例如「${plan.evictedTitles[0]}」。`}
+                {plan.importedEvicted > 0 &&
+                  `其中 ${plan.importedEvicted} 条是这次导入的条目（时间戳最旧），不会被导入。`}
+              </p>
+            ))
           )}
         </>
       )}

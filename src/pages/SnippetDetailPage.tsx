@@ -7,7 +7,12 @@ import type { Snippet, SnippetKind } from '../storage/snippets'
 import { formatFullTime, formatRelativeTime } from '../utils/time'
 import { nextColor } from '../utils/collections'
 import { copyText } from '../utils/clipboard'
-import { clearVarValues, hasRememberedVarValues, lastVarValues, rememberVarValues } from '../utils/varfill'
+import {
+  clearVarValues,
+  hasRememberedVarValues,
+  lastVarValues,
+  rememberVarValues,
+} from '../utils/varfill'
 import { CollectionFormDialog, ColorDot } from '../components/CollectionDialogs'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { Dialog } from '../components/Dialog'
@@ -322,10 +327,7 @@ export function SnippetDetailPage({
           {formatRelativeTime(entry.updatedAt)} · {languageLabel(entry.langId)} ·{' '}
           {entry.content.length} 字符 · {lineCount} 行
         </p>
-        {(pendingCount > 0 ||
-          entry.pinned === true ||
-          entry.localOnly === true ||
-          syncLabel) && (
+        {(pendingCount > 0 || entry.pinned === true || entry.localOnly === true || syncLabel) && (
           <div className="detail-tags">
             {pendingCount > 0 && (
               <span className="tag pending" title="正文里还没替换的占位符">

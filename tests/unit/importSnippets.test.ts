@@ -56,7 +56,10 @@ function snippet(overrides: Partial<Snippet> = {}): Snippet {
 
 describe('parseImportJson（格式校验）', () => {
   it('读取「导出全部为 JSON」产生的格式：字段与时间都还原', () => {
-    const result = parseImportJson(exportFile([exportItem({ note: '  备注  ', tags: ['a', 'a', ' b '] })]), NOW)
+    const result = parseImportJson(
+      exportFile([exportItem({ note: '  备注  ', tags: ['a', 'a', ' b '] })]),
+      NOW,
+    )
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.entries).toHaveLength(1)
@@ -130,7 +133,10 @@ describe('parseImportJson（格式校验）', () => {
   })
 
   it('时间戳：ISO 串与数字都认，非法值回落当前时间', () => {
-    const iso = parseImportEntry({ id: 'x', content: 'c', createdAt: '2026-01-02T03:04:05.000Z' }, NOW)
+    const iso = parseImportEntry(
+      { id: 'x', content: 'c', createdAt: '2026-01-02T03:04:05.000Z' },
+      NOW,
+    )
     expect(iso?.createdAt).toBe(NOW)
     const num = parseImportEntry({ id: 'x', content: 'c', createdAt: 12345, updatedAt: 999 }, NOW)
     expect(num).toMatchObject({ createdAt: 12345, updatedAt: 999 })
@@ -158,7 +164,10 @@ describe('planImport（去重与容量预估）', () => {
   })
 
   it('回收站里的墓碑同样参与去重（不会把刚删掉的内容原样复活）', () => {
-    const withTombstone = [...existing, snippet({ id: 't', content: 'deleted', deletedAt: NOW - 10 })]
+    const withTombstone = [
+      ...existing,
+      snippet({ id: 't', content: 'deleted', deletedAt: NOW - 10 }),
+    ]
     const plan = planImport(withTombstone, [snippet({ id: 'new-id', content: 'deleted' })], 30)
     expect(plan.added).toHaveLength(0)
     expect(plan.duplicates).toBe(1)
@@ -187,11 +196,7 @@ describe('planImport（去重与容量预估）', () => {
   })
 
   it('超上限：报告会清退几条，且清退的是最久未更新的未置顶条目', () => {
-    const plan = planImport(
-      existing,
-      [snippet({ id: 'n1', content: 'fresh', updatedAt: NOW })],
-      2,
-    )
+    const plan = planImport(existing, [snippet({ id: 'n1', content: 'fresh', updatedAt: NOW })], 2)
     expect(plan.added).toHaveLength(1)
     expect(plan.overflow).toBe(1)
     expect(plan.evictedTitles).toEqual(['已有'])
@@ -203,7 +208,11 @@ describe('planImport（去重与容量预估）', () => {
       snippet({ id: 'p1', content: 'a', pinned: true, updatedAt: NOW - 9000 }),
       snippet({ id: 'p2', content: 'b', pinned: true, updatedAt: NOW - 8000 }),
     ]
-    const plan = planImport(pinned, [snippet({ id: 'n1', content: 'fresh', updatedAt: NOW - 7000 })], 2)
+    const plan = planImport(
+      pinned,
+      [snippet({ id: 'n1', content: 'fresh', updatedAt: NOW - 7000 })],
+      2,
+    )
     expect(plan.blocked).toBe(false)
     expect(plan.pinnedCount).toBe(2)
     expect(plan.overflow).toBe(1)
@@ -231,5 +240,23 @@ describe('planImport（去重与容量预估）', () => {
     expect(plan.overflow).toBe(1)
     expect(plan.evictedTitles).toEqual(['已有'])
     expect(plan.pinnedCount).toBe(1)
+  })
+
+  it('登录版缓存规则：按时间截断，置顶不例外，也不会因为置顶而拦下导入', () => {
+    const pinned = [
+      snippet({ id: 'p1', content: 'a', pinned: true, updatedAt: NOW - 9000 }),
+      snippet({ id: 'p2', content: 'b', pinned: true, updatedAt: NOW - 8000 }),
+      snippet({ id: 'p3', content: 'c', pinned: true, updatedAt: NOW - 7000 }),
+    ]
+    const plan = planImport(
+      pinned,
+      [snippet({ id: 'n1', content: 'fresh', updatedAt: NOW })],
+      2,
+      0,
+      false,
+    )
+    expect(plan.blocked).toBe(false)
+    expect(plan.overflow).toBe(2)
+    expect(plan.importedEvicted).toBe(0)
   })
 })

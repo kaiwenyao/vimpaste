@@ -667,7 +667,9 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
     await expect(page).toHaveTitle(/^VimPaste — /)
   })
 
-  test('提示条在编辑器与片段库里位置一致（底部居中），切页时清掉只属于上一页的提示', async ({ page }) => {
+  test('提示条在编辑器与片段库里位置一致（底部居中），切页时清掉只属于上一页的提示', async ({
+    page,
+  }) => {
     await page.goto('/')
     await setDoc(page, K3S)
     await saveViaToolbar(page)
@@ -765,8 +767,12 @@ test.describe('同一入口只留一处；空态不做无意义的展示', () =>
     await page.goto('/')
 
     // 正文为空：语言 / 自动识别 / 折行都没有意义（属性入口仍保留）
-    await expect(page.locator('.editor-strip').getByRole('combobox', { name: '语言' })).toHaveCount(0)
-    await expect(page.locator('.editor-strip').getByRole('checkbox', { name: '折行' })).toHaveCount(0)
+    await expect(page.locator('.editor-strip').getByRole('combobox', { name: '语言' })).toHaveCount(
+      0,
+    )
+    await expect(page.locator('.editor-strip').getByRole('checkbox', { name: '折行' })).toHaveCount(
+      0,
+    )
     // 主按钮退成中性描边，不再是半透明的青色块
     const copy = copyButton(page)
     await expect(copy).toBeDisabled()
@@ -783,7 +789,9 @@ test.describe('同一入口只留一处；空态不做无意义的展示', () =>
     // 第一次输入之后编辑条出现
     await setDoc(page, K3S)
     if (!isNarrow(page)) {
-      await expect(page.locator('.editor-strip').getByRole('combobox', { name: '语言' })).toBeVisible()
+      await expect(
+        page.locator('.editor-strip').getByRole('combobox', { name: '语言' }),
+      ).toBeVisible()
     }
     await expect(copy).toBeEnabled()
     await expect(copy).toHaveClass(/primary/)

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Dialog } from './Dialog'
 import type { EditorMode } from '../editor/editorMode'
 import { IconShield } from './icons'
+import { isMacPlatform, quickAccessKeyLabel } from '../utils/quickAccessKey'
 
 function Row({ keys, desc }: { keys: ReactNode; desc: ReactNode }) {
   return (
@@ -63,8 +64,9 @@ export function HelpDialog({
   touch = false,
 }: HelpDialogProps) {
   const vim = editorMode === 'vim'
-  // Emacs 模式里 Ctrl-k 是「删除到行尾」，不能抢；快速取用改用 Ctrl/Cmd+Shift+K
-  const quickKey = editorMode === 'emacs' ? 'Ctrl/Cmd+Shift+K' : 'Ctrl/Cmd+K'
+  // 快速取用的按键按平台与键位挑，不和编辑器抢键（见 utils/quickAccessKey.ts）
+  const mac = isMacPlatform()
+  const quickKey = quickAccessKeyLabel(editorMode, mac)
   return (
     <Dialog
       open={open}
@@ -129,8 +131,8 @@ export function HelpDialog({
         </p>
         <p className="help-note">
           编辑已有片段时，输入与粘贴都只修改这一条——哪怕把正文删光再重输，保存的仍是它；
-          要开始新的一条，用导航上的「新建命令 / 新建 Prompt」（窄屏在 ☰ 菜单里），
-          或在「新建 ▾」菜单里选「清空编辑器」（窄屏在编辑器上下文行的「⋯」里）。
+          要开始新的一条，用导航上的「新建命令 / 新建 Prompt」（窄屏在 ☰ 菜单里）， 或在「新建
+          ▾」菜单里选「清空编辑器」（窄屏在编辑器上下文行的「⋯」里）。
         </p>
       </Section>
 
@@ -155,24 +157,27 @@ export function HelpDialog({
         <Row keys="Esc" desc="关闭面板" />
         <p className="help-note">
           关键词同时匹配标题、正文与备注。
-          {editorMode === 'emacs'
-            ? '当前是 Emacs 模式：Ctrl/Cmd+K 属于「删除到行尾」，所以快速取用改用 Ctrl/Cmd+Shift+K。'
-            : 'Vim 与普通编辑器模式下 Ctrl/Cmd+K 没有被占用，可以直接用。'}
+          {mac
+            ? 'macOS 上用 Cmd+K；Ctrl+K 留给编辑器的「删除到行尾」。'
+            : editorMode === 'emacs'
+              ? '当前是 Emacs 键位：Ctrl+K 是「删除到行尾」、Ctrl+Shift+K 是「删除整行」，所以快速取用改用 Alt+K。'
+              : 'Emacs 键位下改用 Alt+K（Ctrl+K 在那里是「删除到行尾」）。'}
         </p>
       </Section>
 
       <Section title="键位">
         <p className="help-note">
           新用户首开按设备选默认键位：桌面是 Vim，触屏设备是「普通编辑器」。已经选过键位的不受影响。
-          状态栏左下角的模式徽标是一枚按钮，点开就能在三种键位之间切换，不必进设置；
-          空白编辑器的 Vim 键位提示里也可以一键「切换到普通编辑器」。
+          状态栏左下角的模式徽标是一枚按钮，点开就能在三种键位之间切换，不必进设置； 空白编辑器的
+          Vim 键位提示里也可以一键「切换到普通编辑器」。
         </p>
       </Section>
 
       <Section title="填充变量与填充并复制">
         <p className="help-note">
-          命令里的 <code>YOUR_TOKEN</code>、<code>&lt;IP&gt;</code>、<code>${'{X}'}</code> 等占位符，
-          与 Prompt 的 <code>{'{{变量}}'}</code>、<code>[请填写…]</code> 共用「填充变量」面板。
+          命令里的 <code>YOUR_TOKEN</code>、<code>&lt;IP&gt;</code>、<code>${'{X}'}</code>{' '}
+          等占位符， 与 Prompt 的 <code>{'{{变量}}'}</code>、<code>[请填写…]</code>{' '}
+          共用「填充变量」面板。
           相同的占位文本合并成一个字段，填一次，复制结果里的所有出现位置一起替换；
           编辑器里的原文永远不变。聚焦字段时正文会高亮它的全部出现位置，并显示出现次数。
         </p>

@@ -5,7 +5,15 @@
  */
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
-import { HISTORY_KEY, K3S, openLibrary, readHistory, saveViaToolbar, setDoc, startNew } from './helpers'
+import {
+  HISTORY_KEY,
+  K3S,
+  openLibrary,
+  readHistory,
+  saveViaToolbar,
+  setDoc,
+  startNew,
+} from './helpers'
 
 const DOCKER = 'docker run -d -p 80:80 nginx'
 

@@ -108,7 +108,7 @@ test.describe('视口与布局健壮性（桌面 + 移动）', () => {
     if (isNarrow(page)) {
       await expect(page.locator('.editor-view .cm-content')).toHaveClass(/cm-lineWrapping/)
       expect(await scroller.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
-        await scroller.evaluate((el) => el.clientWidth) + 1,
+        (await scroller.evaluate((el) => el.clientWidth)) + 1,
       )
     } else {
       expect(await scroller.evaluate((el) => el.scrollWidth)).toBeGreaterThan(

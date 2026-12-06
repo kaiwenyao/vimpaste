@@ -219,7 +219,9 @@ test.describe('键盘操作：片段库 / 全局帮助 / 快速取用', () => {
     expect(await getDoc(page)).toBe(DOCKER_RUN)
   })
 
-  test('Emacs 模式：Ctrl+K 仍然是「删除到行尾」，快速取用改用 Ctrl/Cmd+Shift+K', async ({ page }) => {
+  test('Emacs 模式：Ctrl+K 仍然是「删除到行尾」，Ctrl+Shift+K 仍是「删除整行」，快速取用不抢', async ({
+    page,
+  }) => {
     await page.goto('/')
     const settings = await openSettings(page)
     await settings.getByRole('radio', { name: /Emacs/ }).check()
@@ -234,8 +236,15 @@ test.describe('键盘操作：片段库 / 全局帮助 / 快速取用', () => {
     await expect(quick).toHaveCount(0)
     expect(await getDoc(page)).toBe('hello')
 
-    // Ctrl/Cmd+Shift+K 才是快速取用
-    await page.keyboard.press('ControlOrMeta+Shift+k')
+    // Ctrl/Cmd+Shift+K 归 CodeMirror 的「删除整行」：不打开面板
+    await setDoc(page, 'one\ntwo')
+    await setSel(page, 0)
+    await page.keyboard.press('ControlOrMeta+Shift+K')
+    await expect(quick).toHaveCount(0)
+    expect(await getDoc(page)).toBe('two')
+
+    // 快速取用：macOS 是 Cmd+K，Windows / Linux 的 Emacs 键位下是 Alt+K
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Alt+k')
     await expect(quick).toBeVisible()
     await expect(quick.getByRole('heading', { name: '快速取用' })).toBeVisible()
     await page.keyboard.press('Escape')

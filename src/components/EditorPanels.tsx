@@ -495,9 +495,7 @@ export function VariablesPanel({
       {/* 还有未填字段：就地选择怎么处理（选择记进偏好，不记任何值） */}
       {unfilled.length > 0 && (
         <fieldset className="choice-group unfilled-choice">
-          <legend className="field-label">
-            还有 {unfilled.length} 个没填，复制时
-          </legend>
+          <legend className="field-label">还有 {unfilled.length} 个没填，复制时</legend>
           <label className="choice">
             <input
               type="radio"

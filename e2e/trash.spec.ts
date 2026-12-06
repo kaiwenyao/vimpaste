@@ -59,7 +59,9 @@ test.describe('回收站（本地路径）', () => {
 
     // 片段库标题行的入口显示条数；回收站里有刚删的条目与剩余天数
     await openTrash(page)
-    await expect(trashList(page).getByRole('button', { name: /^恢复「curl · get\.k3s\.io/ })).toBeVisible()
+    await expect(
+      trashList(page).getByRole('button', { name: /^恢复「curl · get\.k3s\.io/ }),
+    ).toBeVisible()
     await expect(trashList(page).getByText(/剩余 30 天/)).toBeVisible()
     await expect(page.getByText(/保留 30 天/)).toBeVisible()
     // 匿名版没有服务器：本地墓碑一律 pending，但界面上不该出现「未同步」
@@ -80,10 +82,14 @@ test.describe('回收站（本地路径）', () => {
     // 刷新（#/trash 直达）：仍在回收站页面，条目还在
     await page.reload()
     await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
-    await expect(trashList(page).getByRole('button', { name: /^恢复「curl · get\.k3s\.io/ })).toBeVisible()
+    await expect(
+      trashList(page).getByRole('button', { name: /^恢复「curl · get\.k3s\.io/ }),
+    ).toBeVisible()
 
     // 恢复 → 回收站清空
-    await trashList(page).getByRole('button', { name: /^恢复「curl · get\.k3s\.io/ }).click()
+    await trashList(page)
+      .getByRole('button', { name: /^恢复「curl · get\.k3s\.io/ })
+      .click()
     await expect(trashList(page).getByText('回收站是空的')).toBeVisible()
     history = await readHistory(page)
     expect(history[0].deletedAt).toBeFalsy()
@@ -104,7 +110,9 @@ test.describe('回收站（本地路径）', () => {
 
     await page.goForward()
     await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
-    await expect(trashList(page).getByRole('button', { name: /^恢复「curl · get\.k3s\.io/ })).toBeVisible()
+    await expect(
+      trashList(page).getByRole('button', { name: /^恢复「curl · get\.k3s\.io/ }),
+    ).toBeVisible()
   })
 
   test('保留期说明与列表同处一列，不被甩到页面最左；页面无横向溢出', async ({ page }) => {
@@ -131,7 +139,9 @@ test.describe('回收站（本地路径）', () => {
     await openTrash(page)
 
     // 单条彻底删除：先弹确认框（焦点在取消），存储不变
-    await trashList(page).getByRole('button', { name: /^彻底删除「curl · get\.k3s\.io/ }).click()
+    await trashList(page)
+      .getByRole('button', { name: /^彻底删除「curl · get\.k3s\.io/ })
+      .click()
     const purge = page.getByRole('dialog', { name: /^彻底删除「curl · get\.k3s\.io/ })
     await expect(purge).toContainText('这条内容会立即从这台设备上删除，无法恢复。')
     await expect(purge.getByRole('button', { name: '取消' })).toBeFocused()
@@ -141,7 +151,9 @@ test.describe('回收站（本地路径）', () => {
     await expect(purge).toBeHidden()
     expect(await readHistory(page)).toHaveLength(1)
     // 再来一次并确认：真的删了
-    await trashList(page).getByRole('button', { name: /^彻底删除「curl · get\.k3s\.io/ }).click()
+    await trashList(page)
+      .getByRole('button', { name: /^彻底删除「curl · get\.k3s\.io/ })
+      .click()
     await purge.getByRole('button', { name: /^确认彻底删除「curl · get\.k3s\.io/ }).click()
     await expect(trashList(page).getByText('回收站是空的')).toBeVisible()
     expect(await readHistory(page)).toHaveLength(0)

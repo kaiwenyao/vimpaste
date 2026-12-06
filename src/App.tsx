@@ -34,7 +34,7 @@ import { LANGUAGES } from './detection/language'
 import { collectFillFields, fillProgress, fillTemplate } from './detection/variables'
 import type { UnfilledStrategy } from './detection/variables'
 import { hasFilledPlaceholders, isOneOffFill, restorePlaceholders } from './detection/oneOffFill'
-import { hasSuspectedSecret } from './detection/secrets'
+import { hasNewSuspectedSecret } from './detection/secrets'
 import type { EditorApi } from './editor/createEditor'
 import { isEditorMode, normalizeFontSize } from './editor/editorMode'
 import type { EditorMode } from './editor/editorMode'
@@ -76,6 +76,7 @@ import type { ThemeId, ThemePreference } from './theme/themes'
 import { copyText } from './utils/clipboard'
 import { parseImportJson, planImport } from './utils/importSnippets'
 import { hasOpenDialog, hasOpenMenu, isTextEntry } from './utils/focus'
+import { isQuickAccessKey } from './utils/quickAccessKey'
 import { countWords, estimateTokens } from './utils/textStats'
 import {
   clearVarValues,
@@ -237,7 +238,7 @@ export default function App() {
   const [vimMode, setVimMode] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
-  /** 快速取用面板（Ctrl/Cmd+K） */
+  /** 快速取用面板（Cmd+K / Ctrl+K，Emacs 键位下 Windows / Linux 是 Alt+K） */
   const [quickOpen, setQuickOpen] = useState(false)
   /** 正在「填充并复制」的已保存片段（片段库与快速取用面板共用） */
   const [fillEntry, setFillEntry] = useState<Snippet | null>(null)
@@ -891,7 +892,8 @@ export default function App() {
       const saved =
         libraryRef.current.find((entry) => entry.id === activeEntryIdRef.current)?.content ?? null
       const filled = saved !== null && hasFilledPlaceholders(saved, current, kind)
-      const secret = hasSuspectedSecret(current)
+      // 只问新出现的：已保存版本里本来就有的那串，上次已经确认过
+      const secret = hasNewSuspectedSecret(current, saved)
       if (filled || secret) {
         setRiskRequest({
           after,
@@ -996,8 +998,8 @@ export default function App() {
   /**
    * 全局快捷键（capture 阶段，先于编辑器与浏览器默认行为）：
    * - `?` 打开帮助。焦点在正文或输入框里时不触发——那时 `?` 是内容；
-   * - Ctrl/Cmd+K 打开快速取用面板。Emacs 模式下 Ctrl-k 属于 CodeMirror 的「删除到行尾」，
-   *   所以那里改用 Ctrl/Cmd+Shift+K。
+   * - 打开快速取用面板：macOS 是 Cmd+K，Windows / Linux 是 Ctrl+K（Emacs 键位下是 Alt+K），
+   *   都挑的是不和编辑器抢键的组合（见 utils/quickAccessKey.ts）。
    * 已经开着对话框时一律不抢：面板不与对话框叠放。
    */
   useEffect(() => {
@@ -1012,9 +1014,7 @@ export default function App() {
         setHelpOpen(true)
         return
       }
-      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k') return
-      const wantsShift = editorMode === 'emacs'
-      if (e.altKey || e.shiftKey !== wantsShift) return
+      if (!isQuickAccessKey(e, editorMode)) return
       if (hasOpenDialog() || hasOpenMenu()) return
       e.preventDefault()
       e.stopPropagation()
@@ -1306,7 +1306,6 @@ export default function App() {
   }, [pendingNav])
 
   /** 清空编辑器是显式的「开始新片段」：两步确认后解除与当前片段的关联 */
-  const requestClear = useCallback(() => setClearConfirm(true), [])
   const confirmClear = useCallback(() => {
     setClearConfirm(false)
     editorRef.current?.setDoc('')
@@ -1318,6 +1317,11 @@ export default function App() {
     pendingFocusRef.current = true
     showNotice({ text: '已清空编辑器', kind: 'info' })
   }, [resetNewMeta, showNotice])
+  // 编辑器本来就是空的：没有会丢的内容，直接开始新片段，不弹一个空洞的确认框
+  const requestClear = useCallback(() => {
+    if (content === '') confirmClear()
+    else setClearConfirm(true)
+  }, [content, confirmClear])
 
   /** 正文被清空后的「改为新建片段」：解除与已保存片段的关联，编辑器从此是新片段 */
   const detachEntry = useCallback(() => {
@@ -1522,6 +1526,7 @@ export default function App() {
       parsed.entries,
       storeRef.current.maxEntries,
       parsed.invalid,
+      storeRef.current.evictsToTrash,
     )
     setImportState({ status: 'ready', fileName: file.name, plan })
   }, [])
@@ -1553,9 +1558,11 @@ export default function App() {
       text: `已导入 ${result.added.length} 条`,
       kind: 'ok',
       note:
-        result.evicted.length > 0
-          ? `${result.evicted.length} 条最久未更新的内容移入回收站`
-          : undefined,
+        result.evicted.length === 0
+          ? undefined
+          : storeRef.current.evictsToTrash
+            ? `${result.evicted.length} 条最久未更新的内容移入回收站`
+            : `${result.evicted.length} 条最久未更新的内容移出了本机缓存`,
     })
   }, [importState, showNotice])
 
@@ -1926,8 +1933,7 @@ export default function App() {
   })()
 
   // 已保存时可见文字仍是「保存」并禁用：状态由上下文栏说，按钮不再用文案表达状态
-  const saveLabel =
-    saveState === 'saved' ? '保存' : editingExisting ? '保存修改' : '保存到片段库'
+  const saveLabel = saveState === 'saved' ? '保存' : editingExisting ? '保存修改' : '保存到片段库'
   const saveActionName = editingExisting ? `保存修改到「${activeEntry.title}」` : '保存到片段库'
   // 无障碍名称与可见文案同源；已保存态说明「已入库」，超限态说明「存不了」
   const saveAccessibleName =
@@ -2176,85 +2182,86 @@ export default function App() {
               <>
                 {oneOffFill && (
                   <button
-                      type="button"
-                      className="btn ghost"
-                      onClick={discardOneOff}
-                      title="把正文换回已保存的版本"
-                    >
+                    type="button"
+                    className="btn ghost"
+                    onClick={discardOneOff}
+                    title="把正文换回已保存的版本"
+                  >
                     放弃修改
                   </button>
                 )}
                 <span className="save-anchor">
+                  <button
+                    type="button"
+                    className={`btn save-btn ${oneOffFill ? 'ghost' : 'outline'}`}
+                    disabled={!canSave}
+                    onClick={handleSave}
+                    aria-label={saveAccessibleName}
+                    title={saveTip}
+                  >
+                    <IconSave size={15} />
+                    <span aria-hidden="true">{saveLabel}</span>
+                  </button>
+                  {saveRequest !== null && (
+                    <SaveNamePopover
+                      suggestedTitle={saveRequest.suggested}
+                      initialTitle={saveRequest.initial}
+                      loggedIn={loggedIn}
+                      localOnly={saveLocalOnly}
+                      onLocalOnlyChange={setSaveLocalOnly}
+                      evictionNote={evictionNote}
+                      blocked={evictionPreview.kind === 'blocked'}
+                      willEvict={evictionPreview.kind === 'evict'}
+                      evictsToTrash={evictToTrash}
+                      onSave={confirmSaveRequest}
+                      onCancel={closeSaveRequest}
+                      placement="below"
+                    />
+                  )}
+                </span>
+                {promptFillPrimary ? (
+                  <>
+                    {/* Prompt 的主任务是「填充并复制」；复制原模板降为次要按钮 */}
                     <button
                       type="button"
-                      className={`btn save-btn ${oneOffFill ? 'ghost' : 'outline'}`}
-                      disabled={!canSave}
-                      onClick={handleSave}
-                      aria-label={saveAccessibleName}
-                      title={saveTip}
-                    >
-                      <IconSave size={15} />
-                      <span aria-hidden="true">{saveLabel}</span>
-                    </button>
-                    {saveRequest !== null && (
-                      <SaveNamePopover
-                        suggestedTitle={saveRequest.suggested}
-                        initialTitle={saveRequest.initial}
-                        loggedIn={loggedIn}
-                        localOnly={saveLocalOnly}
-                        onLocalOnlyChange={setSaveLocalOnly}
-                        evictionNote={evictionNote}
-                        blocked={evictionPreview.kind === 'blocked'}
-                        evictsToTrash={evictToTrash}
-                        onSave={confirmSaveRequest}
-                        onCancel={closeSaveRequest}
-                        placement="below"
-                      />
-                    )}
-                  </span>
-                  {promptFillPrimary ? (
-                    <>
-                      {/* Prompt 的主任务是「填充并复制」；复制原模板降为次要按钮 */}
-                      <button
-                        type="button"
-                        className="btn ghost"
-                        aria-label="复制原模板"
-                        title="复制带占位符的模板原文（不替换变量）"
-                        disabled={content.length === 0}
-                        onClick={() => void handleCopy()}
-                      >
-                        <IconCopy size={15} />
-                        <span aria-hidden="true">复制原模板</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn ${fillCopy.state === 'ok' ? 'success' : 'primary'}`}
-                        aria-label={`填充并复制（已填写 ${filledVars}/${fillFields.length}）`}
-                        title={
-                          unfilledFields.length === 0
-                            ? '替换变量后复制，原文不变'
-                            : '还有未填的变量：打开面板，可以只填一部分就复制'
-                        }
-                        onClick={handleFillPrimary}
-                      >
-                        <span aria-hidden="true">
-                          填充并复制 · {filledVars}/{fillFields.length}
-                        </span>
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className={`btn copy-btn ${copyTone}`}
+                      className="btn ghost"
+                      aria-label="复制原模板"
+                      title="复制带占位符的模板原文（不替换变量）"
                       disabled={content.length === 0}
                       onClick={() => void handleCopy()}
-                      aria-label="复制"
-                      title="复制全部内容（Ctrl/Cmd+Enter）"
                     >
-                      {copyFeedback === 'ok' ? <IconCheck size={15} /> : <IconCopy size={15} />}
-                      <span aria-hidden="true">{copyLabel}</span>
+                      <IconCopy size={15} />
+                      <span aria-hidden="true">复制原模板</span>
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      className={`btn ${fillCopy.state === 'ok' ? 'success' : 'primary'}`}
+                      aria-label={`填充并复制（已填写 ${filledVars}/${fillFields.length}）`}
+                      title={
+                        unfilledFields.length === 0
+                          ? '替换变量后复制，原文不变'
+                          : '还有未填的变量：打开面板，可以只填一部分就复制'
+                      }
+                      onClick={handleFillPrimary}
+                    >
+                      <span aria-hidden="true">
+                        填充并复制 · {filledVars}/{fillFields.length}
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className={`btn copy-btn ${copyTone}`}
+                    disabled={content.length === 0}
+                    onClick={() => void handleCopy()}
+                    aria-label="复制"
+                    title="复制全部内容（Ctrl/Cmd+Enter）"
+                  >
+                    {copyFeedback === 'ok' ? <IconCheck size={15} /> : <IconCopy size={15} />}
+                    <span aria-hidden="true">{copyLabel}</span>
+                  </button>
+                )}
               </>
             ) : (
               <>
@@ -2441,6 +2448,7 @@ export default function App() {
                     onLocalOnlyChange={setSaveLocalOnly}
                     evictionNote={evictionNote}
                     blocked={evictionPreview.kind === 'blocked'}
+                    willEvict={evictionPreview.kind === 'evict'}
                     evictsToTrash={evictToTrash}
                     onSave={confirmSaveRequest}
                     onCancel={closeSaveRequest}
@@ -2614,12 +2622,13 @@ export default function App() {
           state={importState}
           maxEntries={store.maxEntries}
           retentionDays={trashRetentionDays}
+          evictsToTrash={store.evictsToTrash}
           onConfirm={confirmImport}
           onClose={() => setImportState(null)}
         />
       )}
 
-      {/* 快速取用：任何位置（含编辑器内）按 Ctrl/Cmd+K 都能搜一条片段复制走 */}
+      {/* 快速取用：任何位置（含编辑器内）按快捷键都能搜一条片段复制走 */}
       <QuickAccess
         open={quickOpen}
         onClose={() => setQuickOpen(false)}

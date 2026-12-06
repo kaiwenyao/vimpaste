@@ -90,8 +90,19 @@ function firstPipeShell(text: string): string | null {
   return program !== null && SHELLS.has(program) ? program : null
 }
 
+/** 脚本开头的样板行：shebang 与 `set -euo pipefail` 一类，不是这段命令要做的事 */
+const PREAMBLE_RE = /^\s*(?:#!.*|set\s+[-+].*)?$/
+
+function stripPreamble(content: string): string {
+  const lines = content.split('\n')
+  let i = 0
+  while (i < lines.length && PREAMBLE_RE.test(lines[i])) i += 1
+  return lines.slice(i).join('\n')
+}
+
 function commandTitle(content: string): string {
-  const flat = flatten(content)
+  const body = stripPreamble(content)
+  const flat = flatten(body)
   if (flat === '') return ''
   // 只看第一条命令（遇到 `|`、`&&`、`;`、重定向就停）
   const head = flat.split(/\|\||&&|[|;&<>()]/)[0] ?? ''
@@ -100,6 +111,8 @@ function commandTitle(content: string): string {
   const parts = [program, ...subcommandsOf(head)]
   const host = firstUrlHost(flat)
   const shell = firstPipeShell(flat)
+  // 只认出一个程序名（`export`、`cd`、`ssh`…）没有信息量：退回第一行，读得出在做什么
+  if (parts.length === 1 && host === null && shell === null) return deriveTitle(body)
   return `${parts.join(' ')}${host ? ` · ${host}` : ''}${shell ? ` | ${shell}` : ''}`
 }
 

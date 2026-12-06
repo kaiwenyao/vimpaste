@@ -50,9 +50,7 @@ export type ImportResult =
  * - blocked：满了，但没有任何可清退的条目（匿名本地路径下全部条目都已置顶）——这次存不进去。
  */
 export type EvictionPreview =
-  | { kind: 'room' }
-  | { kind: 'evict'; entry: Snippet }
-  | { kind: 'blocked' }
+  { kind: 'room' } | { kind: 'evict'; entry: Snippet } | { kind: 'blocked' }
 
 /** 写盘失败时抛给调用方的错误（文案面向用户） */
 export const STORAGE_WRITE_MESSAGE = '本机存储空间不足，改动没有写入'
@@ -200,9 +198,8 @@ export class LocalSnippetStore implements SnippetStore {
     }
     const evicted = this.evictedSince(before)
     this.hooks.onUpsert?.(stored)
-    for (const entry of evicted) {
-      if (!entry.localOnly) this.hooks.onRemove?.(entry.id)
-    }
+    // 容量清退只是腾出本机的位置，绝不触发 onRemove：登录版里 onRemove 会入队服务端删除，
+    // 本机缓存满了不等于用户删了它（匿名版没有钩子，被清退的条目已在本机回收站里）
     this.emit()
     return { ok: true, snippet: stored, evicted }
   }
@@ -228,9 +225,7 @@ export class LocalSnippetStore implements SnippetStore {
     for (const entry of added) {
       if (!entry.localOnly) this.hooks.onUpsert?.(entry)
     }
-    for (const entry of evicted) {
-      if (!entry.localOnly) this.hooks.onRemove?.(entry.id)
-    }
+    // 同 upsert：容量清退不入队服务端删除
     this.emit()
     return { ok: true, added, evicted }
   }

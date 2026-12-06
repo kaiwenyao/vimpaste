@@ -4,11 +4,7 @@ import { EditorView, lineNumbers } from '@codemirror/view'
 import type { LangId } from '../detection/language'
 import { loadCmLanguage } from '../editor/cmLanguage'
 import { markdownLite } from '../editor/markdownLite'
-import {
-  editorKindFacet,
-  placeholderField,
-  placeholderHighlight,
-} from '../editor/placeholderField'
+import { editorKindFacet, placeholderField, placeholderHighlight } from '../editor/placeholderField'
 import { vimpasteSyntax, vimpasteTheme } from '../editor/theme'
 import type { SnippetKind } from '../storage/snippets'
 

@@ -229,7 +229,12 @@ describe('LocalSnippetStore（回收站：墓碑保留 30 天）', () => {
   })
 
   it('persist 后内存与磁盘一致：超出上限的条目进回收站，current() 里仍能看到它们', () => {
-    const storage = { key: 'vimpaste.cap.mem', maxEntries: 2, maxTrashEntries: 2, evictToTrash: true }
+    const storage = {
+      key: 'vimpaste.cap.mem',
+      maxEntries: 2,
+      maxTrashEntries: 2,
+      evictToTrash: true,
+    }
     const store = new LocalSnippetStore(storage)
     store.upsert(snippet({ id: 'a', updatedAt: 1 }))
     store.upsert(snippet({ id: 'b', updatedAt: 2 }))
@@ -349,7 +354,12 @@ describe('LocalSnippetStore（保存结果以实际落盘为准）', () => {
   })
 
   it('片段库已满：evictionPreview 指出将被挤掉的那一条；未满时为 room', () => {
-    const storage = { key: 'vimpaste.cap.preview', maxEntries: 2, maxTrashEntries: 2, evictToTrash: true }
+    const storage = {
+      key: 'vimpaste.cap.preview',
+      maxEntries: 2,
+      maxTrashEntries: 2,
+      evictToTrash: true,
+    }
     const store = new LocalSnippetStore(storage)
     expect(store.evictionPreview()).toEqual({ kind: 'room' })
 
@@ -365,7 +375,12 @@ describe('LocalSnippetStore（保存结果以实际落盘为准）', () => {
   })
 
   it('片段库已满时保存新条目：最久未更新的在用条目被移入回收站，结果里如实报告', () => {
-    const storage = { key: 'vimpaste.cap.evict', maxEntries: 2, maxTrashEntries: 2, evictToTrash: true }
+    const storage = {
+      key: 'vimpaste.cap.evict',
+      maxEntries: 2,
+      maxTrashEntries: 2,
+      evictToTrash: true,
+    }
     const store = new LocalSnippetStore(storage)
     store.upsert(snippet({ id: 'older', title: '最早的', content: 'a', updatedAt: 1 }))
     store.upsert(snippet({ id: 'newer', content: 'b', updatedAt: 2 }))
@@ -387,7 +402,12 @@ describe('LocalSnippetStore（保存结果以实际落盘为准）', () => {
   })
 
   it('置顶条目不参与清退：全部置顶时保存被拒绝（full），库里一条都不少', () => {
-    const storage = { key: 'vimpaste.cap.pinned', maxEntries: 2, maxTrashEntries: 2, evictToTrash: true }
+    const storage = {
+      key: 'vimpaste.cap.pinned',
+      maxEntries: 2,
+      maxTrashEntries: 2,
+      evictToTrash: true,
+    }
     const store = new LocalSnippetStore(storage)
     store.upsert(snippet({ id: 'p1', content: 'a', updatedAt: 1, pinned: true }))
     store.upsert(snippet({ id: 'p2', content: 'b', updatedAt: 2, pinned: true }))
@@ -408,7 +428,12 @@ describe('LocalSnippetStore（保存结果以实际落盘为准）', () => {
   })
 
   it('片段库已满但有未置顶条目时，置顶的那条不会被清退', () => {
-    const storage = { key: 'vimpaste.cap.pinned2', maxEntries: 2, maxTrashEntries: 2, evictToTrash: true }
+    const storage = {
+      key: 'vimpaste.cap.pinned2',
+      maxEntries: 2,
+      maxTrashEntries: 2,
+      evictToTrash: true,
+    }
     const store = new LocalSnippetStore(storage)
     store.upsert(snippet({ id: 'pinned-old', content: 'a', updatedAt: 1, pinned: true }))
     store.upsert(snippet({ id: 'plain', content: 'b', updatedAt: 2 }))
@@ -426,7 +451,12 @@ describe('LocalSnippetStore（保存结果以实际落盘为准）', () => {
   })
 
   it('更新已有条目不触发清退（即使在用条目已满）', () => {
-    const storage = { key: 'vimpaste.cap.update', maxEntries: 2, maxTrashEntries: 2, evictToTrash: true }
+    const storage = {
+      key: 'vimpaste.cap.update',
+      maxEntries: 2,
+      maxTrashEntries: 2,
+      evictToTrash: true,
+    }
     const store = new LocalSnippetStore(storage)
     store.upsert(snippet({ id: 'a', content: 'a', updatedAt: 1 }))
     store.upsert(snippet({ id: 'b', content: 'b', updatedAt: 2 }))
@@ -491,7 +521,9 @@ describe('匿名本地路径的清退（置顶豁免 + 移入回收站）', () =
 
   it('被清退的条目进回收站（写墓碑、内容一字不少），腾出位置后可以恢复', () => {
     const store = new LocalSnippetStore(storage)
-    store.upsert(snippet({ id: 'pinned', title: '置顶的', content: 'keep-me', updatedAt: 1, pinned: true }))
+    store.upsert(
+      snippet({ id: 'pinned', title: '置顶的', content: 'keep-me', updatedAt: 1, pinned: true }),
+    )
     store.upsert(snippet({ id: 'oldest', title: '最早的', content: 'evict-me', updatedAt: 2 }))
 
     const result = store.upsert(snippet({ id: 'fresh', content: 'new', updatedAt: 3 }))
@@ -532,7 +564,12 @@ describe('匿名本地路径的清退（置顶豁免 + 移入回收站）', () =
     const result = store.upsert(snippet({ id: 'fresh', content: 'c', updatedAt: 3 }))
     expect(result).toEqual({ ok: false, reason: 'full' })
     // 一条都没动：新条目没落盘，置顶的两条也没进回收站
-    expect(store.current().map((s) => s.id).sort()).toEqual(['p1', 'p2'])
+    expect(
+      store
+        .current()
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(['p1', 'p2'])
     expect(store.trashEntries()).toHaveLength(0)
     expect(localStorage.getItem(storage.key)).toBe(diskBefore)
   })
@@ -569,7 +606,12 @@ describe('登录版缓存的清退行为保持不变（云端缓存是服务端�
     const result = store.upsert(snippet({ id: 'fresh', content: 'c', updatedAt: 3 }))
     expect(result.ok && result.evicted.map((s) => s.id)).toEqual(['pinned-old'])
     // 被挤掉的那条彻底消失：既不在在用列表里，也不在回收站里
-    expect(store.current().map((s) => s.id).sort()).toEqual(['fresh', 'newer'])
+    expect(
+      store
+        .current()
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(['fresh', 'newer'])
     expect(store.trashEntries()).toHaveLength(0)
     expect(JSON.parse(localStorage.getItem(storage.key) ?? '[]')).toHaveLength(2)
   })
@@ -582,5 +624,26 @@ describe('登录版缓存的清退行为保持不变（云端缓存是服务端�
 
     const result = store.upsert(snippet({ id: 'fresh', content: 'c', updatedAt: 3 }))
     expect(result.ok).toBe(true)
+  })
+
+  it('缓存满了被挤掉的条目不触发 onRemove：本机腾位置不等于用户删了它（不入队服务端删除）', () => {
+    const onRemove = vi.fn()
+    const onUpsert = vi.fn()
+    const store = new LocalSnippetStore(storage, { onUpsert, onRemove })
+    store.upsert(snippet({ id: 'old', content: 'a', updatedAt: 1 }))
+    store.upsert(snippet({ id: 'mid', content: 'b', updatedAt: 2 }))
+
+    const result = store.upsert(snippet({ id: 'fresh', content: 'c', updatedAt: 3 }))
+    expect(result.ok && result.evicted.map((s) => s.id)).toEqual(['old'])
+    expect(onRemove).not.toHaveBeenCalled()
+
+    // 批量导入同理：只上行新增的条目，被挤出缓存的条目不入队删除
+    const imported = store.importMany([
+      snippet({ id: 'i1', content: 'd', updatedAt: 4 }),
+      snippet({ id: 'i2', content: 'e', updatedAt: 5 }),
+    ])
+    expect(imported.ok && imported.evicted.map((s) => s.id).sort()).toEqual(['fresh', 'mid'])
+    expect(onRemove).not.toHaveBeenCalled()
+    expect(onUpsert).toHaveBeenCalledWith(expect.objectContaining({ id: 'i2' }))
   })
 })

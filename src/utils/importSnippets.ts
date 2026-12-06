@@ -121,11 +121,11 @@ export interface ImportPlan {
   duplicates: number
   /** 格式不对被跳过的条数 */
   invalid: number
-  /** 超出在用上限、需要移入回收站的条数 */
+  /** 超出在用上限、需要清退的条数（匿名版移入回收站；登录版移出本机缓存） */
   overflow: number
   /** 其中属于「这次导入的条目」的条数：它们的时间戳最旧，导入后会直接进回收站 */
   importedEvicted: number
-  /** 将被移入回收站的条目标题（最多列几条，界面自己截断） */
+  /** 将被清退的条目标题（最多列几条，界面自己截断） */
   evictedTitles: string[]
   /** 置顶条目本身就已超出上限：一条也清退不掉，无法导入 */
   blocked: boolean
@@ -142,6 +142,8 @@ export function planImport(
   incoming: readonly Snippet[],
   maxEntries: number,
   invalid = 0,
+  /** 与 store.evictsToTrash 一致：false 是登录版缓存规则（按时间截断、置顶不例外、不进回收站） */
+  evictToTrash = true,
 ): ImportPlan {
   const knownIds = new Set(existing.map((s) => s.id))
   const knownContents = new Set(existing.map((s) => s.content))
@@ -159,7 +161,9 @@ export function planImport(
   }
 
   const active = [...existing.filter((s) => s.deletedAt == null), ...added]
-  const { keep, evict } = planCapacity(active, maxEntries)
+  const { keep, evict } = evictToTrash
+    ? planCapacity(active, maxEntries)
+    : truncateByAge(active, maxEntries)
   const pinnedCount = active.filter((s) => s.pinned === true).length
   const evictedIds = new Set(evict.map((s) => s.id))
 
@@ -175,4 +179,13 @@ export function planImport(
     blocked: keep.length > maxEntries,
     pinnedCount,
   }
+}
+
+/** 登录版缓存的容量规则：按 updatedAt 从新到旧留满上限，其余移出本机缓存（置顶不例外） */
+function truncateByAge(
+  active: readonly Snippet[],
+  maxEntries: number,
+): { keep: Snippet[]; evict: Snippet[] } {
+  const sorted = [...active].sort((a, b) => b.updatedAt - a.updatedAt)
+  return { keep: sorted.slice(0, maxEntries), evict: sorted.slice(maxEntries) }
 }

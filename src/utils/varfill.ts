@@ -57,7 +57,9 @@ function legacyKey(key: string): string {
 export function lastVarValues(snippetId: string, names: string[]): Record<string, string> {
   const memory = loadMemory()
   const saved = memory[snippetId] ?? {}
-  return Object.fromEntries(names.map((name) => [name, saved[name] ?? saved[legacyKey(name)] ?? '']))
+  return Object.fromEntries(
+    names.map((name) => [name, saved[name] ?? saved[legacyKey(name)] ?? '']),
+  )
 }
 
 /** 上次值回填后仍有变量为空 → 表单不算完成 */
