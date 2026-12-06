@@ -24,6 +24,24 @@ function systemPrefersLight(prefersLight: boolean) {
   })
 }
 
+/** 触屏设备（pointer: coarse）：setup.ts 的默认桩只命中桌面宽度查询 */
+function touchDevice(coarse: boolean) {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: coarse && query.includes('pointer: coarse'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  })
+}
+
 beforeEach(() => {
   localStorage.clear()
 })
@@ -62,6 +80,31 @@ describe('prefs（非敏感偏好）', () => {
     // 已经选过主题的用户：偏好原样保留
     savePrefs({ ...DEFAULT_PREFS, theme: 'contrast' })
     expect(loadPrefs().theme).toBe('contrast')
+  })
+
+  it('新用户首开的键位按设备选：触屏（pointer: coarse）默认普通编辑器，桌面默认 Vim', () => {
+    // 触屏：没有存过 editorMode → 普通编辑器（Normal 模式在触屏上基本用不上）
+    touchDevice(true)
+    expect(loadPrefs().editorMode).toBe('standard')
+    // 桌面：仍是 Vim
+    touchDevice(false)
+    expect(loadPrefs().editorMode).toBe('vim')
+
+    // 偏好里没有 editorMode 的老数据：同样按设备决定
+    touchDevice(true)
+    localStorage.setItem(KEY, JSON.stringify({ fontSize: 16 }))
+    expect(loadPrefs().editorMode).toBe('standard')
+  })
+
+  it('已保存的键位偏好不被设备覆盖', () => {
+    touchDevice(true)
+    localStorage.setItem(KEY, JSON.stringify({ editorMode: 'vim' }))
+    expect(loadPrefs().editorMode).toBe('vim')
+    localStorage.setItem(KEY, JSON.stringify({ editorMode: 'emacs' }))
+    expect(loadPrefs().editorMode).toBe('emacs')
+    // 旧版 vimEnabled=true 明确选过 Vim：触屏也不改
+    localStorage.setItem(KEY, JSON.stringify({ vimEnabled: true }))
+    expect(loadPrefs().editorMode).toBe('vim')
   })
 
   it('保存后读取一致', () => {

@@ -25,6 +25,7 @@ import { expect, type Locator, type Page } from '@playwright/test'
 /**
  * 保存按钮的无障碍名称随去向变化：新片段 =「保存到片段库」，编辑中 =「保存修改到「<标题>」」，
  * 已保存 = 「当前内容已保存到片段库」。用它定位「这次保存会发生什么」的那个按钮。
+ * 已保存时可见文字仍是「保存」并禁用：状态只在上下文栏显示一次。
  */
 export const SAVE_BTN = /^保存(到片段库|修改)/
 export const SAVED_BTN = /当前内容已保存到片段库/
@@ -61,9 +62,14 @@ export function nav(page: Page): Locator {
   return page.getByRole('navigation', { name: '全局导航' })
 }
 
-/** 上下文栏（窄屏为上下文行）：当前片段与它的保存状态 */
+/** 上下文栏（窄屏为上下文行）：当前片段与它的保存状态——「存没存」只在这里显示一次 */
 export function contextBar(page: Page): Locator {
   return page.locator('.context-bar')
+}
+
+/** 状态栏：只有模式、光标、计数与隐私徽标，不再重复保存状态 */
+export function statusBar(page: Page): Locator {
+  return page.locator('.statusbar')
 }
 
 export function saveButton(page: Page): Locator {
@@ -108,7 +114,7 @@ export async function saveViaToolbar(page: Page): Promise<void> {
   await expect(page.getByRole('status')).toHaveText(SAVE_TOAST)
 }
 
-/** 打开设置：桌面在导航上，窄屏在「更多」菜单里 */
+/** 打开设置：桌面在导航上，窄屏在「更多」（☰）菜单里 */
 export async function openSettings(page: Page): Promise<Locator> {
   if (isNarrow(page)) {
     await nav(page).getByRole('button', { name: '更多', exact: true }).click()
@@ -126,7 +132,7 @@ export async function closeSettings(page: Page): Promise<void> {
   await expect(page.getByRole('dialog', { name: '设置' })).toBeHidden()
 }
 
-/** 「新建命令 / 新建 Prompt」：编辑器与片段库共用的入口 */
+/** 「新建命令 / 新建 Prompt」：全局导航上的入口（片段库页头不再重复一个） */
 export async function startNew(page: Page, kind: '命令' | 'Prompt'): Promise<void> {
   const label = kind === 'Prompt' ? '新建 Prompt' : '新建命令'
   if (isNarrow(page)) await nav(page).getByRole('button', { name: '更多', exact: true }).click()
@@ -137,14 +143,11 @@ export async function startNew(page: Page, kind: '命令' | 'Prompt'): Promise<v
   await expect(contextBar(page)).toContainText(label)
 }
 
-/** 清空编辑器（显式的「开始新片段」）：空内容时入口不可用，直接返回 */
+/** 清空编辑器（显式的「开始新片段」）：桌面在全局「新建 ▾」菜单里，窄屏在编辑器「⋯」里 */
 export async function clearEditor(page: Page): Promise<void> {
-  const trigger = isNarrow(page)
-    ? editorMenuTrigger(page)
-    : page.getByRole('button', { name: '清空编辑器', exact: true })
-  if (!(await trigger.isEnabled())) return
-  await trigger.click()
-  if (isNarrow(page)) await page.getByRole('menuitem', { name: '清空编辑器' }).click()
+  if (isNarrow(page)) await editorMenuTrigger(page).click()
+  else await nav(page).getByRole('button', { name: '新建', exact: true }).click()
+  await page.getByRole('menuitem', { name: '清空编辑器' }).click()
   const dialog = page.getByRole('dialog', { name: '清空编辑器？' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: '确认清空全部内容' }).click()

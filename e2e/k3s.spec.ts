@@ -7,6 +7,7 @@ import {
   getDoc,
   getSelection,
   isNarrow,
+  nav,
   openSettings,
   placeholderNav,
   setDoc,
@@ -259,11 +260,12 @@ test.describe('Vim 偏好与清空', () => {
 
     // 清空确认流程：打开确认框时内容还在，确认后才清空
     await setDoc(page, K3S)
-    const trigger = isNarrow(page)
-      ? page.getByRole('button', { name: '更多操作', exact: true })
-      : page.getByRole('button', { name: '清空编辑器' })
-    await trigger.click()
-    if (isNarrow(page)) await page.getByRole('menuitem', { name: '清空编辑器' }).click()
+    if (isNarrow(page)) {
+      await page.getByRole('button', { name: '更多操作', exact: true }).click()
+    } else {
+      await nav(page).getByRole('button', { name: '新建', exact: true }).click()
+    }
+    await page.getByRole('menuitem', { name: '清空编辑器' }).click()
     const dialog = page.getByRole('dialog', { name: '清空编辑器？' })
     await expect(dialog).toBeVisible()
     expect(await getDoc(page)).toBe(K3S)

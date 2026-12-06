@@ -1,5 +1,22 @@
 import { defineConfig, devices } from '@playwright/test'
 
+/**
+ * 触屏新用户首开默认「普通编辑器」（见 src/storage/prefs.ts）。
+ * 移动端的两套用例仍然跑 Vim 流程，所以按「已经存过 Vim 偏好的老用户」启动；
+ * 「触屏新用户」的首开行为由 e2e/first-run.spec.ts 用空 storageState 单独覆盖。
+ */
+const vimPrefs = (origin: string) => ({
+  cookies: [],
+  origins: [
+    {
+      origin,
+      localStorage: [
+        { name: 'vimpaste.prefs.v1', value: JSON.stringify({ editorMode: 'vim' }) },
+      ],
+    },
+  ],
+})
+
 export default defineConfig({
   testDir: 'e2e',
   timeout: 45_000,
@@ -38,7 +55,7 @@ export default defineConfig({
     {
       name: 'mobile',
       testIgnore: /cloud\.spec\.ts/,
-      use: { ...devices['Pixel 7'] },
+      use: { ...devices['Pixel 7'], storageState: vimPrefs('http://localhost:4173') },
     },
     {
       name: 'cloud-desktop',
@@ -52,7 +69,11 @@ export default defineConfig({
     {
       name: 'cloud-mobile',
       testMatch: /cloud\.spec\.ts/,
-      use: { ...devices['Pixel 7'], baseURL: 'http://localhost:4174/' },
+      use: {
+        ...devices['Pixel 7'],
+        baseURL: 'http://localhost:4174/',
+        storageState: vimPrefs('http://localhost:4174'),
+      },
     },
   ],
 })

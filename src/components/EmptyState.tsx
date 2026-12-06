@@ -4,6 +4,10 @@ export interface EmptyStateProps {
   isPrompt: boolean
   /** Vim 键位才提示 ]v / [v；普通与 Emacs 键位改成按钮说法 */
   vimKeybindings: boolean
+  /** 编辑器为空且停在 Vim Normal 模式：首行说明键位，并给出「切换到普通编辑器」 */
+  vimNormal?: boolean
+  /** 一键切到普通编辑器键位，并把焦点放回正文 */
+  onSwitchToStandard?: () => void
   /** 首次提示是否已被关闭（偏好）；关闭后只剩一句引导 */
   hintDismissed: boolean
   onDismissHint: () => void
@@ -25,6 +29,8 @@ export interface EmptyStateProps {
 export function EmptyState({
   isPrompt,
   vimKeybindings,
+  vimNormal = false,
+  onSwitchToStandard,
   hintDismissed,
   onDismissHint,
   onPaste,
@@ -38,6 +44,18 @@ export function EmptyState({
   return (
     <div className="editor-empty">
       <div className="editor-empty-card">
+        {vimNormal && (
+          <p className="empty-vim">
+            <span>
+              Vim 键位 · 按 <kbd>i</kbd> 开始输入，或按 <kbd>p</kbd> 粘贴
+            </span>
+            {onSwitchToStandard && (
+              <button type="button" className="link-btn" onClick={onSwitchToStandard}>
+                切换到普通编辑器
+              </button>
+            )}
+          </p>
+        )}
         <h2 className="empty-title">
           {cleared ? '正文已清空' : isPrompt ? '输入 Prompt' : '粘贴或输入命令'}
         </h2>
@@ -95,6 +113,9 @@ export function EmptyState({
                 {isPrompt ? '新建命令' : '新建 Prompt'}
               </button>
             </div>
+            <p className="empty-paste-tip">
+              也可以直接按 <kbd>Ctrl/Cmd+V</kbd> 粘贴
+            </p>
           </>
         )}
 

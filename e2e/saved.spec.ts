@@ -11,6 +11,7 @@ import {
   getDoc,
   isNarrow,
   languageSelect,
+  nav,
   openDetail,
   openEditorView,
   openLibrary,
@@ -24,6 +25,7 @@ import {
   savedButton,
   setDoc,
   startNew,
+  statusBar,
 } from './helpers'
 
 const ITEM = /^curl -sfL https/
@@ -47,13 +49,14 @@ test.describe('手动保存与片段库', () => {
     // 没有任何自动保存：编辑内容不落盘
     await page.waitForTimeout(1500)
     expect(await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)).toBeNull()
-    // 状态：上下文栏「未保存」，状态栏说明这条草稿还没有入库
-    await expect(page.locator('.statusbar')).toContainText('本机草稿')
+    // 状态只在上下文栏显示一处：状态栏不再重复「本机草稿」
     await expect(contextBar(page)).toContainText('未保存')
+    await expect(statusBar(page)).not.toContainText('本机草稿')
 
     // 手动保存入库，状态转为已保存
     await saveViaToolbar(page)
-    await expect(page.locator('.statusbar')).toContainText('已保存')
+    await expect(contextBar(page)).toContainText('已保存')
+    await expect(statusBar(page)).not.toContainText('已保存')
     expect(await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)).toContain('YOUR_TOKEN')
 
     // 刷新：编辑器从空白开始，片段保留在库中
@@ -458,7 +461,7 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
     expect(history[0].content).toBe(K3S.replace('YOUR_TOKEN', 'MY_TOKEN'))
   })
 
-  test('保存按钮随去向改文案：新片段「保存到片段库」→ 编辑中「保存修改」→「已保存」', async ({
+  test('保存按钮随去向改文案：新片段「保存到片段库」→ 编辑中「保存修改」→ 已保存时仍是「保存」并禁用', async ({
     page,
   }) => {
     await page.goto('/')
@@ -471,8 +474,9 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
     await expect(newButton).toHaveAttribute('title', /Ctrl\/Cmd\+S/)
 
     await saveViaToolbar(page)
-    // 已保存：按钮禁用，名称说明已入库
+    // 已保存：按钮禁用，可见文字仍是「保存」，状态由上下文栏说
     await expect(savedButton(page)).toBeDisabled()
+    await expect(savedButton(page)).toHaveText('保存')
     await expect(contextBar(page)).toContainText('已保存')
 
     // 再改动内容：按钮变「保存修改」，名称带上条目标题
@@ -547,5 +551,80 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
       const restored = await page.locator('.cm-content').boundingBox()
       expect(Math.round(restored?.width ?? 0)).toBe(Math.round(before?.width ?? 0))
     }
+  })
+})
+
+test.describe('同一入口只留一处；空态不做无意义的展示', () => {
+  test('片段库页头不再有「新建」：新建统一走全局导航', async ({ page }) => {
+    await page.goto('/')
+    await setDoc(page, K3S)
+    await saveViaToolbar(page)
+    await openLibrary(page)
+
+    // 页头只留「回收站」与「⋯」；新建只在全局导航上
+    await expect(page.locator('.library-head').getByRole('button', { name: '新建' })).toHaveCount(0)
+    if (isNarrow(page)) {
+      // 窄屏的全局新建入口收在 ☰「更多」菜单里
+      await nav(page).getByRole('button', { name: '更多', exact: true }).click()
+      const menu = page.getByRole('menu', { name: '更多' })
+      await expect(menu.getByRole('menuitem', { name: '新建命令' })).toBeVisible()
+      await expect(menu.getByRole('menuitem', { name: '新建 Prompt' })).toBeVisible()
+      await page.keyboard.press('Escape')
+    } else {
+      await expect(nav(page).getByRole('button', { name: '新建', exact: true })).toBeVisible()
+    }
+  })
+
+  test('桌面「新建 ▾」菜单里，分隔线之后是「清空编辑器」，仍走确认框', async ({ page }) => {
+    test.skip(isNarrow(page), '窄屏的「清空编辑器」在编辑器上下文行的「⋯」里')
+    await page.goto('/')
+    await setDoc(page, K3S)
+
+    // 上下文栏不再有独立的「清空」按钮
+    await expect(contextBar(page).getByRole('button', { name: '清空编辑器' })).toHaveCount(0)
+
+    await nav(page).getByRole('button', { name: '新建', exact: true }).click()
+    const menu = page.getByRole('menu', { name: '新建' })
+    await expect(menu.getByRole('menuitem', { name: '新建命令' })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: '新建 Prompt' })).toBeVisible()
+    await expect(menu.getByRole('separator')).toHaveCount(1)
+    await menu.getByRole('menuitem', { name: '清空编辑器' }).click()
+
+    const dialog = page.getByRole('dialog', { name: '清空编辑器？' })
+    await expect(dialog).toBeVisible()
+    expect(await getDoc(page)).toBe(K3S)
+    await dialog.getByRole('button', { name: '确认清空全部内容' }).click()
+    await expect(dialog).toBeHidden()
+    expect(await getDoc(page)).toBe('')
+  })
+
+  test('空态：编辑条隐藏，主按钮是中性描边禁用态，卡片贴着正文并写明 Ctrl/Cmd+V', async ({
+    page,
+  }) => {
+    await page.goto('/')
+
+    // 正文为空：语言 / 自动识别 / 折行都没有意义（属性入口仍保留）
+    await expect(page.locator('.editor-strip').getByRole('combobox', { name: '语言' })).toHaveCount(0)
+    await expect(page.locator('.editor-strip').getByRole('checkbox', { name: '折行' })).toHaveCount(0)
+    // 主按钮退成中性描边，不再是半透明的青色块
+    const copy = copyButton(page)
+    await expect(copy).toBeDisabled()
+    await expect(copy).toHaveClass(/outline/)
+    await expect(copy).not.toHaveClass(/primary/)
+    // 卡片上移：贴着正文第一行
+    const card = page.locator('.editor-empty-card')
+    const editor = page.locator('.cm-content')
+    const cardBox = await card.boundingBox()
+    const editorBox = await editor.boundingBox()
+    expect(cardBox?.y ?? Infinity).toBeLessThan((editorBox?.y ?? 0) + 120)
+    await expect(page.getByText(/也可以直接按/)).toContainText('Ctrl/Cmd+V')
+
+    // 第一次输入之后编辑条出现
+    await setDoc(page, K3S)
+    if (!isNarrow(page)) {
+      await expect(page.locator('.editor-strip').getByRole('combobox', { name: '语言' })).toBeVisible()
+    }
+    await expect(copy).toBeEnabled()
+    await expect(copy).toHaveClass(/primary/)
   })
 })

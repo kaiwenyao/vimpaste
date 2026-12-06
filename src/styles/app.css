@@ -544,11 +544,20 @@
   align-items: center;
   height: 18px;
   padding: 0 8px;
+  border: 0;
   border-radius: 3px;
   background: var(--bg-control);
   color: var(--text-2);
+  font-family: inherit;
+  font-size: inherit;
   font-weight: var(--fw-strong);
   letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.mode-badge:hover {
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
 .mode-badge.mode-insert {
@@ -571,29 +580,6 @@
   letter-spacing: 0.08em;
 }
 
-.save-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--font-ui);
-  font-size: 11px;
-}
-
-.save-state-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.save-state.clean {
-  color: var(--success);
-}
-
-.save-state.dirty {
-  color: var(--text-2);
-}
-
 .privacy {
   display: inline-flex;
   align-items: center;
@@ -610,8 +596,9 @@
   z-index: 1;
   display: flex;
   justify-content: center;
+  /* 卡片贴着正文第一行：Vim 的块光标就在左上角，视线和输入点不分开 */
   align-items: flex-start;
-  padding: clamp(40px, 14vh, 140px) var(--space-4) var(--space-4);
+  padding: clamp(12px, 3vh, 32px) var(--space-4) var(--space-4);
   pointer-events: none;
 }
 
@@ -621,6 +608,39 @@
   align-items: center;
   max-width: 440px;
   text-align: center;
+}
+
+/* Vim Normal 下的首行说明：键位怎么用，以及一键换键位的出路 */
+.empty-vim {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-chrome);
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  pointer-events: auto;
+}
+
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  color: var(--accent-hover);
 }
 
 .empty-title {
@@ -659,6 +679,13 @@
   gap: var(--space-2);
   margin-top: var(--space-4);
   pointer-events: auto;
+}
+
+.empty-paste-tip {
+  margin: var(--space-3) 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
 }
 
 .empty-privacy {
@@ -838,9 +865,7 @@
   }
 
   .editor-strip,
-  .status-detail,
-  /* 窄屏的保存状态在上下文行里已经有了，状态栏只留模式、光标与隐私说明 */
-  .statusbar .save-state {
+  .status-detail {
     display: none;
   }
 

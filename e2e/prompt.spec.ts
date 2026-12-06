@@ -190,7 +190,7 @@ test.describe('Prompt 类型片段', () => {
   test('切回命令形态：长行不换行、语言识别恢复', async ({ page }) => {
     test.skip(
       (page.viewportSize()?.width ?? 0) < 1024,
-      '窄屏没有语言下拉：Prompt 的语言固定，入口在桌面的编辑条上',
+      '窄屏没有桌面编辑条：命令的语言入口在属性面板里',
     )
     await page.goto('/')
     await startNew(page, 'Prompt')
@@ -203,13 +203,13 @@ test.describe('Prompt 类型片段', () => {
 
     // 「新建命令」把编辑器切回命令形态（空编辑器不弹未保存确认）
     await startNew(page, '命令')
-    const langSelect = page.locator('.editor-strip').getByRole('combobox', { name: '语言' })
-    await expect(langSelect.locator('option')).toHaveCount(12)
     // 命令形态：识别生效（长串放在注释里，不改变识别结果），长行不换行
     await setDoc(
       page,
       `curl -sfL https://get.k3s.io | K3S_TOKEN='YOUR_TOKEN' sh -s - # ${'x'.repeat(300)}`,
     )
+    const langSelect = page.locator('.editor-strip').getByRole('combobox', { name: '语言' })
+    await expect(langSelect.locator('option')).toHaveCount(12)
     await expect(langSelect).toHaveValue('shell', { timeout: 5000 })
     await expect(page.locator('.cm-content')).not.toHaveClass(/cm-lineWrapping/)
 
