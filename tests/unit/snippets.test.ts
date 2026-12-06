@@ -97,29 +97,30 @@ describe('sanitizeSnippet（白名单清洗）', () => {
 })
 
 describe('本地存储（匿名路径沿用 vimpaste.history.v1）', () => {
-  it('超过 30 条：最旧的非置顶条目移入回收站（写墓碑），置顶的不参与', () => {
+  it('写入与读取一致：在用保留最新 30 条，被清退的进回收站而不是消失', () => {
     const list = Array.from({ length: 35 }, (_, i) => snippet({ id: `s${i}`, updatedAt: i }))
     saveSnippetsTo(LOCAL_SNIPPET_STORAGE, list)
     const loaded = loadSnippetsFrom(LOCAL_SNIPPET_STORAGE)
     const active = loaded.filter((s) => !isTrashed(s))
-    const trash = loaded.filter(isTrashed)
-
     expect(active).toHaveLength(MAX_LOCAL_SNIPPETS)
     expect(active[0].id).toBe('s34')
-    // 被挤出的 5 条没有消失：它们在回收站里，30 天内可恢复
-    expect(trash.map((s) => s.id).sort()).toEqual(['s0', 's1', 's2', 's3', 's4'])
-    expect(trash.every((s) => typeof s.deletedAt === 'number')).toBe(true)
+    // 超出上限的 5 条写进墓碑：清退只是腾位置，30 天内仍可找回
+    expect(
+      trashedSnippets(loaded)
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(['s0', 's1', 's2', 's3', 's4'])
     expect(JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) ?? '[]')).toHaveLength(35)
   })
 
-  it('全部置顶时不清退：宁可超过上限也不丢数据', () => {
-    const list = Array.from({ length: 35 }, (_, i) =>
+  it('置顶条目不参与清退：全部置顶时宁可超出上限，也不丢用户钉住的内容', () => {
+    const list = Array.from({ length: 5 }, (_, i) =>
       snippet({ id: `s${i}`, updatedAt: i, pinned: true }),
     )
-    saveSnippetsTo(LOCAL_SNIPPET_STORAGE, list)
-    const loaded = loadSnippetsFrom(LOCAL_SNIPPET_STORAGE)
-    expect(loaded.filter((s) => !isTrashed(s))).toHaveLength(35)
-    expect(loaded.filter(isTrashed)).toHaveLength(0)
+    saveSnippetsTo({ ...LOCAL_SNIPPET_STORAGE, maxEntries: 3 }, list)
+    const loaded = loadSnippetsFrom({ ...LOCAL_SNIPPET_STORAGE, maxEntries: 3 })
+    expect(loaded.filter((s) => !isTrashed(s))).toHaveLength(5)
+    expect(trashedSnippets(loaded)).toHaveLength(0)
   })
 
   it('evictionCandidateOf：满了才给候选，置顶不参与，全部置顶返回 null', () => {
@@ -224,15 +225,19 @@ describe('migrateV1ToV2（登录迁移，按用户分键，v1 键保留回滚窗
 })
 
 describe('云端缓存（vimpaste.snippets.v2.<userId>，500 条）', () => {
-  it('上限 500 条，条目可携带 kind/pinned/localOnly 等扩展字段', () => {
+  it('上限 500 条，条目可携带 kind/pinned/localOnly 等扩展字段；登录版缓存沿用旧截断规则', () => {
     const list = Array.from({ length: 501 }, (_, i) =>
       snippet({ id: `s${i}`, updatedAt: i, kind: 'prompt', pinned: i % 2 === 0 }),
     )
     saveSnippetsTo(CLOUD_CACHE_STORAGE, list)
     const loaded = loadSnippetsFrom(CLOUD_CACHE_STORAGE)
-    expect(loaded).toHaveLength(MAX_CACHED_SNIPPETS)
-    expect(loaded[0].kind).toBe('prompt')
-    expect(loaded[0].pinned).toBe(true)
+    const active = loaded.filter((s) => !isTrashed(s))
+    expect(active).toHaveLength(MAX_CACHED_SNIPPETS)
+    expect(active[0].kind).toBe('prompt')
+    expect(active[0].pinned).toBe(true)
+    // 登录版缓存是服务端镜像：按 updatedAt 截断，置顶也不例外，且被截掉的直接丢弃
+    expect(active.filter((s) => s.pinned)).toHaveLength(250)
+    expect(trashedSnippets(loaded)).toEqual([])
   })
 })
 
@@ -321,7 +326,7 @@ describe('回收站：墓碑保留 30 天（本地路径与 v1 键共用同一�
     expect(trashDaysLeft(now - 99 * DAY, now)).toBe(0)
   })
 
-  it('splitByTrash 分桶：各自截断、墓碑按删除时间倒序、dropSnippets 只删传入的 id', () => {
+  it('splitByTrash 分桶：在用与墓碑各自限额、超出在用上限的进回收站、dropSnippets 只删传入的 id', () => {
     const now = Date.now()
     const entries = [
       snippet({ id: 'a', updatedAt: now - 1 }),
@@ -332,6 +337,7 @@ describe('回收站：墓碑保留 30 天（本地路径与 v1 键共用同一�
     // 不带 evictToTrash 的配置（登录版缓存）：旧行为——直接截断丢弃
     const { active, trash } = splitByTrash(entries, { maxEntries: 1, maxTrashEntries: 1 }, now)
     expect(active.map((s) => s.id)).toEqual(['a'])
+    // 登录版缓存不看置顶、也不写墓碑：只保留最新的「new-delete」，b 被直接丢弃
     expect(trash.map((s) => s.id)).toEqual(['new-delete'])
     expect(dropSnippets(entries, ['a']).map((s) => s.id)).toEqual(['b', 'old-delete', 'new-delete'])
   })

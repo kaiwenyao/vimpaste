@@ -35,6 +35,8 @@ export type MenuEntry =
   | { type: 'separator' }
   /** 只读的信息块（账号邮箱、隐私说明）：不可聚焦，不参与方向键导航 */
   | { type: 'info'; content: ReactNode }
+  /** 菜单页脚：小字说明（如「仅本机 · 不上传」），不可聚焦，样式上也不像菜单项 */
+  | { type: 'footer'; content: ReactNode }
 
 export interface MenuProps {
   /** 触发按钮的无障碍名称，同时作为菜单的名称（如「更多操作：「curl 命令」」） */
@@ -50,6 +52,16 @@ export interface MenuProps {
   /** 浮层靠左还是靠右对齐触发按钮；默认右对齐（按钮通常在行尾） */
   align?: 'start' | 'end'
   disabled?: boolean
+  /**
+   * 受控打开状态（长按行打开菜单时用）：传了就由调用方决定开合，
+   * 不传则内部自管。不渲染触发按钮时必须配合 open / onOpenChange 使用。
+   */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  /** 不渲染触发按钮（窄屏行尾换成复制按钮，其余操作改长按） */
+  hideTrigger?: boolean
+  /** 触发按钮不渲染时用来定位浮层与归还焦点的锚点（长按的那一行） */
+  anchorRef?: React.RefObject<HTMLElement | null>
 }
 
 const estimateHeight = (count: number) => 40 + count * 36
@@ -63,18 +75,30 @@ export function Menu({
   menuLabel,
   align = 'end',
   disabled = false,
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
+  anchorRef,
 }: MenuProps) {
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const open = controlledOpen ?? uncontrolledOpen
+  const setOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const value = typeof next === 'function' ? next(open) : next
+    if (controlledOpen === undefined) setUncontrolledOpen(value)
+    onOpenChange?.(value)
+  }
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  /** 定位与归还焦点用的锚点：优先触发按钮，长按场景用传入的那一行 */
+  const anchor = () => triggerRef.current ?? anchorRef?.current ?? null
 
   useLayoutEffect(() => {
     if (!open) return
-    const trigger = triggerRef.current
+    const triggerEl = anchor()
     const menu = menuRef.current
-    if (!trigger || !menu) return
-    const rect = trigger.getBoundingClientRect()
+    if (!triggerEl || !menu) return
+    const rect = triggerEl.getBoundingClientRect()
     const width = menu.offsetWidth || 220
     const height = menu.offsetHeight || estimateHeight(entries.length)
     const left =
@@ -85,6 +109,7 @@ export function Menu({
     // 贴近视口底部时向上翻，浮层不会被窗口切掉
     const top = below + height > window.innerHeight - 8 ? Math.max(8, rect.top - height - 6) : below
     setPos({ top, left })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, entries.length, align])
 
   // 打开时把焦点送进菜单。浮层定位前是 visibility:hidden（不可聚焦），
@@ -99,7 +124,7 @@ export function Menu({
     if (!open) return
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node
-      if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      if (menuRef.current?.contains(target) || anchor()?.contains(target)) return
       setOpen(false)
     }
     const close = () => setOpen(false)
@@ -116,6 +141,7 @@ export function Menu({
       window.removeEventListener('resize', close)
       window.removeEventListener('scroll', onScroll, true)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
   const items = () =>
@@ -123,12 +149,12 @@ export function Menu({
 
   const close = (refocusTrigger: boolean) => {
     setOpen(false)
-    if (refocusTrigger) triggerRef.current?.focus()
+    if (refocusTrigger) anchor()?.focus()
   }
 
   /** 关闭并把焦点移到菜单之外：Tab 去下一个停靠点，Shift+Tab 去上一个（也就是触发按钮） */
   const tabOut = (backwards: boolean) => {
-    const trigger = triggerRef.current
+    const trigger = anchor()
     setOpen(false)
     const stops = getTabStops(document.body).filter((el) => !menuRef.current?.contains(el))
     const index = trigger ? stops.indexOf(trigger) : -1
@@ -143,25 +169,27 @@ export function Menu({
 
   return (
     <span className="menu-wrap">
-      <button
-        ref={triggerRef}
-        type="button"
-        className={triggerClassName}
-        aria-label={label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title={triggerTitle}
-        disabled={disabled}
-        onClick={() => setOpen((prev) => !prev)}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' || (e.key === 'ArrowUp' && !open)) {
-            e.preventDefault()
-            setOpen(true)
-          }
-        }}
-      >
-        {trigger ?? <IconMore size={16} />}
-      </button>
+      {!hideTrigger && (
+        <button
+          ref={triggerRef}
+          type="button"
+          className={triggerClassName}
+          aria-label={label}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          title={triggerTitle}
+          disabled={disabled}
+          onClick={() => setOpen((prev) => !prev)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || (e.key === 'ArrowUp' && !open)) {
+              e.preventDefault()
+              setOpen(true)
+            }
+          }}
+        >
+          {trigger ?? <IconMore size={16} />}
+        </button>
+      )}
       {open && (
         <div
           ref={menuRef}
@@ -214,6 +242,12 @@ export function Menu({
             if (entry.type === 'info')
               return (
                 <div key={i} className="menu-info">
+                  {entry.content}
+                </div>
+              )
+            if (entry.type === 'footer')
+              return (
+                <div key={i} className="menu-foot">
                   {entry.content}
                 </div>
               )

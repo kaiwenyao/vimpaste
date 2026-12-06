@@ -295,6 +295,25 @@ export function rowMenu(page: Page, title: string | RegExp): Locator {
     .getByRole('button', { name: /^更多操作：/ })
 }
 
+/**
+ * 打开某条目的「更多操作」菜单：桌面点行尾的「⋯」，
+ * 窄屏长按这一行（行尾是复制按钮，其余操作不再放一个看得见的「⋯」）。
+ */
+export async function openRowMenu(page: Page, title: string | RegExp): Promise<Locator> {
+  const rowEl = page.locator('.row').filter({ hasText: title }).first()
+  if (isNarrow(page)) {
+    const main = rowEl.locator('.row-main')
+    await main.dispatchEvent('pointerdown', { pointerType: 'touch' })
+    await page.waitForTimeout(600)
+    await main.dispatchEvent('pointerup', { pointerType: 'touch' })
+  } else {
+    await rowEl.getByRole('button', { name: /^更多操作：/ }).click()
+  }
+  const menu = page.getByRole('menu', { name: /^更多操作：/ }).last()
+  await expect(menu).toBeVisible()
+  return menu
+}
+
 /** 打开回收站（片段库标题行的入口，名称带条数） */
 export async function openTrash(page: Page): Promise<void> {
   await page.getByRole('button', { name: /^回收站（/ }).click()

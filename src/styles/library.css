@@ -651,33 +651,46 @@ button.row-main:focus-visible {
 
 /* ---------- 回收站 ---------- */
 
+/* 与片段库同一套「列表 + 只读预览」骨架：桌面两栏，窄屏单列 */
 .trash-page {
-  overflow: auto;
+  overflow: hidden;
+}
+
+.trash-page > .trash-head {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border);
+}
+
+.trash-page > .trash-head .page-topbar {
+  border-bottom: 0;
 }
 
 .trash-note {
   margin: 0;
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--border);
+  padding: 0 var(--space-4) var(--space-2);
   color: var(--text-3);
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
 }
 
+.trash-head > .trash-note:first-of-type {
+  padding-top: var(--space-2);
+}
+
+.trash-head > .inline-error {
+  margin: 0 var(--space-4) var(--space-3);
+}
+
+/* 行样式与片段库统一：平铺、无卡片边框 */
 .trash-list {
-  padding: var(--space-3) var(--space-4);
-  gap: var(--space-2);
-  overflow: visible;
+  gap: 2px;
 }
 
 .trash-row {
-  padding-right: var(--space-2);
-  border: 1px solid var(--border);
-  background: var(--bg-surface);
-}
-
-.trash-row:hover {
-  background: var(--bg-surface);
+  padding-right: var(--space-1);
 }
 
 .trash-row .row-title {
@@ -689,6 +702,7 @@ button.row-main:focus-visible {
   white-space: normal;
 }
 
+/* 每行最显眼的动作：恢复 */
 .trash-restore {
   flex: none;
 }
@@ -701,10 +715,6 @@ button.row-main:focus-visible {
 .trash-row .trash-delete:hover:not(:disabled) {
   color: var(--danger);
   background: var(--danger-bg);
-}
-
-.trash-page > .library-note {
-  padding: 0 var(--space-4) var(--space-4);
 }
 
 .trash-page > .inline-error {
@@ -753,10 +763,17 @@ button.row-main:focus-visible {
     border-right: 0;
   }
 
-  /* 行尾的「⋯」在触屏上必须一直看得见 */
-  .row-menu {
-    width: 40px;
-    height: 40px;
+  /* 行尾的动作在触屏上必须一直看得见，且不小于 44 × 44 */
+  .row-menu,
+  .row-copy {
+    width: 44px;
+    height: 44px;
+  }
+
+  .trash-row .btn.icon,
+  .trash-restore {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .detail-page {
@@ -802,20 +819,15 @@ button.row-main:focus-visible {
     overflow: visible;
   }
 
-  /* 横向内边距与上面的保留期说明一致：说明文字与列表行左对齐 */
+  /* 回收站的行与片段库一致：跟着列表自己的内边距走 */
   .trash-list {
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-2);
   }
 }
 
 @media (max-width: 480px) {
   .row-main {
     padding: var(--space-3) var(--space-1) var(--space-3) var(--space-2);
-  }
-
-  .row-menu {
-    width: 44px;
-    height: 44px;
   }
 }
 

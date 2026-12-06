@@ -21,7 +21,7 @@ import {
   openLibrary,
   pageOverflow,
   row,
-  rowMenu,
+  openRowMenu,
   saveButton,
   setDoc,
   startNew,
@@ -317,7 +317,7 @@ test.describe('登录版：首次保存的去向', () => {
     // 片段库里的删除确认写的是服务端配置的保留期
     await openLibrary(page)
     await expect(row(page, /^另一台/)).toHaveCount(0) // 别的设备删的不在片段库里
-    await rowMenu(page, K3S_ROW).click()
+    await openRowMenu(page, K3S_ROW)
     await page.getByRole('menuitem', { name: '删除', exact: true }).click()
     const confirm = page.getByRole('dialog', { name: /^删除「curl · get\.k3s\.io/ })
     await expect(confirm).toContainText(`${RETENTION_DAYS} 天内仍可恢复`)
@@ -327,8 +327,9 @@ test.describe('登录版：首次保存的去向', () => {
     await page.getByRole('button', { name: /^回收站（/ }).click()
     await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
     await expect(page.getByText(new RegExp(`保留 ${RETENTION_DAYS} 天`))).toBeVisible()
-    await expect(page.getByText('另一台设备删的')).toBeVisible()
-    await expect(page.getByText(new RegExp(`剩余 ${RETENTION_DAYS} 天`))).toBeVisible()
+    const trashList = page.getByRole('region', { name: '回收站列表' })
+    await expect(trashList.getByText('另一台设备删的')).toBeVisible()
+    await expect(trashList.getByText(new RegExp(`剩余 ${RETENTION_DAYS} 天`))).toBeVisible()
   })
 
   test('登录版的属性面板里有收藏夹；行菜单可把条目移到收藏夹', async ({ page }) => {
@@ -347,7 +348,7 @@ test.describe('登录版：首次保存的去向', () => {
 
     await openLibrary(page)
     await expect(page.getByRole('region', { name: '收藏夹' })).toBeVisible()
-    await rowMenu(page, K3S_ROW).click()
+    await openRowMenu(page, K3S_ROW)
     await page.getByRole('menuitemradio', { name: '运维手册' }).click()
     await expect(row(page, K3S_ROW)).toContainText('运维手册')
   })

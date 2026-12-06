@@ -22,8 +22,12 @@ export interface Prefs {
    * 属于「仅本地」的数据，由用户显式开启（开启时界面说明只存在本机，并提供清除入口）。
    */
   rememberVarValues: boolean
-  /** 命令的长行自动折行（默认关闭：长命令横向滚动，绝不改变内容） */
-  lineWrap: boolean
+  /**
+   * 命令的长行自动折行。null = 从没选过：桌面默认横向滚动（绝不改变内容），
+   * 窄屏默认折行——390 px 下不折行时第一行的占位符会落在可视区外。
+   * 用户显式选过 true / false 之后，以选过的值为准，不再随屏幕宽度改变。
+   */
+  lineWrap: boolean | null
   /**
    * 「填充并复制」时还有未填变量怎么办：keep = 保留原占位符（默认），blank = 留空。
    * 只记策略，不记任何填写的值。
@@ -40,7 +44,7 @@ export const DEFAULT_PREFS: Prefs = {
   hintDismissed: false,
   theme: DEFAULT_THEME,
   rememberVarValues: false,
-  lineWrap: false,
+  lineWrap: null,
   unfilledStrategy: 'keep',
 }
 
@@ -79,7 +83,8 @@ function sanitize(raw: unknown): Prefs {
     // 已有的主题选择原样保留；从没选过（或值非法）时跟随系统
     theme: isThemePreference(source.theme) ? source.theme : DEFAULT_THEME,
     rememberVarValues: source.rememberVarValues === true,
-    lineWrap: source.lineWrap === true,
+    // 只有显式的 true / false 才算数；其它值（含旧版本没有这个字段）视为「没选过」
+    lineWrap: typeof source.lineWrap === 'boolean' ? source.lineWrap : null,
     unfilledStrategy: isUnfilledStrategy(source.unfilledStrategy)
       ? source.unfilledStrategy
       : DEFAULT_PREFS.unfilledStrategy,
@@ -102,4 +107,12 @@ export function savePrefs(prefs: Prefs): void {
   } catch {
     /* 存储不可用（如隐私模式）时静默忽略：偏好丢失可接受，内容本来就不落盘 */
   }
+}
+
+/**
+ * 实际生效的折行：用户显式选过就听用户的（桌面与窄屏都一样）；
+ * 从没选过时窄屏默认折行、桌面默认横向滚动。
+ */
+export function effectiveLineWrap(pref: boolean | null, isDesktop: boolean): boolean {
+  return pref ?? !isDesktop
 }

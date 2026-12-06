@@ -49,6 +49,8 @@ export interface HelpDialogProps {
   loggedIn?: boolean
   /** 回收站保留天数（登录版取服务端配置） */
   retentionDays?: number
+  /** 触屏（窄屏）：标题改为「使用帮助」，开头先讲触屏流程 */
+  touch?: boolean
 }
 
 export function HelpDialog({
@@ -58,18 +60,45 @@ export function HelpDialog({
   cloudMode = false,
   loggedIn = false,
   retentionDays = 30,
+  touch = false,
 }: HelpDialogProps) {
   const vim = editorMode === 'vim'
-  // Emacs 模式里 Ctrl-k 是「删除到行尾」、Ctrl/Cmd+Shift+K 是「删除整行」，都不能抢
+  // Emacs 模式里 Ctrl-k 是「删除到行尾」，不能抢；快速取用改用 Ctrl/Cmd+Shift+K
   const quickKey = editorMode === 'emacs' ? 'Ctrl/Cmd+Shift+K' : 'Ctrl/Cmd+K'
   return (
     <Dialog
       open={open}
       onClose={onClose}
-      title="快捷键与使用帮助"
+      title={touch ? '使用帮助' : '快捷键与使用帮助'}
       closeLabel="关闭帮助"
       className="dialog-wide"
     >
+      {touch && (
+        <Section title="触屏流程">
+          <p className="help-flow">
+            <span>粘贴命令</span>
+            <span aria-hidden="true">→</span>
+            <span>跳到占位符</span>
+            <span aria-hidden="true">→</span>
+            <span>填充并复制</span>
+          </p>
+          <Row keys="粘贴" desc="点正文后用系统菜单粘贴；空编辑器里点「粘贴内容」直接读剪贴板" />
+          <Row
+            keys="‹ ›"
+            desc="上下文行上的「上一个 / 下一个占位符」，跳到后直接输入替换（数量写成「3 处」）"
+          />
+          <Row
+            keys="填充并复制"
+            desc="带占位符的片段：填好值再复制，片段原文不变；片段库列表行尾的按钮直接就是它"
+          />
+          <Row keys="长按一行" desc="片段库列表里长按一行：置顶、移到收藏夹、删除等其余操作" />
+          <Row keys="底部动作条" desc="保存与复制固定在底部；属性、变量与折行在上下文行的「⋯」里" />
+          <p className="help-note">
+            触屏上默认折行显示长命令，第一行的占位符不用横向滑动就能看到；在「⋯」里可以改成横向滚动。
+          </p>
+        </Section>
+      )}
+
       <Section title="复制与保存">
         <p className="help-flow">
           <span>粘贴命令</span>
@@ -207,7 +236,7 @@ export function HelpDialog({
       <Fold title="回收站与删除">
         <Row keys="片段库 · ⋯ · 删除" desc="确认后移入回收站，可恢复" />
         <Row keys="详情 · ⋯ · 删除" desc="同上；确认框里写明保留天数" />
-        <Row keys="片段库 · 回收站" desc="打开回收站：恢复，或彻底删除单条" />
+        <Row keys="片段库 · 回收站" desc="打开回收站：列表 + 只读预览，恢复，或彻底删除单条" />
         <Row keys="回收站 · 清空回收站" desc="一次性彻底删除全部回收站内容（确认框，不可恢复）" />
         {!cloudMode && (
           <Row
@@ -219,7 +248,23 @@ export function HelpDialog({
           删除的条目会在回收站保留 {retentionDays}{' '}
           天，期间可以随时恢复或手动彻底删除；到期后自动清除。
           彻底删除与清空回收站不可恢复。「清空片段库」的确认框会显示整个片段库的条数。
+          片段库满了再保存时，置顶条目不会被清退，被清退的条目进回收站而不是直接消失。
           {cloudMode && loggedIn ? '范围包括所有收藏夹。' : ''}
+        </p>
+      </Fold>
+
+      <Fold title="导出与导入">
+        <Row keys="片段库 · ⋯ · 导出全部为 JSON" desc="把片段库导出成一个文件，留作备份或搬家" />
+        <Row
+          keys="片段库 · ⋯ · 从 JSON 导入"
+          desc="读取「导出全部为 JSON」产生的文件；文件只在本机解析，不上传"
+        />
+        <p className="help-note">
+          导入前会先说明「将新增几条、跳过几条重复」：id 相同，或 id
+          不同但正文完全相同的条目都算重复。
+          超出条数上限时会先说明会怎么处理——置顶条目不会被清退，被清退的条目进回收站，
+          {retentionDays} 天内仍可恢复。
+          {cloudMode && loggedIn ? '登录版导入的条目按默认去向进入同步队列。' : ''}
         </p>
       </Fold>
 

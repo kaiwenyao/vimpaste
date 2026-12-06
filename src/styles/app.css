@@ -954,6 +954,11 @@
     display: none;
   }
 
+  /* 窄屏上下文行：数字后面带单位「处」，不再是一个孤零零的「3」 */
+  .ph-nav.compact .ph-count-unit {
+    display: inline;
+  }
+
   .ph-nav.compact .btn.icon {
     width: 36px;
     height: 36px;

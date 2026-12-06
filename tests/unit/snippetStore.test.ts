@@ -228,16 +228,17 @@ describe('LocalSnippetStore（回收站：墓碑保留 30 天）', () => {
     expect(store.trashEntries()[0].content).toBe('keep-me')
   })
 
-  it('persist 后内存与磁盘一致：超出上限时 current() 也被截断', () => {
-    const storage = { key: 'vimpaste.cap.mem', maxEntries: 2, maxTrashEntries: 2 }
+  it('persist 后内存与磁盘一致：超出上限的条目进回收站，current() 里仍能看到它们', () => {
+    const storage = { key: 'vimpaste.cap.mem', maxEntries: 2, maxTrashEntries: 2, evictToTrash: true }
     const store = new LocalSnippetStore(storage)
     store.upsert(snippet({ id: 'a', updatedAt: 1 }))
     store.upsert(snippet({ id: 'b', updatedAt: 2 }))
     store.upsert(snippet({ id: 'c', updatedAt: 3 }))
-    expect(store.current().map((s) => s.id)).toEqual(['c', 'b'])
+    expect(store.current().map((s) => s.id)).toEqual(['c', 'b', 'a'])
+    expect(store.current().find((s) => s.id === 'a')?.deletedAt).not.toBeNull()
     expect(
       JSON.parse(localStorage.getItem(storage.key) ?? '[]').map((s: { id: string }) => s.id),
-    ).toEqual(['c', 'b'])
+    ).toEqual(['c', 'b', 'a'])
   })
 
   it('存储彻底写失败时不把内存快照换成空列表', () => {
@@ -348,7 +349,7 @@ describe('LocalSnippetStore（保存结果以实际落盘为准）', () => {
   })
 
   it('片段库已满：evictionPreview 指出将被挤掉的那一条；未满时为 room', () => {
-    const storage = { key: 'vimpaste.cap.preview', maxEntries: 2, maxTrashEntries: 2 }
+    const storage = { key: 'vimpaste.cap.preview', maxEntries: 2, maxTrashEntries: 2, evictToTrash: true }
     const store = new LocalSnippetStore(storage)
     expect(store.evictionPreview()).toEqual({ kind: 'room' })
 
@@ -363,8 +364,8 @@ describe('LocalSnippetStore（保存结果以实际落盘为准）', () => {
     expect(store.evictionPreview()).toEqual({ kind: 'room' })
   })
 
-  it('片段库已满时保存新条目：最早的在用条目被清退，结果里如实报告', () => {
-    const storage = { key: 'vimpaste.cap.evict', maxEntries: 2, maxTrashEntries: 2 }
+  it('片段库已满时保存新条目：最久未更新的在用条目被移入回收站，结果里如实报告', () => {
+    const storage = { key: 'vimpaste.cap.evict', maxEntries: 2, maxTrashEntries: 2, evictToTrash: true }
     const store = new LocalSnippetStore(storage)
     store.upsert(snippet({ id: 'older', title: '最早的', content: 'a', updatedAt: 1 }))
     store.upsert(snippet({ id: 'newer', content: 'b', updatedAt: 2 }))
@@ -375,13 +376,57 @@ describe('LocalSnippetStore（保存结果以实际落盘为准）', () => {
     expect(
       store
         .current()
+        .filter((s) => s.deletedAt == null)
         .map((s) => s.id)
         .sort(),
     ).toEqual(['fresh', 'newer'])
+    // 被清退的条目没有消失：它在回收站里，内容一字不少
+    const trashed = store.trashEntries()
+    expect(trashed.map((s) => s.id)).toEqual(['older'])
+    expect(trashed[0].content).toBe('a')
+  })
+
+  it('置顶条目不参与清退：全部置顶时保存被拒绝（full），库里一条都不少', () => {
+    const storage = { key: 'vimpaste.cap.pinned', maxEntries: 2, maxTrashEntries: 2, evictToTrash: true }
+    const store = new LocalSnippetStore(storage)
+    store.upsert(snippet({ id: 'p1', content: 'a', updatedAt: 1, pinned: true }))
+    store.upsert(snippet({ id: 'p2', content: 'b', updatedAt: 2, pinned: true }))
+
+    expect(store.isFull()).toBe(true)
+    expect(store.evictionCandidate()).toBeNull()
+    expect(store.upsert(snippet({ id: 'fresh', content: 'c', updatedAt: 3 }))).toEqual({
+      ok: false,
+      reason: 'full',
+    })
+    expect(
+      store
+        .current()
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(['p1', 'p2'])
+    expect(store.trashEntries()).toHaveLength(0)
+  })
+
+  it('片段库已满但有未置顶条目时，置顶的那条不会被清退', () => {
+    const storage = { key: 'vimpaste.cap.pinned2', maxEntries: 2, maxTrashEntries: 2, evictToTrash: true }
+    const store = new LocalSnippetStore(storage)
+    store.upsert(snippet({ id: 'pinned-old', content: 'a', updatedAt: 1, pinned: true }))
+    store.upsert(snippet({ id: 'plain', content: 'b', updatedAt: 2 }))
+
+    expect(store.evictionCandidate()?.id).toBe('plain')
+    const result = store.upsert(snippet({ id: 'fresh', content: 'c', updatedAt: 3 }))
+    expect(result.ok && result.evicted.map((s) => s.id)).toEqual(['plain'])
+    expect(
+      store
+        .current()
+        .filter((s) => s.deletedAt == null)
+        .map((s) => s.id)
+        .sort(),
+    ).toEqual(['fresh', 'pinned-old'])
   })
 
   it('更新已有条目不触发清退（即使在用条目已满）', () => {
-    const storage = { key: 'vimpaste.cap.update', maxEntries: 2, maxTrashEntries: 2 }
+    const storage = { key: 'vimpaste.cap.update', maxEntries: 2, maxTrashEntries: 2, evictToTrash: true }
     const store = new LocalSnippetStore(storage)
     store.upsert(snippet({ id: 'a', content: 'a', updatedAt: 1 }))
     store.upsert(snippet({ id: 'b', content: 'b', updatedAt: 2 }))

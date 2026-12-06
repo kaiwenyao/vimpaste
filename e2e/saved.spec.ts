@@ -22,7 +22,7 @@ import {
   pageOverflow,
   readHistory,
   row,
-  rowMenu,
+  openRowMenu,
   saveButton,
   saveViaToolbar,
   savedButton,
@@ -32,6 +32,7 @@ import {
 } from './helpers'
 
 const ITEM = K3S_ROW
+const DOCKER = 'docker run -d -p 80:80 nginx'
 
 /** 详情 / 预览里的逐字正文（只读 CodeMirror 的每一行；行号在 gutter 里，不进正文） */
 async function detailText(page: Page): Promise<string> {
@@ -304,6 +305,43 @@ test.describe('手动保存与片段库', () => {
     expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
   })
 
+  test('窄屏列表行尾直接复制；有占位符时打开「填充并复制」', async ({ page, context }) => {
+    test.skip(!isNarrow(page), '桌面行尾是「⋯」菜单，窄屏才是直接复制按钮')
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.goto('/')
+    await setDoc(page, K3S)
+    await saveViaToolbar(page)
+    await startNew(page, '命令')
+    await setDoc(page, DOCKER)
+    await saveViaToolbar(page)
+    await openLibrary(page)
+
+    // 无占位符：行尾按钮直接复制原文
+    await page
+      .locator('.row')
+      .filter({ hasText: /^docker run/ })
+      .getByRole('button', { name: /^复制「docker run/ })
+      .click()
+    await expect(page.getByRole('status')).toContainText('已复制「')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(DOCKER)
+
+    // 有占位符：行尾按钮打开填充面板，复制替换后的文本，片段原文不变
+    await page
+      .locator('.row')
+      .filter({ hasText: K3S_ROW })
+      .getByRole('button', { name: /^填充并复制「/ })
+      .click()
+    const dialog = page.getByRole('dialog', { name: /^填充并复制「/ })
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('textbox', { name: '变量 YOUR_TOKEN 的值' }).fill('MY_TOKEN')
+    await dialog.getByRole('button', { name: '填充并复制' }).click()
+    await expect(page.getByRole('status')).toHaveText('已复制填充后的内容')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      K3S.replace('YOUR_TOKEN', 'MY_TOKEN'),
+    )
+    expect((await readHistory(page)).find((s) => s.title === K3S_TITLE)?.content).toBe(K3S)
+  })
+
   test('详情 / 预览可直接复制条目内容', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await page.goto('/')
@@ -387,7 +425,7 @@ test.describe('手动保存与片段库', () => {
     }
 
     // 删除单条：行菜单 → 删除 → 确认框。打开对话框时列表原封不动
-    await rowMenu(page, ITEM).click()
+    await openRowMenu(page, ITEM)
     await page.getByRole('menuitem', { name: '删除', exact: true }).click()
     const confirmDelete = page.getByRole('dialog', { name: /^删除「curl · get\.k3s\.io/ })
     await expect(confirmDelete).toBeVisible()
@@ -406,7 +444,7 @@ test.describe('手动保存与片段库', () => {
     await expect(confirmDelete).toBeHidden()
     await expect(row(page, ITEM)).toBeVisible()
     // 确认后才进回收站
-    await rowMenu(page, ITEM).click()
+    await openRowMenu(page, ITEM)
     await page.getByRole('menuitem', { name: '删除', exact: true }).click()
     await confirmDelete.getByRole('button', { name: /^确认删除「curl · get\.k3s\.io/ }).click()
     await expect(page.getByText('片段库是空的')).toBeVisible()
@@ -641,7 +679,7 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
     await expect(page.getByRole('status')).toHaveCount(0)
 
     // 在片段库里再产生一条提示：位置与编辑器一致（底部居中）
-    await rowMenu(page, ITEM).click()
+    await openRowMenu(page, ITEM)
     await page.getByRole('menuitem', { name: '复制内容', exact: true }).click()
     const notice = page.locator('.notice')
     await expect(notice).toBeVisible()

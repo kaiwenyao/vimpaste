@@ -237,22 +237,21 @@ export function trashDaysLeft(
 }
 
 /**
- * 匿名本地路径的清退：超出上限时把最久未更新的**非置顶**条目移入回收站（写墓碑）。
- * 置顶条目永远保留——哪怕因此超过上限（此时宁可超限也不丢数据，界面会提前挡住这次保存）。
+ * 容量清退的纯计算（不写盘、不改传入的条目）：
+ * - 置顶条目永远保留，不参与清退——全部置顶且已满时宁可让在用条目超出上限，
+ *   也不悄悄丢掉用户钉住的内容（这时由界面请用户先取消置顶或删除）；
+ * - 其余条目按 updatedAt 从新到旧填满剩余名额，被挤出的那些**进回收站**（写墓碑），
+ *   而不是凭空消失：清退只是腾位置，30 天内仍可找回。
  */
-function evictActiveToTrash(
+export function planCapacity(
   active: Snippet[],
   maxEntries: number,
-  now: number,
-): { active: Snippet[]; evicted: Snippet[] } {
-  if (active.length <= maxEntries) return { active, evicted: [] }
-  const pinned = active.filter((s) => s.pinned === true)
-  const evictable = active.filter((s) => s.pinned !== true)
+): { keep: Snippet[]; evict: Snippet[] } {
+  const sorted = sortSnippets(active)
+  const pinned = sorted.filter((s) => s.pinned === true)
+  const rest = sorted.filter((s) => s.pinned !== true)
   const room = Math.max(0, maxEntries - pinned.length)
-  return {
-    active: sortSnippets([...pinned, ...evictable.slice(0, room)]),
-    evicted: evictable.slice(room).map((s) => ({ ...s, deletedAt: now })),
-  }
+  return { keep: [...pinned, ...rest.slice(0, room)], evict: rest.slice(room) }
 }
 
 /**
@@ -277,11 +276,15 @@ export function splitByTrash(
   const active = sortSnippets(fresh.filter((s) => !isTrashed(s)))
   const trash = sortTrash(fresh.filter(isTrashed))
   if (config.evictToTrash === true) {
-    // 清退进回收站：墓碑与 active 各自限额，被挤出的条目仍有 30 天可以找回
-    const { active: kept, evicted } = evictActiveToTrash(active, config.maxEntries, now)
+    // 清退进回收站：置顶不参与，被挤出的条目仍有 30 天可以找回
+    const { keep, evict } = planCapacity(active, config.maxEntries)
     return {
-      active: kept,
-      trash: sortTrash([...evicted, ...trash]).slice(0, config.maxTrashEntries),
+      active: sortSnippets(keep),
+      // 被清退的条目 deletedAt = now：排在回收站最上面，墓碑满了也不会先丢它们
+      trash: sortTrash([...trash, ...evict.map((s) => ({ ...s, deletedAt: now }))]).slice(
+        0,
+        config.maxTrashEntries,
+      ),
     }
   }
   return {

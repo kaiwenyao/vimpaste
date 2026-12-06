@@ -12,7 +12,7 @@ import {
   openLibrary,
   openTrash,
   readHistory,
-  rowMenu,
+  openRowMenu,
   saveButton,
   setDoc,
 } from './helpers'
@@ -77,20 +77,24 @@ test.describe('片段库满时的清退（本地路径）', () => {
     // 回收站里看得到它（匿名版不标「未同步」）
     await openLibrary(page)
     await openTrash(page)
-    await expect(page.getByRole('button', { name: '恢复「在用 28」' })).toBeVisible()
+    const trashList = page.getByRole('region', { name: '回收站列表' })
+    await expect(trashList.getByRole('button', { name: '恢复「在用 28」' })).toBeVisible()
     await expect(page.getByText('未同步')).toHaveCount(0)
 
     // 片段库满着时恢复会被拒绝（不挤掉另一条）；先删一条再恢复
-    await page.getByRole('button', { name: '恢复「在用 28」' }).click()
+    await trashList.getByRole('button', { name: '恢复「在用 28」' }).click()
     await expect(page.getByRole('status')).toContainText('片段库已满')
 
     await page.getByRole('button', { name: '返回片段库' }).click()
-    await rowMenu(page, '在用 0').click()
+    await openRowMenu(page, '在用 0')
     await page.getByRole('menuitem', { name: '删除', exact: true }).click()
     await page.getByRole('button', { name: /^确认删除「在用 0」/ }).click()
 
     await openTrash(page)
-    await page.getByRole('button', { name: '恢复「在用 28」' }).click()
+    await page
+      .getByRole('region', { name: '回收站列表' })
+      .getByRole('button', { name: '恢复「在用 28」' })
+      .click()
     await expect(page.getByRole('status')).toHaveText('已恢复到片段库')
     await page.getByRole('button', { name: '返回片段库' }).click()
     await expect(page.locator('.row-list .row-main').filter({ hasText: '在用 28' })).toBeVisible()

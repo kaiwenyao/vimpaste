@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SavedPage } from '../../src/pages/SavedPage'
@@ -80,6 +80,100 @@ async function openRowMenu(user: ReturnType<typeof userEvent.setup>, title = TIT
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+})
+
+describe('SavedPage（窄屏：行尾复制按钮 + 长按）', () => {
+  it('窄屏行尾是复制按钮，没有「⋯」；点它直接复制这一条', async () => {
+    const user = userEvent.setup()
+    const { props } = renderSavedPage({
+      isDesktop: false,
+      entries: [snippet({ id: 'plain', title: '一条命令', content: 'echo hi' })],
+    })
+
+    expect(
+      screen.queryByRole('button', { name: '更多操作：「一条命令」' }),
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '复制「一条命令」' }))
+    expect(props.onCopy).toHaveBeenCalledWith(expect.objectContaining({ id: 'plain' }))
+    // 复制不打开详情
+    expect(props.onOpenDetail).not.toHaveBeenCalled()
+  })
+
+  it('片段带占位符时行尾走「填充并复制」', async () => {
+    const user = userEvent.setup()
+    const onOpenFill = vi.fn()
+    const { props } = renderSavedPage({
+      isDesktop: false,
+      onOpenFill,
+      entries: [snippet({ id: 'p1', title: '带变量', kind: 'prompt', content: '你好 {{名字}}' })],
+    })
+
+    await user.click(screen.getByRole('button', { name: '填充并复制「带变量」' }))
+    expect(onOpenFill).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' }))
+    expect(props.onCopy).not.toHaveBeenCalled()
+  })
+
+  it('其余操作改长按：长按一行打开菜单，短按仍然是打开详情', () => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    const { props } = renderSavedPage({
+      isDesktop: false,
+      entries: [snippet({ id: 'plain', title: '一条命令', content: 'echo hi' })],
+    })
+    const row = screen.getByRole('button', { name: /^一条命令/ })
+
+    // 短按：打开详情
+    fireEvent.pointerDown(row)
+    fireEvent.pointerUp(row)
+    fireEvent.click(row)
+    expect(props.onOpenDetail).toHaveBeenCalledWith('plain')
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+
+    // 长按：菜单打开，这次抬起不再打开详情
+    vi.mocked(props.onOpenDetail).mockClear()
+    fireEvent.pointerDown(row)
+    act(() => {
+      vi.advanceTimersByTime(600)
+    })
+    const menu = screen.getByRole('menu', { name: '更多操作：「一条命令」' })
+    expect(within(menu).getByRole('menuitem', { name: '置顶' })).toBeInTheDocument()
+    fireEvent.pointerUp(row)
+    fireEvent.click(row)
+    expect(props.onOpenDetail).not.toHaveBeenCalled()
+
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '置顶' }))
+    expect(props.onTogglePin).toHaveBeenCalledWith('plain')
+  })
+})
+
+describe('SavedPage（导出与导入入口）', () => {
+  it('页头「⋯」里有「导出全部为 JSON」与「从 JSON 导入」', async () => {
+    const user = userEvent.setup()
+    const { props } = renderSavedPage({ onImport: vi.fn() })
+
+    await user.click(screen.getByRole('button', { name: '片段库操作' }))
+    const menu = screen.getByRole('menu', { name: '片段库操作' })
+    await user.click(within(menu).getByRole('menuitem', { name: '导出全部为 JSON' }))
+    expect(props.onExport).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: '片段库操作' }))
+    await user.click(
+      within(screen.getByRole('menu', { name: '片段库操作' })).getByRole('menuitem', {
+        name: '从 JSON 导入',
+      }),
+    )
+    expect(props.onImport).toHaveBeenCalledTimes(1)
+  })
+
+  it('不传 onImport 时没有导入入口（匿名构建的片段库页头保持原样）', async () => {
+    const user = userEvent.setup()
+    renderSavedPage()
+    await user.click(screen.getByRole('button', { name: '片段库操作' }))
+    expect(
+      within(screen.getByRole('menu', { name: '片段库操作' })).queryByRole('menuitem', {
+        name: '从 JSON 导入',
+      }),
+    ).not.toBeInTheDocument()
+  })
 })
 
 describe('SavedPage（片段库：列表 + 预览）', () => {
