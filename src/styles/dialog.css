@@ -97,6 +97,15 @@
   line-height: var(--lh-meta);
 }
 
+/* 疑似凭据确认：只说「哪一类」，不把命中的值再抄一遍 */
+.risk-list {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-4);
+  color: var(--text-2);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+
 /* 单选卡片（保存去向）：整张卡片可点，选中态用边框与底色表示 */
 .choice-group {
   display: flex;

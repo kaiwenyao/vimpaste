@@ -1,5 +1,14 @@
 import { expect, test, type Page } from '@playwright/test'
-import { K3S, contextBar, copyButton, getDoc, readHistory, saveButton, setDoc } from './helpers'
+import {
+  K3S,
+  contextBar,
+  copyButton,
+  finishSave,
+  getDoc,
+  readHistory,
+  saveButton,
+  setDoc,
+} from './helpers'
 
 /**
  * 保存与复制的「失败契约」在真实浏览器里再验一遍：
@@ -43,6 +52,7 @@ test.describe('保存失败不显示成功', () => {
 
     // 按钮仍可点：点了会得到带出路的说明
     await saveButton(page).click()
+    await finishSave(page)
     const alert = page.getByRole('alert')
     await expect(alert).toContainText('没能保存到片段库')
     await expect(alert).toContainText('100,001 字符，超过单条上限 100,000 字符')
@@ -65,6 +75,7 @@ test.describe('保存失败不显示成功', () => {
     await setDoc(page, K3S)
 
     await saveButton(page).click()
+    await finishSave(page)
     const alert = page.getByRole('alert')
     await expect(alert).toContainText('本机浏览器存储写入失败')
     await expect(alert).toContainText('内容还在编辑器里，没有丢')
@@ -77,6 +88,7 @@ test.describe('保存失败不显示成功', () => {
 
     expect(await emptyStorage(page)).toBeGreaterThan(0)
     await alert.getByRole('button', { name: '重试保存' }).click()
+    await finishSave(page)
     await expect(page.getByRole('status')).toHaveText('已保存到本机')
     await expect(alert).toHaveCount(0)
     expect((await readHistory(page))[0].content).toBe(K3S)

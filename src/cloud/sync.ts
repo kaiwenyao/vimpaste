@@ -90,6 +90,15 @@ export function serverToLocal(api: ApiSnippet): Snippet {
   }
 }
 
+/**
+ * 服务端不存「标题是否自动生成」：标题没被服务端改过时沿用本机的判断，
+ * 这样登录版同步后自动标题仍然是次要色 + 「点击补一个标题」。
+ */
+function keepTitleFlag(remote: Snippet, local: Snippet | undefined): Snippet {
+  if (!local || typeof local.titleAuto !== 'boolean') return remote
+  return local.title === remote.title ? { ...remote, titleAuto: local.titleAuto } : remote
+}
+
 /** 本地条目 → 服务端 payload（字段名与 server schema 一致） */
 export function localToApi(s: Snippet): ApiSnippet {
   return {
@@ -486,7 +495,7 @@ export class SyncEngine {
         this.queue.upserts = this.queue.upserts.filter((s) => s.id !== id)
         const current = this.opts.store.current().find((s) => s.id === id)
         if (!current || current.updatedAt <= pushed.updatedAt) {
-          this.opts.store.upsert(serverToLocal(pushed))
+          this.opts.store.upsert(keepTitleFlag(serverToLocal(pushed), current))
         }
       }
       // 冲突：本地另存副本重新入队，采用服务端版本
@@ -498,7 +507,7 @@ export class SyncEngine {
         if (conflict.server) {
           const current = this.opts.store.current().find((s) => s.id === conflict.id)
           if (!current || current.updatedAt <= conflict.server.updatedAt) {
-            this.opts.store.upsert(serverToLocal(conflict.server))
+            this.opts.store.upsert(keepTitleFlag(serverToLocal(conflict.server), current))
           }
         }
         if (local) this.saveConflictCopy(local)
@@ -538,7 +547,7 @@ export class SyncEngine {
           continue
         }
         if (!local || p.updatedAt >= local.updatedAt) {
-          this.opts.store.upsert(serverToLocal(p))
+          this.opts.store.upsert(keepTitleFlag(serverToLocal(p), local))
         }
       }
     } finally {

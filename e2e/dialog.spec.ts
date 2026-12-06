@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import {
   K3S,
+  K3S_ROW,
   HISTORY_KEY,
   isNarrow,
   nav,
@@ -12,7 +13,7 @@ import {
   setDoc,
 } from './helpers'
 
-const ITEM = /^curl -sfL https/
+const ITEM = K3S_ROW
 
 /** 焦点是否在对话框里 */
 function focusInsideDialog(page: Page): Promise<boolean> {
@@ -98,10 +99,10 @@ test.describe('对话框的键盘与焦点（真实浏览器）', () => {
     await setDoc(page, K3S)
     await saveViaToolbar(page)
     await openLibrary(page)
-    await rowMenu(page, /^curl -sfL/).click()
+    await rowMenu(page, K3S_ROW).click()
     await page.getByRole('menuitem', { name: '删除', exact: true }).click()
 
-    const dialog = page.getByRole('dialog', { name: /^删除「curl -sfL/ })
+    const dialog = page.getByRole('dialog', { name: /^删除「curl · get\.k3s\.io/ })
     await expect(dialog).toBeVisible()
     // 危险确认默认聚焦取消
     await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused()
@@ -114,10 +115,10 @@ test.describe('对话框的键盘与焦点（真实浏览器）', () => {
     await expect(dialog).toBeHidden()
     expect((await readHistory(page))[0].deletedAt).toBeFalsy()
     // 焦点回到触发它的「⋯」
-    await expect(rowMenu(page, /^curl -sfL/)).toBeFocused()
+    await expect(rowMenu(page, K3S_ROW)).toBeFocused()
 
     // 只用键盘完成一次删除：⋯ → Enter → End（最后一项是删除）→ Enter → Tab 到确认 → Enter
-    await rowMenu(page, /^curl -sfL/).focus()
+    await rowMenu(page, K3S_ROW).focus()
     await page.keyboard.press('Enter')
     await page.keyboard.press('End')
     await expect(page.getByRole('menuitem', { name: '删除', exact: true })).toBeFocused()
@@ -126,7 +127,9 @@ test.describe('对话框的键盘与焦点（真实浏览器）', () => {
     await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused()
     // 确认按钮是框里的第一个停靠点：Shift+Tab 从「取消」绕到它
     await page.keyboard.press('Shift+Tab')
-    await expect(dialog.getByRole('button', { name: /^确认删除「curl -sfL/ })).toBeFocused()
+    await expect(
+      dialog.getByRole('button', { name: /^确认删除「curl · get\.k3s\.io/ }),
+    ).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(dialog).toBeHidden()
     expect((await readHistory(page))[0].deletedAt).not.toBeNull()

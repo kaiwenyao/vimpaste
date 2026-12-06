@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import {
   K3S,
+  K3S_ROW,
+  K3S_TITLE,
   backToList,
   copyButton,
   getDoc,
@@ -164,8 +166,8 @@ test.describe('四种视口下的布局', () => {
       await expect(page.locator('.row-list .row')).toHaveCount(2)
       expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
       // 长标题的命令：标题在行里单行省略，详情里完整显示
-      await openDetail(page, /^curl -sfL/)
-      await expect(page.getByRole('article').locator('.detail-title')).toContainText('curl -sfL')
+      await openDetail(page, K3S_ROW)
+      await expect(page.getByRole('article').locator('.detail-title')).toContainText(K3S_TITLE)
       expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
       await backToList(page)
       await openDetail(page, /^你是资深 SRE/)

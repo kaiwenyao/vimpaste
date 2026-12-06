@@ -9,6 +9,11 @@ export const K3S = [
 
 export const K3S_REPLACED = K3S.replace('YOUR_TOKEN', 'MY_TOKEN')
 
+/** K3S 命令入库后的自动标题（建议标题：程序名 · 第一个 URL 的主机名 | 管道里的 shell） */
+export const K3S_TITLE = 'curl · get.k3s.io | sh'
+/** 定位 K3S 这一条：行、⋯ 菜单、删除 / 恢复确认框的名称都以它开头 */
+export const K3S_ROW = /^curl · get\.k3s\.io/
+
 declare global {
   interface Window {
     __vimpaste?: {
@@ -109,11 +114,28 @@ export function placeholderNav(page: Page): Locator {
   return page.getByRole('group', { name: '占位符导航' })
 }
 
+/**
+ * 保存入口之后的收尾：
+ * 1. 疑似凭据确认（内容命中检测时）→ 选「仍然保存」；
+ * 2. 首次保存的命名框 → 回车即保存（预填的是建议标题）。
+ * 编辑已有片段时两步都不会出现。
+ */
+export async function finishSave(page: Page): Promise<void> {
+  const risk = page.getByRole('dialog', { name: '保存前确认' })
+  if (await risk.isVisible()) await risk.getByRole('button', { name: '仍然保存' }).click()
+  const popover = page.locator('.save-name-popover')
+  if (await popover.isVisible()) {
+    await popover.getByRole('textbox', { name: '片段标题' }).press('Enter')
+    await expect(popover).toHaveCount(0)
+  }
+}
+
 /** 点保存并等到「已保存」的播报（新片段与编辑中两态通用） */
 export async function saveViaToolbar(page: Page): Promise<void> {
   const button = saveButton(page)
   await expect(button).toBeEnabled()
   await button.click()
+  await finishSave(page)
   await expect(page.getByRole('status')).toHaveText(SAVE_TOAST)
 }
 
