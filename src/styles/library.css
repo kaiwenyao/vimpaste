@@ -491,20 +491,15 @@ button.row-main:focus-visible {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-surface);
-  background: var(--bg-raised);
+  background: var(--bg-surface);
 }
 
+/* 正文区只做画框：滚动、字号、折行都交给只读的 CodeMirror 实例 */
 .detail-body {
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  padding: var(--space-2) 0;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 22px;
-  white-space: pre;
-  tab-size: 2;
-  color: var(--text);
+  display: flex;
+  overflow: hidden;
 }
 
 .detail-body:focus-visible {
@@ -512,65 +507,68 @@ button.row-main:focus-visible {
   outline-offset: -2px;
 }
 
-.detail-line {
+/* 预览与编辑器同一套字号变量：跟随设置里的编辑器字号，不再固定 13px */
+.preview-host {
+  --ed-font: var(--editor-font-size, 14px);
+  --ed-line-height: calc(var(--ed-font) * 22 / 14);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
-  min-width: max-content;
+  flex-direction: column;
+  font-family: var(--font-mono);
+  font-size: var(--ed-font);
 }
 
-.detail-ln {
-  flex: none;
-  width: 44px;
-  padding-right: var(--space-3);
-  color: var(--text-3);
-  font-size: 11px;
-  text-align: right;
+/* Prompt：无衬线、更大一号，行距更松（与编辑器一致） */
+.preview-host.is-prompt {
+  --ed-font: max(calc(var(--editor-font-size, 14px) + 2px), 16px);
+  --ed-line-height: calc(var(--ed-font) * 26 / 16);
+  font-family: var(--font-ui);
+}
+
+.preview-host .cm-editor {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 编辑器给正文底部留了 40vh 方便继续打字，预览不需要 */
+.preview-host .cm-content {
+  padding-bottom: 0;
+}
+
+.preview-host .cm-scroller {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+/* 行号：等宽、不小于 12px、不进选区（复制正文时不会带上行号） */
+.preview-host .cm-gutters {
+  font-size: max(var(--fs-meta), 12px);
   user-select: none;
 }
 
-.detail-text {
-  flex: 1;
-  padding-right: var(--space-4);
+/* Prompt 是散文：不显示行号 */
+.preview-host.is-prompt .cm-gutters {
+  display: none;
 }
 
-.detail-body.is-prompt {
-  padding: var(--space-4);
-  font-family: var(--font-ui);
-  font-size: 14px;
-  line-height: 24px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-/* Prompt 预览按视口宽度软折行（长链接、长 token 在任意处断开）；命令保持横向滚动 */
-.detail-body.is-prompt .detail-line {
-  min-width: 0;
-}
-
-.detail-body.is-prompt .detail-text {
-  padding-right: 0;
-}
-
-/* Prompt 预览里的变量名与行内代码：等宽 */
-.detail-code {
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--bg-control);
-  color: var(--syn-string);
+/* Prompt 里的变量名用等宽：与 Markdown 代码段一致 */
+.preview-host.is-prompt .cm-vp-placeholder {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 0.92em;
 }
 
-.detail-truncated {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--border);
-  color: var(--text-3);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
+@media (max-width: 1023px) {
+  /* 窄屏：命令 15 / 24（与编辑器一致，手机上 12px 的等宽字看不清） */
+  .preview-host {
+    --ed-font: max(var(--editor-font-size, 14px), 15px);
+    --ed-line-height: calc(var(--ed-font) * 24 / 15);
+  }
+
+  .preview-host.is-prompt {
+    --ed-font: max(calc(var(--editor-font-size, 14px) + 2px), 16px);
+  }
 }
 
 /* 属性与同步详情：默认折叠。打开后限高滚动，不把正文挤出预览区 */

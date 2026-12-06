@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import {
   HISTORY_KEY,
   K3S,
+  K3S_REPLACED,
   K3S_ROW,
   K3S_TITLE,
   SAVE_BTN,
@@ -32,12 +33,40 @@ import {
 
 const ITEM = K3S_ROW
 
-/** 详情 / 预览里的逐字正文（行号不进正文） */
+/** 详情 / 预览里的逐字正文（只读 CodeMirror 的每一行；行号在 gutter 里，不进正文） */
 async function detailText(page: Page): Promise<string> {
+  const lines = page.getByRole('article').locator('.cm-content .cm-line')
+  await expect(lines.first()).toBeVisible()
+  return lines.evaluateAll((els) => els.map((el) => el.textContent ?? '').join('\n'))
+}
+
+/** 预览里可见的行号（CodeMirror 用一个隐藏的占位元素量宽度，过滤掉它） */
+async function gutterNumbers(page: Page): Promise<string[]> {
   return page
     .getByRole('article')
-    .locator('.detail-text')
-    .evaluateAll((els) => els.map((el) => el.textContent ?? '').join('\n'))
+    .locator('.cm-gutterElement')
+    .evaluateAll((els) =>
+      els
+        .filter((el) => (el as HTMLElement).style.visibility !== 'hidden')
+        .map((el) => el.textContent ?? ''),
+    )
+}
+
+/** 正文里被语法高亮染色的 span 用了几种不同于正文基色的颜色 */
+async function highlightColorCount(page: Page): Promise<number> {
+  return page
+    .getByRole('article')
+    .locator('.cm-content')
+    .evaluate((el) => {
+      const base = getComputedStyle(el).color
+      const colors = new Set<string>()
+      for (const span of el.querySelectorAll('span')) {
+        if (span.classList.contains('cm-vp-placeholder')) continue
+        const color = getComputedStyle(span).color
+        if (color !== base) colors.add(color)
+      }
+      return colors.size
+    })
 }
 
 test.describe('手动保存与片段库', () => {
@@ -117,16 +146,16 @@ test.describe('手动保存与片段库', () => {
     await expect(props).toContainText(String(K3S.length))
     await expect(props).toContainText('属性与同步详情')
 
-    // 全文逐字保留；每个逻辑行一个 .detail-line，行号 1..5 且 aria-hidden
+    // 全文逐字保留；每个逻辑行一个 .cm-line，行号 1..5 在 gutter 里且 aria-hidden
     expect(await detailText(page)).toBe(K3S)
-    const lines = detail.locator('.detail-line')
-    await expect(lines).toHaveCount(5)
-    await expect(lines.first().locator('.detail-ln')).toHaveText('1')
-    await expect(lines.last().locator('.detail-ln')).toHaveText('5')
-    await expect(detail.locator('.detail-ln').first()).toHaveAttribute('aria-hidden', 'true')
+    await expect(detail.locator('.cm-content .cm-line')).toHaveCount(5)
+    expect(await gutterNumbers(page)).toEqual(['1', '2', '3', '4', '5'])
+    await expect(detail.locator('.cm-gutters')).toHaveAttribute('aria-hidden', 'true')
+    // 预览是只读的：正文可选中复制，但不可编辑
+    await expect(detail.locator('.cm-content')).toHaveAttribute('aria-readonly', 'true')
 
     // 手动全选只拿到正文：行号 user-select:none，不进选区
-    const selected = await detail.locator('.detail-body').evaluate((el) => {
+    const selected = await detail.locator('.cm-scroller').evaluate((el) => {
       const range = document.createRange()
       range.selectNodeContents(el)
       const selection = window.getSelection()
@@ -142,7 +171,90 @@ test.describe('手动保存与片段库', () => {
     expect(await getDoc(page)).toBe(K3S)
   })
 
-  test('详情 / 预览里的长行：命令在预览框内横向滚动，Prompt 按词折行，页面都不横向溢出', async ({
+  test('预览与编辑器一致：有语法高亮、占位符标记与「N 个待替换」', async ({ page }) => {
+    await page.goto('/')
+    await setDoc(page, K3S)
+    await expect(await languageSelect(page)).toHaveValue('shell', { timeout: 5000 })
+    await closePanel(page)
+    await saveViaToolbar(page)
+
+    await openLibrary(page)
+    const detail = await openDetail(page, ITEM)
+
+    // 语言包按需加载：等高亮真的落到正文上
+    await expect.poll(() => highlightColorCount(page), { timeout: 5000 }).toBeGreaterThan(0)
+    // 占位符装饰与编辑器同一套：YOUR_TOKEN 带 .cm-vp-placeholder
+    await expect(detail.locator('.cm-vp-placeholder')).toHaveCount(1)
+    await expect(detail.locator('.cm-vp-placeholder')).toHaveText('YOUR_TOKEN')
+    // 头部说明还剩几处待替换
+    await expect(detail.locator('.detail-tags .tag.pending')).toHaveText('1 个待替换')
+    // 有占位符：主按钮「填充并复制」，次按钮「复制原文」
+    await expect(detail.getByRole('button', { name: '填充并复制' })).toBeVisible()
+    await expect(detail.getByRole('button', { name: '复制原文' })).toBeVisible()
+    await expect(detail.getByRole('button', { name: '复制', exact: true })).toHaveCount(0)
+  })
+
+  test('从预览「填充并复制」：得到替换后的文本，片段原文与已保存状态不变', async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.goto('/')
+    await setDoc(page, K3S)
+    await saveViaToolbar(page)
+
+    await openLibrary(page)
+    const detail = await openDetail(page, ITEM)
+    await detail.getByRole('button', { name: '填充并复制' }).click()
+
+    // 通用变量面板在片段库里直接打开
+    const dialog = page.getByRole('dialog', { name: '填充变量' })
+    await expect(dialog).toBeVisible()
+    const field = dialog.getByRole('textbox', { name: '变量 YOUR_TOKEN 的值' })
+    await expect(field).toBeFocused()
+    // 允许部分填写：没填完也能复制
+    await expect(dialog.getByRole('button', { name: '填充并复制' })).toBeEnabled()
+    await field.fill('MY_TOKEN')
+    await dialog.getByRole('button', { name: '填充并复制' }).click()
+
+    // 剪贴板里是替换后的文本
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(K3S_REPLACED)
+    // 片段原文没被改写：预览正文、片段库存储都还是 YOUR_TOKEN
+    expect(await detailText(page)).toBe(K3S)
+    const stored = await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)
+    expect(stored).toContain('YOUR_TOKEN')
+    expect(stored).not.toContain('MY_TOKEN')
+    // 也没有多出一条片段（窄屏当前在详情页，直接看存储）
+    expect(await readHistory(page)).toHaveLength(1)
+  })
+
+  test('窄屏：命令预览默认折行，第一行的占位符不横向滑动就能看到', async ({ page }) => {
+    test.skip(!isNarrow(page), '窄屏默认折行；桌面跟随「折行」偏好')
+    await page.goto('/')
+    await setDoc(page, K3S)
+    await saveViaToolbar(page)
+
+    await openLibrary(page)
+    const detail = await openDetail(page, ITEM)
+    await expect(detail.locator('.cm-content')).toHaveClass(/cm-lineWrapping/)
+
+    // 第一行的占位符整段落在视口里，且预览框没有横向滚动
+    const viewport = page.viewportSize()
+    const box = await detail.locator('.cm-vp-placeholder').first().boundingBox()
+    expect(box).not.toBeNull()
+    expect(box?.x ?? -1).toBeGreaterThanOrEqual(0)
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport?.width ?? 0)
+    const scroller = await detail.locator('.cm-scroller').evaluate((el) => ({
+      scrollLeft: el.scrollLeft,
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }))
+    expect(scroller.scrollLeft).toBe(0)
+    expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth + 1)
+    expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
+  })
+
+  test('详情 / 预览里的长行：桌面命令跟随「折行」偏好，窄屏默认折行，Prompt 始终软换行', async ({
     page,
   }) => {
     const LONG = `https://example.com/${'a'.repeat(400)}`
@@ -153,15 +265,20 @@ test.describe('手动保存与片段库', () => {
     const detail = await openDetail(page, /^https:\/\/example/)
     expect(await detailText(page)).toBe(LONG)
 
-    // 命令：逐字保留（不插入换行），横滚只在预览框里
-    const body = detail.locator('.detail-body')
+    const body = detail.locator('.cm-scroller')
     const metrics = await body.evaluate((el) => ({
       scrollWidth: el.scrollWidth,
       clientWidth: el.clientWidth,
-      whiteSpace: getComputedStyle(el).whiteSpace,
     }))
-    expect(metrics.whiteSpace).toBe('pre')
-    expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth)
+    if (isNarrow(page)) {
+      // 窄屏默认折行：不横滚，页面也不横向溢出
+      await expect(detail.locator('.cm-content')).toHaveClass(/cm-lineWrapping/)
+      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1)
+    } else {
+      // 桌面默认不折行：逐字保留（不插入换行），横滚只在预览框里
+      await expect(detail.locator('.cm-content')).not.toHaveClass(/cm-lineWrapping/)
+      expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth)
+    }
     expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
     // 预览框没有被长内容撑宽
     const widths = await detail.evaluate((el) => ({
@@ -170,7 +287,7 @@ test.describe('手动保存与片段库', () => {
     }))
     expect(widths.wrap).toBeLessThanOrEqual(widths.article)
 
-    // Prompt：长行折行，预览框不横滚
+    // Prompt：长行始终折行，预览框不横滚
     await openEditorView(page)
     await startNew(page, 'Prompt')
     await setDoc(page, `请总结下面这段话：${LONG}`)
@@ -178,12 +295,11 @@ test.describe('手动保存与片段库', () => {
     await openLibrary(page)
     const promptDetail = await openDetail(page, /^请总结下面这段话/)
     expect(await detailText(page)).toBe(`请总结下面这段话：${LONG}`)
-    const promptMetrics = await promptDetail.locator('.detail-body').evaluate((el) => ({
+    await expect(promptDetail.locator('.cm-content')).toHaveClass(/cm-lineWrapping/)
+    const promptMetrics = await promptDetail.locator('.cm-scroller').evaluate((el) => ({
       scrollWidth: el.scrollWidth,
       clientWidth: el.clientWidth,
-      whiteSpace: getComputedStyle(el).whiteSpace,
     }))
-    expect(promptMetrics.whiteSpace).toBe('pre-wrap')
     expect(promptMetrics.scrollWidth).toBeLessThanOrEqual(promptMetrics.clientWidth + 1)
     expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
   })
@@ -195,7 +311,7 @@ test.describe('手动保存与片段库', () => {
     await saveViaToolbar(page)
     await openLibrary(page)
     const detail = await openDetail(page, ITEM)
-    await detail.getByRole('button', { name: '复制' }).click()
+    await detail.getByRole('button', { name: '复制原文' }).click()
     await expect(page.getByRole('status')).toContainText('已复制「')
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(K3S)
   })
@@ -447,7 +563,7 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
     await expect(savedButton(page)).toBeDisabled()
 
     // 真实剪贴板粘贴：]v 选中 YOUR_TOKEN，c 进入插入后粘贴替换值
-    await page.locator('.cm-content').click()
+    await page.locator('.editor-view .cm-content').click()
     await page.keyboard.press('Escape')
     await page.keyboard.press(']')
     await page.keyboard.press('v')
@@ -542,11 +658,11 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
   test('属性面板按需出现：打开后正文仍可见，页面不横向溢出；关闭回到入口', async ({ page }) => {
     await page.goto('/')
     await setDoc(page, K3S)
-    const before = await page.locator('.cm-content').boundingBox()
+    const before = await page.locator('.editor-view .cm-content').boundingBox()
     const props = await openPropsPanel(page)
     await expect(props.getByRole('textbox', { name: '片段标题' })).toBeVisible()
     if (!isNarrow(page)) {
-      const after = await page.locator('.cm-content').boundingBox()
+      const after = await page.locator('.editor-view .cm-content').boundingBox()
       expect(after?.width).toBeLessThan(before?.width ?? 0)
       // 正文宽度收窄了 320px 的面板，但仍在视口里
       expect(after?.width).toBeGreaterThan(300)
@@ -555,7 +671,7 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
     await closePanel(page)
     await expect(page.locator('.side-panel, .dialog')).toHaveCount(0)
     if (!isNarrow(page)) {
-      const restored = await page.locator('.cm-content').boundingBox()
+      const restored = await page.locator('.editor-view .cm-content').boundingBox()
       expect(Math.round(restored?.width ?? 0)).toBe(Math.round(before?.width ?? 0))
     }
   })
@@ -620,7 +736,7 @@ test.describe('同一入口只留一处；空态不做无意义的展示', () =>
     await expect(copy).not.toHaveClass(/primary/)
     // 卡片上移：贴着正文第一行
     const card = page.locator('.editor-empty-card')
-    const editor = page.locator('.cm-content')
+    const editor = page.locator('.editor-view .cm-content')
     const cardBox = await card.boundingBox()
     const editorBox = await editor.boundingBox()
     expect(cardBox?.y ?? Infinity).toBeLessThan((editorBox?.y ?? 0) + 120)

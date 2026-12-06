@@ -41,14 +41,14 @@ test.describe('Prompt 类型片段', () => {
     await setDoc(page, PROMPT)
 
     // prompt 形态：软换行、不显示行号
-    await expect(page.locator('.cm-content')).toHaveClass(/cm-lineWrapping/)
+    await expect(page.locator('.editor-view .cm-content')).toHaveClass(/cm-lineWrapping/)
     await expect(page.locator('.cm-gutters')).toBeHidden()
     // 状态栏换成字数 + 预估 token（估算）
     const status = page.locator('.statusbar')
     await expect(status).toContainText('字')
     await expect(status).toContainText('tokens（估算）')
     // {{变量}} ×2 与 [请填写背景] 都被标记为占位符
-    await expect(page.locator('.cm-vp-placeholder')).toHaveCount(3)
+    await expect(page.locator('.editor-view .cm-vp-placeholder')).toHaveCount(3)
 
     // 先手动保存入库
     await saveViaToolbar(page)
@@ -70,7 +70,7 @@ test.describe('Prompt 类型片段', () => {
     await reopened.getByRole('button', { name: 'Prompt', exact: true }).click()
     await reopened.getByRole('textbox', { name: '搜索片段' }).fill('边界条件')
     const detail = await openDetail(page, /^请审查下面的/)
-    await expect(detail.locator('.detail-body')).toHaveClass(/is-prompt/)
+    await expect(detail.locator('.preview-host')).toHaveClass(/is-prompt/)
     await detail.getByRole('button', { name: '在编辑器中打开' }).click()
     expect(await getDoc(page)).toBe(PROMPT)
 
@@ -212,11 +212,11 @@ test.describe('Prompt 类型片段', () => {
     const langSelect = page.locator('.editor-strip').getByRole('combobox', { name: '语言' })
     await expect(langSelect.locator('option')).toHaveCount(12)
     await expect(langSelect).toHaveValue('shell', { timeout: 5000 })
-    await expect(page.locator('.cm-content')).not.toHaveClass(/cm-lineWrapping/)
+    await expect(page.locator('.editor-view .cm-content')).not.toHaveClass(/cm-lineWrapping/)
 
     // 编辑条上的「折行」开关：打开后长行在编辑器内折行，内容不变
     await page.getByRole('checkbox', { name: '折行' }).check()
-    await expect(page.locator('.cm-content')).toHaveClass(/cm-lineWrapping/)
+    await expect(page.locator('.editor-view .cm-content')).toHaveClass(/cm-lineWrapping/)
     expect((await getDoc(page)).includes('x'.repeat(300))).toBe(true)
     await page.getByRole('checkbox', { name: '折行' }).uncheck()
   })

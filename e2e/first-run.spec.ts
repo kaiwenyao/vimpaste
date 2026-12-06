@@ -20,7 +20,7 @@ test.describe('新用户首开：第一次输入不被 Vim 吞掉', () => {
     await expect(page.getByRole('button', { name: '编辑器模式：—' })).toBeVisible()
     await expect(page.getByText(/Vim 键位 · 按/)).toHaveCount(0)
 
-    await page.locator('.cm-content').click()
+    await page.locator('.editor-view .cm-content').click()
     await page.keyboard.type('echo hi')
     expect(await getDoc(page)).toBe('echo hi')
 
@@ -43,7 +43,7 @@ test.describe('新用户首开：第一次输入不被 Vim 吞掉', () => {
     // 立即切换：提示消失，徽标不再是 NORMAL，焦点回到正文
     await expect(page.getByText(/Vim 键位 · 按/)).toHaveCount(0)
     await expect(page.getByRole('button', { name: '编辑器模式：—' })).toBeVisible()
-    await expect(page.locator('.cm-content')).toBeFocused()
+    await expect(page.locator('.editor-view .cm-content')).toBeFocused()
 
     // 接着就能正常打字
     await page.keyboard.type('echo hi')

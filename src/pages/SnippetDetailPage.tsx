@@ -1,36 +1,26 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { languageLabel } from '../detection/language'
+import { collectFillFields, fillTemplate } from '../detection/variables'
+import type { UnfilledStrategy } from '../detection/variables'
 import type { ApiCollection } from '../cloud/api'
 import type { Snippet, SnippetKind } from '../storage/snippets'
 import { formatFullTime, formatRelativeTime } from '../utils/time'
 import { nextColor } from '../utils/collections'
+import { copyText } from '../utils/clipboard'
+import { clearVarValues, hasRememberedVarValues, lastVarValues, rememberVarValues } from '../utils/varfill'
 import { CollectionFormDialog, ColorDot } from '../components/CollectionDialogs'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { Dialog } from '../components/Dialog'
+import { VariablesPanel } from '../components/EditorPanels'
+import type { FillCopyState } from '../components/EditorPanels'
 import { Menu } from '../components/Menu'
 import type { MenuEntry } from '../components/Menu'
+import { SnippetPreview } from '../components/SnippetPreview'
+import { useIsDesktop } from '../hooks/useMediaQuery'
 import { IconChevronLeft, IconCopy, IconLock, IconPin, IconTerminal } from '../components/icons'
 
-/**
- * Prompt 预览里的变量名（{{host}}）与行内代码（`code`）用等宽：与编辑器里的显示一致。
- * 按这两类记号切片，其余原样输出；纯文本不会被当成 HTML。
- */
-function renderLine(line: string, isPrompt: boolean): ReactNode {
-  if (!isPrompt) return line
-  const parts = line.split(/(\{\{[^{}]+\}\}|`[^`]+`)/g)
-  if (parts.length === 1) return line
-  return parts.map((part, i) =>
-    /^\{\{|^`/.test(part) ? (
-      <code key={i} className="detail-code">
-        {part}
-      </code>
-    ) : (
-      part
-    ),
-  )
-}
-
-/** 正文只渲染前这么多行：超长片段在编辑器里看，详情页不铺几千行 DOM */
-const PREVIEW_MAX_LINES = 500
+/** 复制成功后按钮原位显示「已复制」的时长（与编辑器一致） */
+const COPY_FEEDBACK_MS = 3000
 
 export interface SnippetDetailPageProps {
   entry: Snippet
@@ -45,6 +35,16 @@ export interface SnippetDetailPageProps {
   syncLabel?: string | null
   /** 回收站保留天数：删除确认里如实说明（取自部署配置） */
   retentionDays: number
+  /** 「折行」偏好：命令长行在预览里是否折行（窄屏始终折行，Prompt 始终软换行） */
+  lineWrap?: boolean
+  /** 「在这台设备记住填写的值」偏好（与编辑器共用同一份） */
+  rememberVars?: boolean
+  onRememberChange?: (remember: boolean) => void
+  /** 变量记忆有写入或清除时通知外层刷新「清除记住的值」入口 */
+  onVarMemoryChange?: () => void
+  /** 「填充并复制」时未填字段的处理方式（与编辑器共用同一份非敏感偏好） */
+  unfilledStrategy?: UnfilledStrategy
+  onUnfilledStrategyChange?: (strategy: UnfilledStrategy) => void
   onBack?: () => void
   onOpenInEditor: (id: string) => void
   onCopy: (entry: Snippet) => void
@@ -62,7 +62,9 @@ export interface SnippetDetailPageProps {
 
 /**
  * 一条已保存片段的详情：标题、摘要、正文预览与「属性与同步详情」。
- * 动作只有三个位置固定的入口：复制、在编辑器中打开、⋯（置顶 / 去向 / 收藏夹 / 删除）。
+ * 动作位置固定：在编辑器中打开、复制（或「复制原文」+「填充并复制」）、⋯（置顶 / 去向 / 收藏夹 / 删除）。
+ *
+ * 正文是只读的 CodeMirror 实例（SnippetPreview）：与编辑器同一套主题、语言与占位符装饰。
  */
 export function SnippetDetailPage({
   entry,
@@ -70,6 +72,12 @@ export function SnippetDetailPage({
   collections = [],
   syncLabel = null,
   retentionDays,
+  lineWrap = false,
+  rememberVars = false,
+  onRememberChange,
+  onVarMemoryChange,
+  unfilledStrategy,
+  onUnfilledStrategyChange,
   onBack,
   onOpenInEditor,
   onCopy,
@@ -84,6 +92,16 @@ export function SnippetDetailPage({
 }: SnippetDetailPageProps) {
   const [pendingDelete, setPendingDelete] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  /** 「填充并复制」面板：片段库里直接打开，不必跳到编辑器 */
+  const [fillOpen, setFillOpen] = useState(false)
+  const [fillState, setFillState] = useState<FillCopyState>({ state: 'idle' })
+  const [hasMemory, setHasMemory] = useState(() => hasRememberedVarValues())
+  const firstFieldRef = useRef<HTMLInputElement | null>(null)
+  const fillTimer = useRef(0)
+  const isDesktop = useIsDesktop()
+  const [localStrategy, setLocalStrategy] = useState<UnfilledStrategy>('keep')
+  const activeStrategy = unfilledStrategy ?? localStrategy
+  const changeStrategy = onUnfilledStrategyChange ?? setLocalStrategy
   /** 自动标题：点一下就地补一个标题（回车 / 失焦提交，Esc 放弃） */
   const [renaming, setRenaming] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
@@ -93,15 +111,63 @@ export function SnippetDetailPage({
   const kind = entry.kind ?? 'command'
   const isPrompt = kind === 'prompt'
   const kindWord = isPrompt ? 'Prompt' : '命令'
-  // 行数按逻辑行算：末尾那个换行是「这一行结束了」，不再多算一个空行
-  const lines = useMemo(() => {
-    const all = entry.content.replace(/\r\n/g, '\n').split('\n')
-    return all.length > 1 && all[all.length - 1] === '' ? all.slice(0, -1) : all
-  }, [entry.content])
-  const truncated = lines.length > PREVIEW_MAX_LINES
-  const shown = truncated ? lines.slice(0, PREVIEW_MAX_LINES) : lines
+  // 行数与预览一致：只读实例如实保留正文，尾随换行就是多出一个空行（与编辑器相同）
+  const lineCount = useMemo(
+    () => entry.content.replace(/\r\n/g, '\n').split('\n').length,
+    [entry.content],
+  )
+  const fillFields = useMemo(() => collectFillFields(entry.content, kind), [entry.content, kind])
+  /** 待替换的处数：有占位符时主按钮换成「填充并复制」 */
+  const pendingCount = useMemo(
+    () => fillFields.reduce((sum, field) => sum + field.occurrences.length, 0),
+    [fillFields],
+  )
   const collection = collections.find((c) => c.id === entry.collectionId) ?? null
   const cloudMode = onMoveEntry !== undefined && onCreateCollection !== undefined
+
+  // 换条目时重置表单与结果（渲染期重置模式：只跟随 entry.id）
+  const [fillEntryId, setFillEntryId] = useState(entry.id)
+  const [fillValues, setFillValues] = useState<Record<string, string>>(() =>
+    lastVarValues(
+      entry.id,
+      fillFields.map((field) => field.key),
+    ),
+  )
+  if (fillEntryId !== entry.id) {
+    setFillEntryId(entry.id)
+    setFillValues(
+      lastVarValues(
+        entry.id,
+        fillFields.map((field) => field.key),
+      ),
+    )
+    setFillState({ state: 'idle' })
+    setFillOpen(false)
+  }
+
+  /**
+   * 填充并复制：只影响复制出去的内容，条目原文与「已保存」状态都不动。
+   * 失败时已填的值原样保留，并提供重试与可选中的结果文本。
+   */
+  const handleFillAndCopy = async () => {
+    const filled = fillTemplate(entry.content, fillFields, fillValues, activeStrategy)
+    const channel = await copyText(filled)
+    if (channel === 'failed') {
+      setFillState({ state: 'err', text: filled })
+      return
+    }
+    if (rememberVars) {
+      rememberVarValues(entry.id, fillValues)
+      setHasMemory(true)
+      onVarMemoryChange?.()
+    }
+    setFillState({ state: 'ok' })
+    window.clearTimeout(fillTimer.current)
+    fillTimer.current = window.setTimeout(
+      () => setFillState((prev) => (prev.state === 'ok' ? { state: 'idle' } : prev)),
+      COPY_FEEDBACK_MS,
+    )
+  }
 
   const menuEntries: MenuEntry[] = [
     {
@@ -233,19 +299,39 @@ export function SnippetDetailPage({
                 打开编辑器
               </span>
             </button>
-            <button type="button" className="btn primary" onClick={() => onCopy(entry)}>
-              <IconCopy size={15} />
-              复制
-            </button>
+            {pendingCount > 0 ? (
+              <>
+                <button type="button" className="btn ghost" onClick={() => onCopy(entry)}>
+                  <IconCopy size={15} />
+                  复制原文
+                </button>
+                <button type="button" className="btn primary" onClick={() => setFillOpen(true)}>
+                  填充并复制
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn primary" onClick={() => onCopy(entry)}>
+                <IconCopy size={15} />
+                复制
+              </button>
+            )}
             <Menu label={`片段操作：「${entry.title}」`} entries={menuEntries} />
           </div>
         </div>
         <p className="detail-meta">
           {formatRelativeTime(entry.updatedAt)} · {languageLabel(entry.langId)} ·{' '}
-          {entry.content.length} 字符 · {lines.length} 行
+          {entry.content.length} 字符 · {lineCount} 行
         </p>
-        {(entry.pinned === true || entry.localOnly === true || syncLabel) && (
+        {(pendingCount > 0 ||
+          entry.pinned === true ||
+          entry.localOnly === true ||
+          syncLabel) && (
           <div className="detail-tags">
+            {pendingCount > 0 && (
+              <span className="tag pending" title="正文里还没替换的占位符">
+                {pendingCount} 个待替换
+              </span>
+            )}
             {entry.pinned === true && (
               <span className="tag pinned">
                 <IconPin size={10} />
@@ -276,30 +362,16 @@ export function SnippetDetailPage({
         {entry.note && <p className="detail-note">{entry.note}</p>}
       </header>
 
-      {/* 正文预览：命令 = 等宽 + 行号；Prompt = 无衬线 + 自动折行（不显示行号） */}
+      {/* 正文预览：只读 CodeMirror——语法高亮、占位符装饰、字号与折行都跟编辑器一致 */}
       <section className="detail-body-wrap" aria-label="片段内容">
-        <div className={`detail-body ${isPrompt ? 'is-prompt' : 'is-command'}`} tabIndex={0}>
-          {shown.map((line, i) => (
-            <span key={i} className="detail-line">
-              {!isPrompt && (
-                <span className="detail-ln" aria-hidden="true">
-                  {i + 1}
-                </span>
-              )}
-              <span className="detail-text">
-                {line === '' ? '\u200b' : renderLine(line, isPrompt)}
-              </span>
-            </span>
-          ))}
+        <div className="detail-body" tabIndex={0}>
+          <SnippetPreview
+            content={entry.content}
+            kind={kind}
+            langId={entry.langId}
+            wrap={lineWrap || !isDesktop}
+          />
         </div>
-        {truncated && (
-          <p className="detail-truncated">
-            仅显示前 {PREVIEW_MAX_LINES} 行（共 {lines.length} 行）。
-            <button type="button" className="btn ghost sm" onClick={() => onOpenInEditor(entry.id)}>
-              在编辑器中查看全部
-            </button>
-          </p>
-        )}
       </section>
 
       {/* 属性与同步详情默认折叠：绝大多数时候只需要标题、正文和复制 */}
@@ -357,6 +429,44 @@ export function SnippetDetailPage({
           </div>
         </dl>
       </details>
+
+      {/* 「填充并复制」：通用变量面板，片段库里直接打开；也可以从这里跳到编辑器继续填 */}
+      {fillOpen && (
+        <Dialog
+          open
+          onClose={() => setFillOpen(false)}
+          title="填充变量"
+          variant={isDesktop ? 'center' : 'sheet'}
+          initialFocusRef={firstFieldRef}
+        >
+          <VariablesPanel
+            framed={false}
+            fields={fillFields}
+            values={fillValues}
+            onChange={(key, value) => setFillValues((prev) => ({ ...prev, [key]: value }))}
+            previewText={fillTemplate(entry.content, fillFields, fillValues, activeStrategy)}
+            fillState={fillState}
+            onFillAndCopy={() => void handleFillAndCopy()}
+            onCopyTemplate={() => onCopy(entry)}
+            onOpenInEditor={() => {
+              setFillOpen(false)
+              onOpenInEditor(entry.id)
+            }}
+            unfilledStrategy={activeStrategy}
+            onUnfilledStrategyChange={changeStrategy}
+            remember={rememberVars}
+            onRememberChange={(remember) => onRememberChange?.(remember)}
+            hasMemory={hasMemory}
+            onClearMemory={() => {
+              clearVarValues()
+              setHasMemory(false)
+              onVarMemoryChange?.()
+            }}
+            onClose={() => setFillOpen(false)}
+            firstFieldRef={firstFieldRef}
+          />
+        </Dialog>
+      )}
 
       {/* 删除进回收站：统一确认框，保留天数来自部署配置 */}
       {pendingDelete && (

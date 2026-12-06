@@ -164,7 +164,7 @@ export async function startNew(page: Page, kind: '命令' | 'Prompt'): Promise<v
   else await nav(page).getByRole('button', { name: '新建', exact: true }).click()
   await page.getByRole('menuitem', { name: label, exact: true }).click()
   await expect(page.locator('.editor-view')).toBeVisible()
-  await expect(page.locator('.cm-content')).toBeVisible()
+  await expect(page.locator('.editor-view .cm-content')).toBeVisible()
   await expect(contextBar(page)).toContainText(label)
 }
 

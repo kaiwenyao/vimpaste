@@ -37,7 +37,7 @@ async function seedFullLibrary(page: Page, pinnedIndexes: number[]): Promise<voi
     { key: HISTORY_KEY, pinned: pinnedIndexes },
   )
   await page.reload()
-  await expect(page.locator('.cm-content')).toBeVisible()
+  await expect(page.locator('.editor-view .cm-content')).toBeVisible()
 }
 
 /** 在编辑器里写一条新片段并点保存（此时片段库已满，命名框里会说明清退谁） */

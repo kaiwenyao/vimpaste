@@ -67,7 +67,7 @@ test.describe('视口与布局健壮性（桌面 + 移动）', () => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await page.goto('/')
     await page.evaluate((t) => navigator.clipboard.writeText(t), 'echo hello-vimpaste')
-    await page.locator('.cm-content').click()
+    await page.locator('.editor-view .cm-content').click()
     await page.keyboard.press('ControlOrMeta+v')
     expect(await getDoc(page)).toBe('echo hello-vimpaste')
 
@@ -88,7 +88,7 @@ test.describe('视口与布局健壮性（桌面 + 移动）', () => {
     })
     await page.goto('/')
     await page.getByRole('button', { name: '粘贴内容' }).click()
-    await expect(page.locator('.cm-content')).toBeFocused()
+    await expect(page.locator('.editor-view .cm-content')).toBeFocused()
     await expect(page.getByRole('status')).toHaveText(
       isNarrow(page)
         ? '无法读取剪贴板，请长按正文，在系统菜单里选择「粘贴」'
@@ -99,7 +99,7 @@ test.describe('视口与布局健壮性（桌面 + 移动）', () => {
   test('长命令行横向滚动且不破坏布局', async ({ page }) => {
     await page.goto('/')
     await setDoc(page, `echo ${'x'.repeat(2000)}`)
-    await page.locator('.cm-content').click()
+    await page.locator('.editor-view .cm-content').click()
     await page.keyboard.press('$')
     await page.waitForTimeout(100)
     expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
@@ -140,7 +140,7 @@ test.describe('四种视口下的布局', () => {
       await saveViaToolbar(page)
       await startNew(page, 'Prompt')
       await setDoc(page, PROMPT6)
-      await expect(page.locator('.cm-vp-placeholder')).toHaveCount(6)
+      await expect(page.locator('.editor-view .cm-vp-placeholder')).toHaveCount(6)
       expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
       box = await editorBox(page)
       // 390 × 844、无软键盘、面板关闭：正文区至少可见 12 个 24px 的行高
@@ -153,7 +153,7 @@ test.describe('四种视口下的布局', () => {
 
       // 能输入：点正文后进入插入模式键入，内容随之变化
       // （G 先到最后一行：小屏上正文比视口高，点到的可能是中间某一行）
-      await page.locator('.cm-content').click()
+      await page.locator('.editor-view .cm-content').click()
       await page.keyboard.press('G')
       await page.keyboard.press('A')
       await page.keyboard.insertText('补充一行')

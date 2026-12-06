@@ -2395,6 +2395,12 @@ export default function App() {
                 collections={collections}
                 syncLabel={loggedIn ? entrySyncLabel(entry, syncPaused) : null}
                 retentionDays={trashRetentionDays}
+                lineWrap={lineWrap}
+                rememberVars={rememberVars}
+                onRememberChange={handleRememberChange}
+                onVarMemoryChange={() => setHasVarMemory(hasRememberedVarValues())}
+                unfilledStrategy={unfilledStrategy}
+                onUnfilledStrategyChange={setUnfilledStrategy}
                 onBack={() => navigate(SAVED_PATH)}
                 onOpenInEditor={handleOpenEntry}
                 onCopy={(snippet) => void handleCopyEntry(snippet)}
