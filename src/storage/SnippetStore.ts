@@ -39,6 +39,10 @@ export type UpsertResult =
 
 export type UpsertFailure = 'empty' | 'too-long' | 'storage' | 'full'
 
+/** importMany 的实际结果：只有 ok 时条目才真的在磁盘上 */
+export type ImportResult =
+  { ok: true; added: Snippet[]; evicted: Snippet[] } | { ok: false; reason: 'storage' | 'full' }
+
 /**
  * 片段库已满时，再存一条新片段会发生什么（保存前据此提前告知用户）：
  * - room：还有名额，直接存；
@@ -65,14 +69,23 @@ export interface SnippetStore {
   /**
    * 写入或更新一条，返回实际落盘结果：
    * - 内容为空 / 超过单条上限：直接拒绝，不碰存储；
+   * - 片段库已满且没有任何可清退的条目（全是置顶）：返回 full，不碰存储；
    * - 存储写不进去：返回 storage，内存与磁盘都回到写入之前；
-   * - 片段库已满且全部条目都已置顶（没有任何可清退的）：返回 full，不碰存储；
-   * - 成功：evicted 是因条数上限被挤出的在用条目（通常为空）。
+   * - 成功：evicted 是因条数上限被移入回收站的条目（通常为空）。
    *   匿名本地路径下它们只是被移入回收站（仍可恢复），登录版缓存里则是真的被丢弃。
    */
   upsert(snippet: Snippet): UpsertResult
   /** 片段库已满时，再存一条新片段会发生什么；未满返回 { kind: 'room' } */
   evictionPreview(): EvictionPreview
+  /** 兼容旧入口：已满且能清退时返回那一条；未满 / 全是置顶时返回 null */
+  evictionCandidate(): Snippet | null
+  /** 在用条目是否已达上限 */
+  isFull(): boolean
+  /**
+   * 批量写入（JSON 导入）：一次性落盘，超出上限的条目按同一规则移入回收站。
+   * 写盘失败时内存与磁盘都停在写入之前。
+   */
+  importMany(snippets: readonly Snippet[]): ImportResult
   /**
    * 删除进回收站：写墓碑（deletedAt = now），内容原样保留，保留期内可恢复。
    * 云端模式下会触发 onRemove 钩子 → 入队服务端软删除。写盘失败时返回 false（条目原地不动）。
@@ -154,39 +167,81 @@ export class LocalSnippetStore implements SnippetStore {
     return candidate === null ? { kind: 'blocked' } : { kind: 'evict', entry: candidate }
   }
 
+  evictionCandidate(): Snippet | null {
+    const preview = this.evictionPreview()
+    return preview.kind === 'evict' ? preview.entry : null
+  }
+
+  isFull(): boolean {
+    return this.list.filter((s) => s.deletedAt == null).length >= this.storage.maxEntries
+  }
+
   upsert(snippet: Snippet): UpsertResult {
     // 这两种拒绝不碰存储：磁盘与内存都停在写入之前
     if (snippet.content === '') return { ok: false, reason: 'empty' }
     if (snippet.content.length > SNIPPET_MAX_CHARS) return { ok: false, reason: 'too-long' }
     const before = this.list
+    const isNew = !before.some((s) => s.id === snippet.id)
     // 新条目 + 全部置顶：没有任何可清退的条目。提前拒绝，绝不把刚存的这条挤进回收站
-    if (
-      this.storage.evictToTrash === true &&
-      !before.some((s) => s.id === snippet.id) &&
-      this.evictionPreview().kind === 'blocked'
-    ) {
+    if (isNew && this.storage.evictToTrash === true && this.evictionPreview().kind === 'blocked') {
       return { ok: false, reason: 'full' }
     }
     this.list = upsertSnippet(before, snippet)
-    // 写不进去，或写完后这条没在磁盘上（被上限截掉）：都按失败处理，内存回到写入之前
-    const stored = this.persist() ? this.list.find((s) => s.id === snippet.id) : undefined
+    if (!this.persist()) {
+      this.list = before
+      return { ok: false, reason: 'storage' }
+    }
+    // 写进去了但这条自己被容量规则清退了（它比库里其它条目都旧）：把磁盘也恢复原样
+    const stored = this.list.find((s) => s.id === snippet.id)
     if (!stored || stored.deletedAt != null) {
-      // 后一种情况：这条自己的时间戳比库里其它条目都旧，被清退规则挤进了回收站。
-      // 绝不能对着一条躺在回收站里的条目说「已保存」——磁盘与内存都回到写入之前
       this.list = before
       this.persist()
       return { ok: false, reason: 'storage' }
     }
-    // 被清退的条目：要么直接消失（旧行为），要么带着墓碑进了回收站（evictToTrash）
-    const evicted = before.filter(
-      (s) =>
-        s.deletedAt == null &&
-        s.id !== snippet.id &&
-        !this.list.some((kept) => kept.id === s.id && kept.deletedAt == null),
-    )
+    const evicted = this.evictedSince(before)
     this.hooks.onUpsert?.(stored)
+    for (const entry of evicted) {
+      if (!entry.localOnly) this.hooks.onRemove?.(entry.id)
+    }
     this.emit()
     return { ok: true, snippet: stored, evicted }
+  }
+
+  importMany(snippets: readonly Snippet[]): ImportResult {
+    const incoming = snippets.filter(
+      (s) => s.content !== '' && s.content.length <= SNIPPET_MAX_CHARS,
+    )
+    if (incoming.length === 0) return { ok: true, added: [], evicted: [] }
+    const before = this.list
+    let next = before
+    for (const snippet of incoming) next = upsertSnippet(next, snippet)
+    this.list = next
+    if (!this.persist()) {
+      this.list = before
+      return { ok: false, reason: 'storage' }
+    }
+    // 落盘后仍留在片段库里的才算「新增」；被容量规则清退的进回收站（下面统一报告）
+    const added = incoming
+      .map((s) => this.list.find((kept) => kept.id === s.id))
+      .filter((s): s is Snippet => s !== undefined && s.deletedAt == null)
+    const evicted = this.evictedSince(before)
+    for (const entry of added) {
+      if (!entry.localOnly) this.hooks.onUpsert?.(entry)
+    }
+    for (const entry of evicted) {
+      if (!entry.localOnly) this.hooks.onRemove?.(entry.id)
+    }
+    this.emit()
+    return { ok: true, added, evicted }
+  }
+
+  /** 写入之前在用、写入之后不再在用的条目（容量清退 / 登录缓存直接丢弃的结果） */
+  private evictedSince(before: Snippet[]): Snippet[] {
+    return before.filter(
+      (s) =>
+        s.deletedAt == null &&
+        !this.list.some((kept) => kept.id === s.id && kept.deletedAt == null),
+    )
   }
 
   trash(id: string): boolean {

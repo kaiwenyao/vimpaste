@@ -4,7 +4,7 @@
  * 彻底删除与清空的统一确认框（默认聚焦取消、关闭回到触发按钮、删完焦点交还相邻行），
  * 以及云端加载失败时不假装「回收站是空的」。
  */
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TrashPage } from '../../src/pages/TrashPage'
@@ -86,6 +86,11 @@ function renderTrashPage(overrides: Partial<TrashPageProps> = {}) {
   return props
 }
 
+/** 列表区（桌面右侧还有一块只读预览，同名按钮会重复，断言行内动作时用这个收口） */
+function listRegion() {
+  return within(screen.getByRole('region', { name: '回收站列表' }))
+}
+
 afterEach(cleanup)
 
 describe('TrashPage', () => {
@@ -95,12 +100,12 @@ describe('TrashPage', () => {
 
     expect(screen.getByRole('heading', { name: '回收站' })).toBeInTheDocument()
     expect(screen.getByText('1 条')).toBeInTheDocument()
-    expect(screen.getByText('curl 命令')).toBeInTheDocument()
+    expect(listRegion().getByText('curl 命令')).toBeInTheDocument()
     // 每行自带删除时间（不再按时间分组）
-    expect(screen.getByText(/^删除于 /)).toBeInTheDocument()
-    expect(screen.getByText(/剩余 30 天/)).toBeInTheDocument()
+    expect(listRegion().getByText(/^删除于 /)).toBeInTheDocument()
+    expect(listRegion().getByText(/剩余 30 天/)).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: '恢复「curl 命令」' }))
+    await user.click(listRegion().getByRole('button', { name: '恢复「curl 命令」' }))
     expect(props.onRestore).toHaveBeenCalledWith('e1')
     expect(props.onPurge).not.toHaveBeenCalled()
     expect(props.onEmptyTrash).not.toHaveBeenCalled()
@@ -110,7 +115,7 @@ describe('TrashPage', () => {
     const user = userEvent.setup()
     const props = renderTrashPage()
 
-    const trigger = screen.getByRole('button', { name: '彻底删除「curl 命令」' })
+    const trigger = listRegion().getByRole('button', { name: '彻底删除「curl 命令」' })
     await user.click(trigger)
     const dialog = screen.getByRole('dialog', { name: '彻底删除「curl 命令」？' })
     expect(dialog).toHaveTextContent('这条内容会立即从这台设备上删除，无法恢复。')
@@ -126,7 +131,7 @@ describe('TrashPage', () => {
   it('确认框里按 Esc 或点「取消」只关闭对话框，绝不执行彻底删除；焦点回到触发按钮', async () => {
     const user = userEvent.setup()
     const props = renderTrashPage()
-    const trigger = screen.getByRole('button', { name: '彻底删除「curl 命令」' })
+    const trigger = listRegion().getByRole('button', { name: '彻底删除「curl 命令」' })
 
     await user.click(trigger)
     await user.keyboard('{Escape}')
@@ -146,10 +151,12 @@ describe('TrashPage', () => {
       entries: [entry({ id: 'a', title: 'A' }), entry({ id: 'b', title: 'B' })],
     })
 
-    await user.click(screen.getByRole('button', { name: '彻底删除「A」' }))
+    await user.click(listRegion().getByRole('button', { name: '彻底删除「A」' }))
     await user.click(screen.getByRole('button', { name: '确认彻底删除「A」' }))
     expect(props.onPurge).toHaveBeenCalledWith('a')
-    await waitFor(() => expect(screen.getByRole('button', { name: '恢复「B」' })).toHaveFocus())
+    await waitFor(() =>
+      expect(listRegion().getByRole('button', { name: '恢复「B」' })).toHaveFocus(),
+    )
   })
 
   it('保留天数说明跟随传入值（云端可配置，不写死 30）', () => {
@@ -172,7 +179,7 @@ describe('TrashPage', () => {
 
     cleanup()
     renderTrashPage({ entries: [] })
-    expect(screen.getByText('回收站是空的')).toBeInTheDocument()
+    expect(listRegion().getByText('回收站是空的')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '清空回收站' })).toBeDisabled()
     // 没有可彻底删除的内容，就不再挂「不可恢复」的提醒
     expect(screen.queryByText(/彻底删除与清空回收站不可恢复/)).not.toBeInTheDocument()
@@ -223,6 +230,75 @@ describe('TrashPage', () => {
     const props = renderTrashPage()
     await user.click(screen.getByRole('button', { name: '返回片段库' }))
     expect(props.onBack).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('TrashPage（列表 + 只读预览）', () => {
+  it('桌面：右侧只读预览显示正文全文，可直接恢复或彻底删除', async () => {
+    const user = userEvent.setup()
+    const props = renderTrashPage({
+      entries: [entry({ id: 'a', title: 'A', content: 'line-1\nline-2' })],
+    })
+
+    const preview = screen.getByRole('region', { name: '回收站预览' })
+    expect(preview).toHaveTextContent('A')
+    expect(preview).toHaveTextContent('line-1')
+    expect(preview).toHaveTextContent('line-2')
+    // 预览是只读的：正文仍是 textbox 语义，但不可编辑
+    const body = within(preview).getByRole('textbox')
+    expect(body).toHaveAttribute('aria-readonly', 'true')
+    expect(body).toHaveAttribute('contenteditable', 'false')
+
+    await user.click(within(preview).getByRole('button', { name: '恢复「A」' }))
+    expect(props.onRestore).toHaveBeenCalledWith('a')
+  })
+
+  it('桌面：点另一行，预览跟着换', async () => {
+    const user = userEvent.setup()
+    renderTrashPage({
+      entries: [
+        entry({ id: 'a', title: 'A', content: 'content-a' }),
+        entry({ id: 'b', title: 'B', content: 'content-b' }),
+      ],
+    })
+    const preview = screen.getByRole('region', { name: '回收站预览' })
+    expect(preview).toHaveTextContent('content-a')
+
+    await user.click(listRegion().getByRole('button', { name: /^B/ }))
+    expect(preview).toHaveTextContent('content-b')
+  })
+
+  it('窄屏：单列，点行进入全文预览，返回后回到列表', async () => {
+    const user = userEvent.setup()
+    const props = renderTrashPage({
+      isDesktop: false,
+      entries: [entry({ id: 'a', title: 'A', content: 'content-a' })],
+    })
+
+    expect(screen.queryByRole('region', { name: '回收站预览' })).not.toBeInTheDocument()
+    await user.click(listRegion().getByRole('button', { name: /^A/ }))
+
+    // 全文页：正文 + 恢复 / 彻底删除 + 返回
+    expect(screen.getByRole('article', { name: '回收站内容「A」' })).toHaveTextContent('content-a')
+    expect(screen.queryByRole('region', { name: '回收站列表' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '恢复「A」' }))
+    expect(props.onRestore).toHaveBeenCalledWith('a')
+
+    await user.click(screen.getByRole('button', { name: '返回回收站列表' }))
+    expect(screen.getByRole('region', { name: '回收站列表' })).toBeInTheDocument()
+  })
+
+  it('行结构与片段库一致（.row-list / .row / .row-main），每行都有「恢复」', () => {
+    renderTrashPage({
+      entries: [entry({ id: 'a', title: 'A' }), entry({ id: 'b', title: 'B' })],
+    })
+    const list = document.querySelector('.library-list-col > ul.row-list')
+    expect(list).not.toBeNull()
+    expect(list?.querySelectorAll('li.row')).toHaveLength(2)
+    expect(list?.querySelectorAll('li.row > button.row-main')).toHaveLength(2)
+    // 恢复是每行的动作，位置固定在行尾
+    expect(list?.querySelectorAll('li.row > button.trash-restore')).toHaveLength(2)
   })
 })
 

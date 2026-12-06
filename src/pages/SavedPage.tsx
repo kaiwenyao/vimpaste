@@ -12,7 +12,14 @@ import { ConfirmDialog } from '../components/ConfirmDialog'
 import { CollectionPanel } from '../components/CollectionPanel'
 import { Menu } from '../components/Menu'
 import type { MenuEntry } from '../components/Menu'
-import { IconChevronLeft, IconLock, IconPin, IconSearch, IconTrash } from '../components/icons'
+import {
+  IconChevronLeft,
+  IconCopy,
+  IconLock,
+  IconPin,
+  IconSearch,
+  IconTrash,
+} from '../components/icons'
 
 export type SnippetKindFilter = 'all' | SnippetKind
 
@@ -64,6 +71,10 @@ export interface SavedPageProps {
   trashCount?: number
   onOpenEditor: () => void
   onExport: () => void
+  /** 打开「从 JSON 导入」（文件选择与预览由上层负责）；不传则没有这个入口 */
+  onImport?: () => void
+  /** 窄屏行尾的「填充并复制」：打开这条片段的填充面板 */
+  onOpenFill?: (entry: Snippet) => void
 }
 
 const KIND_FILTERS: { id: SnippetKindFilter; label: string }[] = [
@@ -79,6 +90,156 @@ const noopAsync = async (): Promise<void> => {}
 /** id 里若有引号等字符，选择器要转义 */
 function attrValue(id: string): string {
   return id.replace(/["\\]/g, '\\$&')
+}
+
+/** 触屏上长按一行多久算「长按」（其余操作收在这里） */
+const LONG_PRESS_MS = 500
+
+interface LibraryRowProps {
+  entry: Snippet
+  selected: boolean
+  isDesktop: boolean
+  /** 编辑器里正在编辑的就是这一条 */
+  editing: boolean
+  collection: ApiCollection | null
+  menuEntries: MenuEntry[]
+  onOpen: (id: string) => void
+  onCopy: (entry: Snippet) => void
+  onOpenFill?: (entry: Snippet) => void
+}
+
+/**
+ * 列表的一行。桌面：行尾是「⋯」菜单。
+ * 窄屏：取用是手机上最常见的任务，行尾直接是复制按钮（片段带占位符时是「填充并复制」），
+ * 其余操作改成「长按这一行」或进详情完成。
+ */
+function LibraryRow({
+  entry,
+  selected,
+  isDesktop,
+  editing,
+  collection,
+  menuEntries,
+  onOpen,
+  onCopy,
+  onOpenFill,
+}: LibraryRowProps) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const mainRef = useRef<HTMLButtonElement | null>(null)
+  const pressTimer = useRef(0)
+  const longPressed = useRef(false)
+  const kind = entry.kind ?? 'command'
+  const needsFill = hasFillFields(kind, entry.content)
+
+  const stopPress = () => window.clearTimeout(pressTimer.current)
+  const startPress = () => {
+    if (isDesktop) return
+    longPressed.current = false
+    stopPress()
+    pressTimer.current = window.setTimeout(() => {
+      longPressed.current = true
+      setMenuOpen(true)
+    }, LONG_PRESS_MS)
+  }
+
+  return (
+    <li className={`row ${selected ? 'selected' : ''}`} data-id={entry.id}>
+      <button
+        ref={mainRef}
+        type="button"
+        className="row-main"
+        tabIndex={selected ? 0 : -1}
+        aria-current={selected ? 'true' : undefined}
+        onClick={() => {
+          // 长按刚打开菜单：这一次抬起不算「打开详情」
+          if (longPressed.current) {
+            longPressed.current = false
+            return
+          }
+          onOpen(entry.id)
+        }}
+        onPointerDown={startPress}
+        onPointerUp={stopPress}
+        onPointerLeave={stopPress}
+        onPointerCancel={stopPress}
+        onContextMenu={(e) => {
+          if (!isDesktop) e.preventDefault()
+        }}
+      >
+        <span className="row-title-line">
+          <span
+            className={`row-title truncate${isAutoTitle(entry) ? ' auto' : ''}`}
+            title={isAutoTitle(entry) ? '点击补一个标题' : entry.title}
+          >
+            {entry.title}
+          </span>
+          {entry.pinned === true && (
+            <span className="tag pinned" aria-label="已置顶">
+              <IconPin size={11} />
+            </span>
+          )}
+        </span>
+        {entry.note && <span className="row-note truncate">{entry.note}</span>}
+        <span className="row-meta">
+          <span>{formatRelativeTime(entry.updatedAt)}</span>
+          <span>
+            <span aria-hidden="true">· </span>
+            {languageLabel(entry.langId)}
+          </span>
+          <span>
+            <span aria-hidden="true">· </span>
+            {entry.content.length} 字符
+          </span>
+          <span className="row-tags">
+            <span className={`tag ${kind === 'prompt' ? 'kind-prompt' : 'kind-command'}`}>
+              {kind === 'prompt' ? 'Prompt' : '命令'}
+            </span>
+            {collection !== null && (
+              <span className="tag collection-tag" title={`收藏夹：${collection.name}`}>
+                <ColorDot color={collection.color} size={8} />
+                <span className="truncate">{collection.name}</span>
+              </span>
+            )}
+            {entry.localOnly === true && (
+              <span className="tag local-only" aria-label="仅本机，不同步">
+                <IconLock size={10} />
+                仅本机
+              </span>
+            )}
+            {editing && <span className="tag accent">编辑中</span>}
+          </span>
+        </span>
+      </button>
+      {isDesktop ? (
+        <Menu
+          label={`更多操作：「${entry.title}」`}
+          triggerClassName="btn ghost icon row-menu"
+          entries={menuEntries}
+        />
+      ) : (
+        <>
+          <button
+            type="button"
+            className="btn ghost icon row-copy"
+            aria-label={needsFill ? `填充并复制「${entry.title}」` : `复制「${entry.title}」`}
+            title={needsFill ? '填写占位符后复制，原文不变' : '复制内容'}
+            onClick={() => (needsFill ? onOpenFill?.(entry) : onCopy(entry))}
+          >
+            <IconCopy size={16} />
+          </button>
+          {/* 其余操作：长按这一行打开（触发按钮不渲染，浮层贴着这一行定位） */}
+          <Menu
+            label={`更多操作：「${entry.title}」`}
+            entries={menuEntries}
+            hideTrigger
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            anchorRef={mainRef}
+          />
+        </>
+      )}
+    </li>
+  )
 }
 
 /**
@@ -117,6 +278,8 @@ export function SavedPage({
   trashCount = 0,
   onOpenEditor,
   onExport,
+  onImport,
+  onOpenFill,
 }: SavedPageProps) {
   const [query, setQuery] = useState('')
   /** 键盘选中的那一行（j / k / ↓ / ↑）；点击行、路由里的 detailId 都会同步它 */
@@ -372,7 +535,11 @@ export function SavedPage({
       activeCollectionId !== null ? (
         <div className="list-empty">
           <p className="list-empty-title">这个收藏夹还是空的</p>
-          <p className="list-empty-desc">在条目的「⋯」菜单里可以把它移进来。</p>
+          <p className="list-empty-desc">
+            {isDesktop
+              ? '在条目的「⋯」菜单里可以把它移进来。'
+              : '长按条目，或进入详情，可以把它移进来。'}
+          </p>
           {onSelectCollection && (
             <button type="button" className="btn outline" onClick={() => onSelectCollection(null)}>
               查看全部片段
@@ -413,72 +580,20 @@ export function SavedPage({
   } else {
     listBody = (
       <ul className="row-list" ref={listRef}>
-        {ordered.map((entry) => {
-          const kind = entry.kind ?? 'command'
-          const collection = collections.find((c) => c.id === entry.collectionId) ?? null
-          const selected = entry.id === activeRowId
-          return (
-            <li key={entry.id} className={`row ${selected ? 'selected' : ''}`} data-id={entry.id}>
-              <button
-                type="button"
-                className="row-main"
-                // roving tabindex：整个列表只占一个 Tab 停靠点，行内用 j / k 与方向键移动
-                tabIndex={selected ? 0 : -1}
-                aria-current={selected ? 'true' : undefined}
-                onClick={() => openRow(entry.id)}
-              >
-                <span className="row-title-line">
-                  <span
-                    className={`row-title truncate${isAutoTitle(entry) ? ' auto' : ''}`}
-                    title={isAutoTitle(entry) ? '点击补一个标题' : entry.title}
-                  >
-                    {entry.title}
-                  </span>
-                  {entry.pinned === true && (
-                    <span className="tag pinned" aria-label="已置顶">
-                      <IconPin size={11} />
-                    </span>
-                  )}
-                </span>
-                {entry.note && <span className="row-note truncate">{entry.note}</span>}
-                <span className="row-meta">
-                  <span>{formatRelativeTime(entry.updatedAt)}</span>
-                  <span>
-                    <span aria-hidden="true">· </span>
-                    {languageLabel(entry.langId)}
-                  </span>
-                  <span>
-                    <span aria-hidden="true">· </span>
-                    {entry.content.length} 字符
-                  </span>
-                  <span className="row-tags">
-                    <span className={`tag ${kind === 'prompt' ? 'kind-prompt' : 'kind-command'}`}>
-                      {kind === 'prompt' ? 'Prompt' : '命令'}
-                    </span>
-                    {collection !== null && (
-                      <span className="tag collection-tag" title={`收藏夹：${collection.name}`}>
-                        <ColorDot color={collection.color} size={8} />
-                        <span className="truncate">{collection.name}</span>
-                      </span>
-                    )}
-                    {entry.localOnly === true && (
-                      <span className="tag local-only" aria-label="仅本机，不同步">
-                        <IconLock size={10} />
-                        仅本机
-                      </span>
-                    )}
-                    {entry.id === activeId && <span className="tag accent">编辑中</span>}
-                  </span>
-                </span>
-              </button>
-              <Menu
-                label={`更多操作：「${entry.title}」`}
-                triggerClassName="btn ghost icon row-menu"
-                entries={rowMenu(entry)}
-              />
-            </li>
-          )
-        })}
+        {ordered.map((entry) => (
+          <LibraryRow
+            key={entry.id}
+            entry={entry}
+            selected={entry.id === activeRowId}
+            isDesktop={isDesktop}
+            editing={entry.id === activeId}
+            collection={collections.find((c) => c.id === entry.collectionId) ?? null}
+            menuEntries={rowMenu(entry)}
+            onOpen={openRow}
+            onCopy={onCopy}
+            onOpenFill={onOpenFill}
+          />
+        ))}
       </ul>
     )
   }
@@ -570,6 +685,9 @@ export function SavedPage({
                 label="片段库操作"
                 entries={[
                   { type: 'item', label: '导出全部为 JSON', onSelect: onExport },
+                  ...(onImport
+                    ? [{ type: 'item' as const, label: '从 JSON 导入', onSelect: onImport }]
+                    : []),
                   ...(entries.length > 0
                     ? [
                         { type: 'separator' as const },

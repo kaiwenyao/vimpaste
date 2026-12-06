@@ -1152,7 +1152,8 @@ describe('保存结果以实际落盘为准', () => {
     await openLibrary(user)
     await user.click(screen.getByRole('button', { name: /^回收站（1 条）/ }))
     expect(await screen.findByRole('heading', { name: '回收站' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '恢复「在用 28」' })).toBeInTheDocument()
+    const trashList = screen.getByRole('region', { name: '回收站列表' })
+    expect(within(trashList).getByRole('button', { name: '恢复「在用 28」' })).toBeInTheDocument()
     expect(screen.queryByLabelText('尚未同步到服务器')).not.toBeInTheDocument()
   })
 
@@ -1703,12 +1704,13 @@ describe('片段库与预览', () => {
     // 入口角标显示回收站里有 1 条，点进回收站能看到它
     await user.click(screen.getByRole('button', { name: '回收站（1 条）' }))
     expect(await screen.findByRole('heading', { name: '回收站' })).toBeInTheDocument()
-    expect(screen.getByText('curl 命令')).toBeInTheDocument()
-    expect(screen.getByText(/剩余 30 天/)).toBeInTheDocument()
+    const trashList = screen.getByRole('region', { name: '回收站列表' })
+    expect(within(trashList).getByText('curl 命令')).toBeInTheDocument()
+    expect(within(trashList).getByText(/剩余 30 天/)).toBeInTheDocument()
 
-    // 恢复：回到片段库
-    await user.click(screen.getByRole('button', { name: '恢复「curl 命令」' }))
-    expect(screen.getByText('回收站是空的')).toBeInTheDocument()
+    // 恢复：回到片段库（桌面右侧预览也有同名按钮，限定在列表里点）
+    await user.click(within(trashList).getByRole('button', { name: '恢复「curl 命令」' }))
+    expect(within(trashList).getByText('回收站是空的')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '返回片段库' }))
     await screen.findByRole('heading', { name: '片段库' })
     expect(screen.getByRole('button', { name: /^curl 命令/ })).toBeInTheDocument()
@@ -1718,10 +1720,11 @@ describe('片段库与预览', () => {
     await user.click(screen.getByRole('menuitem', { name: '删除' }))
     await user.click(screen.getByRole('button', { name: '确认删除「curl 命令」' }))
     await user.click(screen.getByRole('button', { name: '回收站（1 条）' }))
-    await user.click(screen.getByRole('button', { name: '彻底删除「curl 命令」' }))
-    expect(screen.getByText('curl 命令')).toBeInTheDocument()
+    const trashList2 = screen.getByRole('region', { name: '回收站列表' })
+    await user.click(within(trashList2).getByRole('button', { name: '彻底删除「curl 命令」' }))
+    expect(within(trashList2).getByText('curl 命令')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '确认彻底删除「curl 命令」' }))
-    expect(screen.getByText('回收站是空的')).toBeInTheDocument()
+    expect(within(trashList2).getByText('回收站是空的')).toBeInTheDocument()
     expect(stored()).toHaveLength(0)
   })
 
@@ -1750,12 +1753,13 @@ describe('片段库与预览', () => {
     window.location.hash = '#/trash'
     window.dispatchEvent(new HashChangeEvent('hashchange'))
     expect(await screen.findByRole('heading', { name: '回收站' })).toBeInTheDocument()
-    expect(screen.getByText('curl 命令')).toBeInTheDocument()
+    const trashList = screen.getByRole('region', { name: '回收站列表' })
+    expect(within(trashList).getByText('curl 命令')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '清空回收站' }))
-    expect(screen.getByText('curl 命令')).toBeInTheDocument()
+    expect(within(trashList).getByText('curl 命令')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '确认清空回收站里的 1 条内容' }))
-    expect(screen.getByText('回收站是空的')).toBeInTheDocument()
+    expect(within(trashList).getByText('回收站是空的')).toBeInTheDocument()
 
     // 彻底没了：连墓碑都不剩
     expect(stored()).toHaveLength(0)
@@ -1791,11 +1795,12 @@ describe('片段库与预览', () => {
     window.location.hash = '#/trash'
     window.dispatchEvent(new HashChangeEvent('hashchange'))
     expect(await screen.findByRole('heading', { name: '回收站' })).toBeInTheDocument()
-    expect(screen.getByText('被删的')).toBeInTheDocument()
+    const trashList = screen.getByRole('region', { name: '回收站列表' })
+    expect(within(trashList).getByText('被删的')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: '恢复「被删的」' }))
+    await user.click(within(trashList).getByRole('button', { name: '恢复「被删的」' }))
     expect(await screen.findByRole('status')).toHaveTextContent('片段库已满，请先删一条再恢复')
-    expect(screen.getByText('被删的')).toBeInTheDocument()
+    expect(within(trashList).getByText('被删的')).toBeInTheDocument()
 
     const list = stored<{ id: string; deletedAt: number | null }>()
     expect(list.filter((s) => s.deletedAt == null)).toHaveLength(30)
@@ -2214,5 +2219,133 @@ describe('首次保存的命名框与自动标题', () => {
     expect(auto).toHaveClass('auto')
     const manual = screen.getByRole('button', { name: /^启动 nginx/ }).querySelector('.row-title')
     expect(manual).not.toHaveClass('auto')
+  })
+})
+
+describe('从 JSON 导入', () => {
+  const NOW = Date.now()
+
+  function exportFile(items: Record<string, unknown>[]): File {
+    return new File(
+      [JSON.stringify({ exportedAt: new Date(NOW).toISOString(), snippets: items })],
+      'vimpaste-export.json',
+      { type: 'application/json' },
+    )
+  }
+
+  function item(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'imp-1',
+      kind: 'command',
+      title: '导入的命令',
+      content: 'echo imported',
+      langId: 'shell',
+      pinned: false,
+      localOnly: false,
+      tags: [],
+      createdAt: new Date(NOW - 1000).toISOString(),
+      updatedAt: new Date(NOW).toISOString(),
+      ...overrides,
+    }
+  }
+
+  async function pickFile(user: ReturnType<typeof userEvent.setup>, file: File) {
+    const input = screen.getByLabelText('选择要导入的 JSON 文件')
+    await user.upload(input, file)
+  }
+
+  it('导入前预览「将新增 X 条，跳过 Y 条重复」，确认后才落库', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem(
+      HISTORY_KEY,
+      JSON.stringify([
+        {
+          id: 'a',
+          title: '已有',
+          content: 'echo hi',
+          langId: 'shell',
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+      ]),
+    )
+    render(<App />)
+    await openLibrary(user)
+    await user.click(screen.getByRole('button', { name: '片段库操作' }))
+    await user.click(screen.getByRole('menuitem', { name: '从 JSON 导入' }))
+
+    await pickFile(
+      user,
+      exportFile([
+        item({ id: 'new-1', content: 'echo one' }),
+        item({ id: 'a', content: 'echo other' }), // id 重复
+        item({ id: 'new-2', content: 'echo hi' }), // 正文重复
+      ]),
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: '从 JSON 导入' })
+    expect(dialog).toHaveTextContent('将新增 1 条，跳过 2 条重复')
+    // 预览阶段不写库
+    expect(stored()).toHaveLength(1)
+
+    await user.click(within(dialog).getByRole('button', { name: '导入 1 条' }))
+    const list = stored<{ id: string; content: string }>()
+    expect(list.map((s) => s.id).sort()).toEqual(['a', 'new-1'])
+    expect(list.find((s) => s.id === 'new-1')?.content).toBe('echo one')
+    expect(await screen.findByRole('status')).toHaveTextContent('已导入 1 条')
+  })
+
+  it('格式不对时说明原因，不写任何数据', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await openLibrary(user)
+    await user.click(screen.getByRole('button', { name: '片段库操作' }))
+    await user.click(screen.getByRole('menuitem', { name: '从 JSON 导入' }))
+
+    await pickFile(user, new File(['{not json'], 'broken.json', { type: 'application/json' }))
+    const dialog = await screen.findByRole('dialog', { name: '从 JSON 导入' })
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('这不是合法的 JSON 文件')
+    expect(within(dialog).getByRole('button', { name: /^导入/ })).toBeDisabled()
+    expect(stored()).toHaveLength(0)
+  })
+
+  it('超出上限时先说明：置顶不被清退，被清退的进回收站', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem(
+      HISTORY_KEY,
+      JSON.stringify(
+        Array.from({ length: 30 }, (_, i) => ({
+          id: `a${i}`,
+          title: `在用 ${i}`,
+          content: `content-${i}`,
+          langId: 'plaintext',
+          createdAt: NOW,
+          // i 越大越新；第 0 条最旧且置顶 —— 它不会被清退
+          updatedAt: NOW + i,
+          pinned: i === 0,
+        })),
+      ),
+    )
+    render(<App />)
+    await openLibrary(user)
+    await user.click(screen.getByRole('button', { name: '片段库操作' }))
+    await user.click(screen.getByRole('menuitem', { name: '从 JSON 导入' }))
+
+    await pickFile(user, exportFile([item({ id: 'new-1', content: 'echo imported' })]))
+    const dialog = await screen.findByRole('dialog', { name: '从 JSON 导入' })
+    expect(dialog).toHaveTextContent('将新增 1 条，跳过 0 条重复')
+    expect(dialog).toHaveTextContent('超出 1 条')
+    expect(dialog).toHaveTextContent('置顶条目不会被清退')
+    expect(dialog).toHaveTextContent('移入回收站')
+    // 导入保留原始时间戳：这条比库里所有条目都旧，所以会直接进回收站——预览里要说清楚
+    expect(dialog).toHaveTextContent('1 条是这次导入的条目')
+
+    await user.click(within(dialog).getByRole('button', { name: '导入 1 条' }))
+    const list = stored<{ id: string; deletedAt: number | null }>()
+    expect(list.filter((s) => s.deletedAt == null)).toHaveLength(30)
+    // 置顶的 a0 还在库里；被清退的是时间戳最旧的那条（刚导入的 new-1），它在回收站里
+    expect(list.find((s) => s.id === 'a0')?.deletedAt).toBeNull()
+    expect(list.find((s) => s.id === 'new-1')?.deletedAt).toEqual(expect.any(Number))
+    expect(list.some((s) => s.id === 'a29')).toBe(true)
   })
 })

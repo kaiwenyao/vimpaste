@@ -345,6 +345,24 @@
   line-height: var(--lh-meta);
 }
 
+/* 菜单页脚：小字 + 盾牌图标，不可聚焦，样式上明确不是菜单项 */
+.menu-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px var(--space-2) 2px;
+  padding: 6px var(--space-2);
+  border-top: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.menu-foot > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
 .menu-check {
   position: relative;
   display: block;

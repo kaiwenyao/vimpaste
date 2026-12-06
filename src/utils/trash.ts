@@ -9,7 +9,7 @@
  * 这些函数不碰 DOM 也不发请求，App / 页面 / 单测共用同一份规则。
  */
 import type { ApiSnippet } from '../cloud/api'
-import type { Snippet } from '../storage/snippets'
+import type { Snippet, SnippetKind } from '../storage/snippets'
 import { TRASH_RETENTION_DAYS, trashDaysLeft } from '../storage/snippets'
 
 export interface TrashEntry {
@@ -18,6 +18,8 @@ export interface TrashEntry {
   note?: string
   content: string
   langId: string
+  /** 片段类型（回收站预览与占位符规则用；旧数据缺省按命令处理） */
+  kind?: SnippetKind
   /** 删除时刻（epoch ms）：云端条目用服务端写入的时间 */
   deletedAt: number
   /** 服务端还不知道这条（未登录，或删除尚未送达）：操作只需处理本地 */
@@ -33,6 +35,7 @@ export function trashEntryFromLocal(snippet: Snippet): TrashEntry | null {
     ...(snippet.note ? { note: snippet.note } : {}),
     content: snippet.content,
     langId: snippet.langId,
+    kind: snippet.kind ?? 'command',
     deletedAt: snippet.deletedAt,
     pending: true,
   }
@@ -47,6 +50,7 @@ export function trashEntryFromServer(snippet: ApiSnippet): TrashEntry | null {
     ...(snippet.note ? { note: snippet.note } : {}),
     content: snippet.content,
     langId: snippet.langId,
+    kind: snippet.kind,
     deletedAt: snippet.deletedAt,
     pending: false,
   }

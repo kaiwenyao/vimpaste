@@ -12,6 +12,8 @@ import type { NoticeState, SaveFailure } from './components/Notice'
 import { SaveNamePopover } from './components/SaveNamePopover'
 import { SaveRiskDialog } from './components/SaveRiskDialog'
 import { HelpDialog } from './components/HelpDialog'
+import { ImportDialog } from './components/ImportDialog'
+import type { ImportDialogState } from './components/ImportDialog'
 import { QuickAccess } from './components/QuickAccess'
 import { SnippetFillDialog } from './components/FillDialog'
 import { SettingsDialog } from './components/SettingsDialog'
@@ -60,7 +62,7 @@ import type {
   UpsertFailure,
   UpsertResult,
 } from './storage/SnippetStore'
-import { loadPrefs, savePrefs } from './storage/prefs'
+import { loadPrefs, savePrefs, effectiveLineWrap } from './storage/prefs'
 import { createHistoryId } from './storage/history'
 import { suggestTitle } from './utils/suggestTitle'
 import { SAVED_PATH, TRASH_PATH, navigate, useHashRoute } from './router'
@@ -72,6 +74,7 @@ import { mergeTrashEntries } from './utils/trash'
 import { isThemePreference, resolveTheme, SYSTEM_THEME_QUERY } from './theme/themes'
 import type { ThemeId, ThemePreference } from './theme/themes'
 import { copyText } from './utils/clipboard'
+import { parseImportJson, planImport } from './utils/importSnippets'
 import { hasOpenDialog, hasOpenMenu, isTextEntry } from './utils/focus'
 import { countWords, estimateTokens } from './utils/textStats'
 import {
@@ -207,8 +210,11 @@ export default function App() {
   const [unfilledStrategy, setUnfilledStrategy] = useState<UnfilledStrategy>(
     () => loadPrefs().unfilledStrategy,
   )
-  /** 命令的长行折行（偏好）：默认横向滚动，开了之后长命令在编辑器内折行显示 */
-  const [lineWrap, setLineWrap] = useState<boolean>(() => loadPrefs().lineWrap)
+  /**
+   * 命令的长行折行偏好：null = 从没选过。实际生效值由 effectiveLineWrap 决定
+   * （窄屏默认折行，桌面默认横向滚动）；用户显式选过之后以选过的值为准。
+   */
+  const [lineWrapPref, setLineWrapPref] = useState<boolean | null>(() => loadPrefs().lineWrap)
   const [hasVarMemory, setHasVarMemory] = useState<boolean>(() => hasRememberedVarValues())
   const [store, setStore] = useState<SnippetStore>(
     () => new LocalSnippetStore(LOCAL_SNIPPET_STORAGE),
@@ -275,6 +281,9 @@ export default function App() {
     () => new Set<string>(),
   )
   const [varValues, setVarValues] = useState<Record<string, string>>({})
+  /** 「从 JSON 导入」的预览状态：解析失败给原因，成功给「新增几条 / 跳过几条」 */
+  const [importState, setImportState] = useState<ImportDialogState | null>(null)
+  const importInputRef = useRef<HTMLInputElement | null>(null)
   /** 打开「填充变量」面板时要把焦点交给哪个字段（通常是第一个未填的）；seq 变化即重新聚焦 */
   const [varFocus, setVarFocus] = useState<{ key: string | null; seq: number }>({
     key: null,
@@ -318,6 +327,8 @@ export default function App() {
   const isDesktop = useIsDesktop()
   const isDesktopRef = useRef(isDesktop)
   useViewportHeight()
+  /** 实际生效的折行：没选过时窄屏折行（第一行的占位符才看得见），选过就听用户的 */
+  const lineWrap = effectiveLineWrap(lineWrapPref, isDesktop)
 
   useEffect(() => {
     langIdRef.current = langId
@@ -572,10 +583,10 @@ export default function App() {
       hintDismissed,
       theme,
       rememberVarValues: rememberVars,
-      lineWrap,
+      lineWrap: lineWrapPref,
       unfilledStrategy,
     })
-  }, [editorMode, fontSize, hintDismissed, theme, rememberVars, lineWrap, unfilledStrategy])
+  }, [editorMode, fontSize, hintDismissed, theme, rememberVars, lineWrapPref, unfilledStrategy])
 
   // 「跟随系统」：系统明暗一变就实时切换（只在这个偏好下监听）
   const [systemThemeId, setSystemThemeId] = useState<ThemeId>(() => resolveTheme('system'))
@@ -1489,6 +1500,65 @@ export default function App() {
     showNotice({ text: '已导出 JSON 文件', kind: 'ok' })
   }, [showNotice])
 
+  /**
+   * 「从 JSON 导入」：文件只在本机读入与解析，原始文件不上传。
+   * 导入前先给出预览（新增几条、跳过几条重复、超出上限会怎么处理），确认后才落库。
+   */
+  const handleImportFile = useCallback(async (file: File) => {
+    let text: string
+    try {
+      text = await file.text()
+    } catch {
+      setImportState({ status: 'error', fileName: file.name, error: '读取文件失败，请重试' })
+      return
+    }
+    const parsed = parseImportJson(text)
+    if (!parsed.ok) {
+      setImportState({ status: 'error', fileName: file.name, error: parsed.error })
+      return
+    }
+    const plan = planImport(
+      storeRef.current.current(),
+      parsed.entries,
+      storeRef.current.maxEntries,
+      parsed.invalid,
+    )
+    setImportState({ status: 'ready', fileName: file.name, plan })
+  }, [])
+
+  const confirmImport = useCallback(() => {
+    const state = importState
+    setImportState(null)
+    if (state === null || state.status !== 'ready') return
+    const session = sessionRef.current
+    // 去向沿用默认：登录版进同步队列（localOnly 为 false、syncState 为 pending），匿名版只落本机
+    const incoming = state.plan.added.map((entry) => ({
+      ...entry,
+      localOnly: false,
+      syncState: (session ? 'pending' : 'local') as SnippetSyncState,
+    }))
+    const result = storeRef.current.importMany(incoming)
+    if (!result.ok) {
+      showNotice({
+        text:
+          result.reason === 'full'
+            ? '片段库已满且没有可清退的条目（置顶不会被清退），没有导入'
+            : '本机存储空间不足，没有导入',
+        kind: 'err',
+        sticky: true,
+      })
+      return
+    }
+    showNotice({
+      text: `已导入 ${result.added.length} 条`,
+      kind: 'ok',
+      note:
+        result.evicted.length > 0
+          ? `${result.evicted.length} 条最久未更新的内容移入回收站`
+          : undefined,
+    })
+  }, [importState, showNotice])
+
   // —— 收藏夹管理（云端模式；运行时动态 import 云模块）——
   // 这些回调不再自己 catch + toast：收藏夹的写操作全部发生在对话框里，
   // 失败信息（如重名 409「同名收藏夹已存在」）要就地显示在对话框内，而不是飘一条 toast。
@@ -2012,7 +2082,10 @@ export default function App() {
         </button>
         <span className="ph-count" title="待替换占位符数量">
           {placeholderCount}
-          <span className="ph-count-word"> 个待替换</span>
+          {/* 窄屏的上下文行只留数字：补上单位「处」，不再是一个孤零零的「3」 */}
+          <span className={compact ? 'ph-count-unit' : 'ph-count-word'}>
+            {compact ? ' 处' : ' 个待替换'}
+          </span>
         </span>
         <button
           type="button"
@@ -2039,7 +2112,8 @@ export default function App() {
             type: 'checkbox' as const,
             label: '自动折行',
             checked: lineWrap,
-            onSelect: () => setLineWrap((prev) => !prev),
+            // 勾选 / 取消都记成显式选择：之后不再随屏幕宽度改变
+            onSelect: () => setLineWrapPref(!lineWrap),
           },
         ]),
     { type: 'separator' },
@@ -2237,7 +2311,7 @@ export default function App() {
                         <input
                           type="checkbox"
                           checked={lineWrap}
-                          onChange={(e) => setLineWrap(e.target.checked)}
+                          onChange={(e) => setLineWrapPref(e.target.checked)}
                         />
                         折行
                       </label>
@@ -2472,6 +2546,8 @@ export default function App() {
             onOpenEditor={() => navigate('/')}
             trashCount={trashEntries.length}
             onExport={handleExport}
+            onImport={() => importInputRef.current?.click()}
+            onOpenFill={(entry) => setFillEntry(entry)}
           />
         </div>
 
@@ -2481,6 +2557,8 @@ export default function App() {
             retentionDays={trashRetentionDays}
             loadError={cloudUser !== null ? trashError : null}
             cloudMode={cloudUser !== null}
+            isDesktop={isDesktop}
+            lineWrap={lineWrap}
             onRefresh={cloudUser !== null ? refreshTrash : undefined}
             onBack={() => navigate(SAVED_PATH)}
             onRestore={handleRestoreFromTrash}
@@ -2514,7 +2592,32 @@ export default function App() {
         cloudMode={import.meta.env.VITE_CLOUD_ENABLED === 'true'}
         loggedIn={loggedIn}
         retentionDays={trashRetentionDays}
+        touch={!isDesktop}
       />
+
+      {/* 「从 JSON 导入」：文件只在本机读取与解析，原始文件不上传 */}
+      <input
+        ref={importInputRef}
+        type="file"
+        accept="application/json,.json"
+        className="visually-hidden"
+        aria-label="选择要导入的 JSON 文件"
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0]
+          // 同一个文件再选一次也要能触发 change
+          e.currentTarget.value = ''
+          if (file) void handleImportFile(file)
+        }}
+      />
+      {importState !== null && (
+        <ImportDialog
+          state={importState}
+          maxEntries={store.maxEntries}
+          retentionDays={trashRetentionDays}
+          onConfirm={confirmImport}
+          onClose={() => setImportState(null)}
+        />
+      )}
 
       {/* 快速取用：任何位置（含编辑器内）按 Ctrl/Cmd+K 都能搜一条片段复制走 */}
       <QuickAccess

@@ -103,7 +103,7 @@ test.describe('键盘操作：片段库 / 全局帮助 / 快速取用', () => {
 
   test('全局按 ? 打开帮助；焦点在正文或输入框里时不触发', async ({ page }) => {
     await page.goto('/')
-    const help = page.getByRole('dialog', { name: '快捷键与使用帮助' })
+    const help = page.getByRole('dialog', { name: /使用帮助$/ })
     await expect(help).toHaveCount(0)
 
     // 焦点在正文里：? 属于内容，不打开帮助（Vim 模式下它是反向搜索）
@@ -112,8 +112,8 @@ test.describe('键盘操作：片段库 / 全局帮助 / 快速取用', () => {
     await expect(help).toHaveCount(0)
     await page.keyboard.press('Escape')
 
-    // 焦点离开正文：? 打开帮助
-    await nav(page).getByRole('button', { name: 'VimPaste' }).click()
+    // 焦点离开正文：? 打开帮助（只移焦点，不重新进入编辑器）
+    await nav(page).getByRole('button', { name: 'VimPaste' }).focus()
     await page.keyboard.press('?')
     await expect(help).toBeVisible()
     await expect(help.getByRole('heading', { name: '片段库' })).toBeVisible()

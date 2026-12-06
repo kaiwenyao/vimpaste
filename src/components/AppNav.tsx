@@ -1,7 +1,7 @@
 import { THEMES } from '../theme/themes'
 import type { ThemePreference } from '../theme/themes'
 import { Menu, NewMenu } from './Menu'
-import { IconHelp, IconMenu, IconSettings, IconUser } from './icons'
+import { IconHelp, IconMenu, IconSettings, IconShield, IconUser } from './icons'
 
 /** 片段库、详情、回收站都算「片段库」这一页 */
 export type AppView = 'editor' | 'library'
@@ -180,7 +180,8 @@ export function AppNav({
             })),
             { type: 'separator' },
             { type: 'item', label: '编辑器设置', onSelect: onOpenSettings },
-            { type: 'item', label: '快捷键帮助', onSelect: onOpenHelp },
+            // 触屏上没有键盘可「快捷键」，入口叫「使用帮助」，内容先讲触屏流程
+            { type: 'item', label: '使用帮助', onSelect: onOpenHelp },
             ...(account
               ? [
                   { type: 'separator' as const },
@@ -198,7 +199,16 @@ export function AppNav({
                 ]
               : []),
             { type: 'separator' },
-            { type: 'info', content: privacyLabel },
+            // 页脚样式：小字 + 盾牌图标，不可聚焦，看起来不像一个可以点的菜单项
+            {
+              type: 'footer',
+              content: (
+                <>
+                  <IconShield size={13} />
+                  <span>{privacyLabel}</span>
+                </>
+              ),
+            },
           ]}
         />
       )}

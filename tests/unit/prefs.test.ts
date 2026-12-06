@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_PREFS, loadPrefs, savePrefs } from '../../src/storage/prefs'
+import { DEFAULT_PREFS, effectiveLineWrap, loadPrefs, savePrefs } from '../../src/storage/prefs'
 import { resolveTheme, systemTheme } from '../../src/theme/themes'
 
 const KEY = 'vimpaste.prefs.v1'
@@ -55,15 +55,23 @@ afterEach(() => {
 })
 
 describe('prefs（非敏感偏好）', () => {
-  it('默认：Vim 键位、字号 14、提示未关闭、跟随系统主题、不记住变量填写值、长行不折行', () => {
+  it('默认：Vim 键位、字号 14、提示未关闭、跟随系统主题、不记住变量填写值、折行没选过', () => {
     systemPrefersLight(false)
     expect(loadPrefs()).toEqual(DEFAULT_PREFS)
     expect(DEFAULT_PREFS.editorMode).toBe('vim')
     expect(DEFAULT_PREFS.fontSize).toBe(14)
     expect(DEFAULT_PREFS.rememberVarValues).toBe(false)
-    expect(DEFAULT_PREFS.lineWrap).toBe(false)
+    // null = 从没选过：桌面横向滚动、窄屏折行（见 effectiveLineWrap）
+    expect(DEFAULT_PREFS.lineWrap).toBeNull()
     expect(DEFAULT_PREFS.unfilledStrategy).toBe('keep')
     expect(DEFAULT_PREFS.theme).toBe('system')
+  })
+
+  it('折行的实际生效值：没选过时窄屏折行、桌面不折行；显式选过就听用户的', () => {
+    expect(effectiveLineWrap(null, false)).toBe(true)
+    expect(effectiveLineWrap(null, true)).toBe(false)
+    expect(effectiveLineWrap(false, false)).toBe(false)
+    expect(effectiveLineWrap(true, true)).toBe(true)
   })
 
   it('未填变量的处理方式：默认保留原占位符；只有 keep / blank 被接受', () => {
@@ -166,17 +174,22 @@ describe('prefs（非敏感偏好）', () => {
       hintDismissed: false,
       theme: 'system',
       rememberVarValues: false,
-      lineWrap: false,
+      lineWrap: null,
       unfilledStrategy: 'keep',
     })
     expect(JSON.stringify(prefs)).not.toContain('secret')
   })
 
-  it('长行折行：只有显式的 true 才开启（旧偏好没有这个字段时保持横向滚动）', () => {
+  it('长行折行：显式的 true / false 都算数，其它值与旧偏好缺字段一律视为「没选过」', () => {
     localStorage.setItem(KEY, JSON.stringify({ lineWrap: true }))
     expect(loadPrefs().lineWrap).toBe(true)
-    localStorage.setItem(KEY, JSON.stringify({ lineWrap: 1 }))
+    // 显式关掉：窄屏也不再默认折行
+    localStorage.setItem(KEY, JSON.stringify({ lineWrap: false }))
     expect(loadPrefs().lineWrap).toBe(false)
+    localStorage.setItem(KEY, JSON.stringify({ lineWrap: 1 }))
+    expect(loadPrefs().lineWrap).toBeNull()
+    localStorage.setItem(KEY, JSON.stringify({}))
+    expect(loadPrefs().lineWrap).toBeNull()
   })
 
   it('非法 editorMode 且无旧版字段时回落默认', () => {
@@ -192,7 +205,7 @@ describe('prefs（非敏感偏好）', () => {
       hintDismissed: false,
       theme: 'system',
       rememberVarValues: false,
-      lineWrap: false,
+      lineWrap: null,
       unfilledStrategy: 'keep',
     })
   })

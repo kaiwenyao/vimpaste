@@ -95,6 +95,7 @@ test.describe('对话框的键盘与焦点（真实浏览器）', () => {
   })
 
   test('删除确认：焦点在「取消」上，Tab 留在框内，Esc / 回车都不会误删', async ({ page }) => {
+    test.skip(isNarrow(page), '窄屏行尾没有「⋯」：其余操作改长按；删除确认的焦点由回收站用例覆盖')
     await page.goto('/')
     await setDoc(page, K3S)
     await saveViaToolbar(page)

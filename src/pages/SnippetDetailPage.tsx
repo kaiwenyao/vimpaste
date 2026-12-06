@@ -72,7 +72,7 @@ export function SnippetDetailPage({
   collections = [],
   syncLabel = null,
   retentionDays,
-  lineWrap = false,
+  lineWrap,
   rememberVars = false,
   onRememberChange,
   onVarMemoryChange,
@@ -369,7 +369,7 @@ export function SnippetDetailPage({
             content={entry.content}
             kind={kind}
             langId={entry.langId}
-            wrap={lineWrap || !isDesktop}
+            wrap={lineWrap ?? !isDesktop}
           />
         </div>
       </section>

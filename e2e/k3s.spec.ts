@@ -44,7 +44,7 @@ test.describe('K3s 核心验收流程', () => {
     }
 
     // 2. YOUR_TOKEN 被标记，计数为 1
-    await expect(placeholderNav(page)).toContainText('1 个待替换')
+    await expect(placeholderNav(page)).toContainText(isNarrow(page) ? '1 处' : '1 个待替换')
     const deco = page.locator('.editor-view .cm-vp-placeholder').filter({ hasText: 'YOUR_TOKEN' })
     await expect(deco).toHaveCount(1)
 
@@ -91,7 +91,7 @@ test.describe('K3s 核心验收流程', () => {
     await setSel(page, 0)
 
     // 1. 占位值被标记（真实值 BASE_URL 不标记），计数为 1
-    await expect(placeholderNav(page)).toContainText('1 个待替换')
+    await expect(placeholderNav(page)).toContainText(isNarrow(page) ? '1 处' : '1 个待替换')
     const deco = page.locator('.editor-view .cm-vp-placeholder').filter({ hasText: '你的 API Key' })
     await expect(deco).toHaveCount(1)
 

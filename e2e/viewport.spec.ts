@@ -103,11 +103,18 @@ test.describe('视口与布局健壮性（桌面 + 移动）', () => {
     await page.keyboard.press('$')
     await page.waitForTimeout(100)
     expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
-    // 横滚发生在编辑器内部
+    // 窄屏默认折行；桌面默认横向滚动，且横滚只发生在编辑器内部
     const scroller = page.locator('.cm-scroller')
-    expect(await scroller.evaluate((el) => el.scrollWidth)).toBeGreaterThan(
-      await scroller.evaluate((el) => el.clientWidth),
-    )
+    if (isNarrow(page)) {
+      await expect(page.locator('.editor-view .cm-content')).toHaveClass(/cm-lineWrapping/)
+      expect(await scroller.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
+        await scroller.evaluate((el) => el.clientWidth) + 1,
+      )
+    } else {
+      expect(await scroller.evaluate((el) => el.scrollWidth)).toBeGreaterThan(
+        await scroller.evaluate((el) => el.clientWidth),
+      )
+    }
     expect(await getDoc(page)).toBe(`echo ${'x'.repeat(2000)}`)
   })
 })
