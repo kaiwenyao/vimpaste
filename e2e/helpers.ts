@@ -86,10 +86,13 @@ export function copyButton(page: Page): Locator {
 }
 
 /**
- * 复制原模板（不替换变量）。桌面上是上下文栏的「复制」；
- * 窄屏上带变量的 Prompt 的动作条被「填充并复制」占着，原模板在「⋯」菜单里。
+ * 复制原模板（不替换变量）。
+ * - Prompt：桌面上下文栏的次要按钮「复制原模板」；窄屏在「⋯」菜单里。
+ * - 命令：主按钮就是「复制全部」，没有单独的入口。
  */
 export async function copyRawTemplate(page: Page): Promise<void> {
+  const raw = page.getByRole('button', { name: '复制原模板', exact: true }).first()
+  if (await raw.isVisible()) return raw.click()
   const direct = copyButton(page)
   if (await direct.isVisible()) return direct.click()
   await editorMenuTrigger(page).click()
@@ -196,10 +199,19 @@ export async function closePanel(page: Page): Promise<void> {
   await expect(page.locator('.side-panel')).toHaveCount(0)
 }
 
-/** 「填充变量」面板：只在 Prompt 有变量时出现 */
+/**
+ * 「填充变量」面板：命令有占位符、Prompt 有变量时都可用。
+ * 桌面在编辑条上（「填充变量 n/m」开关）；窄屏 Prompt 用上下文行的完成度，命令收在「⋯」菜单里。
+ */
 export async function openVarsPanel(page: Page): Promise<Locator> {
   if (isNarrow(page)) {
-    await page.getByRole('button', { name: /^填充变量，已填写/ }).click()
+    const chip = page.getByRole('button', { name: /^填充变量，已填写/ })
+    if (await chip.isVisible()) {
+      await chip.click()
+    } else {
+      await editorMenuTrigger(page).click()
+      await page.getByRole('menuitem', { name: '填充变量', exact: true }).click()
+    }
     const sheet = page.getByRole('dialog', { name: '填充变量' })
     await expect(sheet).toBeVisible()
     return sheet

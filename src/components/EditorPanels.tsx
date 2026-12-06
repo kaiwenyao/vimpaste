@@ -9,7 +9,8 @@ import {
 import type { ApiCollection } from '../cloud/api'
 import { LANGUAGES } from '../detection/language'
 import type { LangId } from '../detection/language'
-import { fillPromptTemplate } from '../detection/placeholders'
+import { fillProgress } from '../detection/variables'
+import type { FillField, UnfilledStrategy } from '../detection/variables'
 import {
   SNIPPET_NOTE_MAX_CHARS,
   SNIPPET_TITLE_MAX_CHARS,
@@ -357,14 +358,25 @@ export function PropertiesPanel({
 
 export type FillCopyState = { state: 'idle' | 'ok' } | { state: 'err'; text: string }
 
+/**
+ * 「填充变量」面板：命令占位符与 Prompt 变量共用（ui-ux-optimization.md 第 4、5 项）。
+ * - 相同的占位文本合并成一个字段：填一次，正文里所有出现位置一起替换；
+ * - 「填充并复制」只影响复制出去的内容，编辑器里的原文永远不动；
+ * - 允许部分填写：还有未填字段时就地选择「保留原占位符」或「留空」；
+ * - 聚焦某个字段时，正文里这个字段的所有出现位置一起高亮（onFieldFocus）。
+ */
 export function VariablesPanel({
-  template,
-  names,
+  fields,
   values,
   onChange,
+  previewText,
   fillState,
   onFillAndCopy,
   onCopyTemplate,
+  unfilledStrategy,
+  onUnfilledStrategyChange,
+  onFieldFocus,
+  focusRequest,
   remember,
   onRememberChange,
   hasMemory,
@@ -373,15 +385,23 @@ export function VariablesPanel({
   framed = true,
   firstFieldRef,
 }: {
-  /** 模板正文（编辑器当前内容，可能是未保存的草稿） */
-  template: string
-  names: string[]
+  /** 字段列表：相同占位文本已合并（见 detection/variables.ts） */
+  fields: FillField[]
   values: Record<string, string>
-  onChange: (name: string, value: string) => void
+  onChange: (key: string, value: string) => void
+  /** 填充后的文本（未填字段按当前策略处理），用于复制前预览 */
+  previewText: string
   /** 最近一次「填充并复制」的实际结果：err 时带着替换后的文本供手动复制 */
   fillState: FillCopyState
   onFillAndCopy: () => void
   onCopyTemplate: () => void
+  /** 未填字段的处理方式（记在非敏感偏好里） */
+  unfilledStrategy: UnfilledStrategy
+  onUnfilledStrategyChange: (strategy: UnfilledStrategy) => void
+  /** 聚焦 / 失焦某个字段：正文里高亮它的全部出现位置 */
+  onFieldFocus?: (key: string | null) => void
+  /** 打开面板时要把焦点交给哪个字段（通常是第一个未填的）；seq 变化即重新聚焦 */
+  focusRequest?: { key: string | null; seq: number }
   /** 是否在这台设备记住填过的值（默认关闭） */
   remember: boolean
   onRememberChange: (remember: boolean) => void
@@ -389,18 +409,30 @@ export function VariablesPanel({
   onClearMemory: () => void
   onClose: () => void
   framed?: boolean
-  /** 第一个变量输入框：窄屏面板打开时由 Dialog 把焦点交给它 */
+  /** 第一个字段输入框：窄屏面板打开时由 Dialog 把焦点交给它 */
   firstFieldRef?: React.RefObject<HTMLInputElement | null>
 }) {
-  const filled = names.filter((n) => (values[n] ?? '').trim() !== '').length
-  const allFilled = filled === names.length
+  const { filled, unfilled } = fillProgress(fields, values)
   const filledText = fillState.state === 'err' ? fillState.text : ''
   const copied = fillState.state === 'ok'
+  const inputRefs = useRef(new Map<string, HTMLInputElement>())
+
+  // 打开面板（或主按钮要求聚焦某个未填字段）时把焦点交给它
+  useEffect(() => {
+    const wanted = focusRequest?.key ?? null
+    const target =
+      (wanted !== null ? inputRefs.current.get(wanted) : null) ??
+      firstFieldRef?.current ??
+      inputRefs.current.get(fields[0]?.key ?? '')
+    target?.focus()
+    // 只在请求变化时搬动焦点，不打断正在输入的字段
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRequest?.seq])
 
   return (
     <Panel
       title="填充变量"
-      meta={`已填写 ${filled}/${names.length}`}
+      meta={`已填写 ${filled}/${fields.length}`}
       onClose={onClose}
       initialFocusRef={firstFieldRef}
       className="varfill"
@@ -413,9 +445,8 @@ export function VariablesPanel({
           <button
             type="button"
             className={`btn ${copied ? 'success' : 'primary'}`}
-            disabled={!allFilled}
             aria-label="填充并复制"
-            title={allFilled ? '替换变量后复制，原文不变' : '填写全部变量后可用'}
+            title="替换已填的变量后复制，原文不变"
             onClick={onFillAndCopy}
           >
             {copied ? '已复制' : '填充并复制'}
@@ -426,29 +457,72 @@ export function VariablesPanel({
       {/* 底部面板的标题栏不带计数，这里补上完成度 */}
       {!framed && (
         <p className="panel-meta-inline">
-          已填写 {filled}/{names.length}
+          已填写 {filled}/{fields.length}
         </p>
       )}
 
-      {names.map((name, i) => (
-        <label key={name} className="field">
-          <span className="field-label var-name">{name}</span>
+      {fields.map((field, i) => (
+        <label key={field.key} className="field">
+          <span className="field-label var-name">{field.label}</span>
           <input
-            ref={i === 0 ? firstFieldRef : undefined}
+            ref={(el) => {
+              if (el) inputRefs.current.set(field.key, el)
+              else inputRefs.current.delete(field.key)
+              if (i === 0 && firstFieldRef) {
+                firstFieldRef.current = el
+              }
+            }}
             type="text"
             className="input"
-            aria-label={`变量 ${name} 的值`}
-            placeholder={`填写 ${name}`}
-            value={values[name] ?? ''}
-            onChange={(e) => onChange(name, e.target.value)}
+            aria-label={`变量 ${field.label} 的值`}
+            value={values[field.key] ?? ''}
+            onChange={(e) => onChange(field.key, e.target.value)}
+            onFocus={() => onFieldFocus?.(field.key)}
+            onBlur={() => onFieldFocus?.(null)}
           />
+          <span className="field-hint var-occurrences">出现 {field.occurrences.length} 次</span>
         </label>
       ))}
 
-      {/* 复制前可预览：未填写的变量在结果里保持原样 */}
+      {/* 还有未填字段：就地选择怎么处理（选择记进偏好，不记任何值） */}
+      {unfilled.length > 0 && (
+        <fieldset className="choice-group unfilled-choice">
+          <legend className="field-label">
+            还有 {unfilled.length} 个没填，复制时
+          </legend>
+          <label className="choice">
+            <input
+              type="radio"
+              name="unfilled-strategy"
+              value="keep"
+              checked={unfilledStrategy === 'keep'}
+              onChange={() => onUnfilledStrategyChange('keep')}
+            />
+            <span className="choice-text">
+              <span className="choice-label">保留原占位符</span>
+              <span className="choice-desc">没填的地方原样复制出去。</span>
+            </span>
+          </label>
+          <label className="choice">
+            <input
+              type="radio"
+              name="unfilled-strategy"
+              value="blank"
+              checked={unfilledStrategy === 'blank'}
+              onChange={() => onUnfilledStrategyChange('blank')}
+            />
+            <span className="choice-text">
+              <span className="choice-label">留空</span>
+              <span className="choice-desc">没填的地方复制成空串。</span>
+            </span>
+          </label>
+        </fieldset>
+      )}
+
+      {/* 复制前可预览：未填写的字段按当前策略处理 */}
       <details className="panel-details">
         <summary>预览替换结果</summary>
-        <pre className="fill-preview">{fillPromptTemplate(template, values)}</pre>
+        <pre className="fill-preview">{previewText}</pre>
       </details>
 
       <div className="panel-group">

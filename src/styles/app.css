@@ -459,6 +459,28 @@
   color: var(--accent-ink);
 }
 
+/* 字段下方注明「出现 N 次」：只在多处出现时才有信息量，但始终写出来更好核对 */
+.var-occurrences {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 未填字段的处理方式：就地选择，面板内的小号单选卡片 */
+.unfilled-choice {
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.unfilled-choice legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+
+.unfilled-choice .choice {
+  padding: var(--space-2);
+}
+
 .panel-error {
   display: flex;
   flex-direction: column;

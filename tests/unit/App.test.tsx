@@ -1172,7 +1172,7 @@ describe('Prompt 变量：填充并复制', () => {
     return within(document.querySelector('.side-panel') as HTMLElement)
   }
 
-  it('替换变量后复制，模板原文不变；没填完时主操作不可用', async () => {
+  it('替换变量后复制，模板原文不变；没填完也能复制（默认保留原占位符）', async () => {
     const user = userEvent.setup()
     const writeText = mockClipboard()
     render(<App />)
@@ -1181,20 +1181,79 @@ describe('Prompt 变量：填充并复制', () => {
     const panel = await openVars(user)
     expect(panel.getByText('已填写 0/2')).toBeInTheDocument()
     const fillBtn = panel.getByRole('button', { name: '填充并复制' })
-    expect(fillBtn).toBeDisabled()
+    // 部分填写也可用
+    expect(fillBtn).toBeEnabled()
 
     await user.type(panel.getByRole('textbox', { name: '变量 语言 的值' }), 'Go')
-    await user.type(panel.getByRole('textbox', { name: '变量 读者 的值' }), '新人')
-    expect(panel.getByText('已填写 2/2')).toBeInTheDocument()
+    expect(panel.getByText('已填写 1/2')).toBeInTheDocument()
     // 复制前可预览替换结果
     await user.click(panel.getByText('预览替换结果'))
-    expect(panel.getByText('请用 Go 写一段说明，面向 新人。')).toBeInTheDocument()
+    expect(panel.getByText('请用 Go 写一段说明，面向 {{读者}}。')).toBeInTheDocument()
 
     await user.click(fillBtn)
-    expect(writeText).toHaveBeenCalledWith('请用 Go 写一段说明，面向 新人。')
+    expect(writeText).toHaveBeenCalledWith('请用 Go 写一段说明，面向 {{读者}}。')
     expect(await screen.findByRole('status')).toHaveTextContent('已复制填充后的内容')
     // 模板原文保持原值
     expect(getDoc()).toBe(PROMPT)
+  })
+
+  it('部分填写：就地选择「留空」，选择记进偏好，原文仍不变', async () => {
+    const user = userEvent.setup()
+    const writeText = mockClipboard()
+    render(<App />)
+    await startPrompt(user)
+    setDoc(PROMPT)
+    const panel = await openVars(user)
+    await user.type(panel.getByRole('textbox', { name: '变量 语言 的值' }), 'Go')
+    await user.click(panel.getByRole('radio', { name: /留空/ }))
+    await user.click(panel.getByRole('button', { name: '填充并复制' }))
+
+    expect(writeText).toHaveBeenCalledWith('请用 Go 写一段说明，面向 。')
+    expect(getDoc()).toBe(PROMPT)
+    // 选择记进非敏感偏好；填写的值不落盘
+    expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}')).toMatchObject({
+      unfilledStrategy: 'blank',
+    })
+    expect(localStorage.getItem(VARFILL_KEY)).toBeNull()
+  })
+
+  it('桌面上下文栏的主按钮是「填充并复制 · x/y」：没填完时打开面板并聚焦第一个未填字段', async () => {
+    const user = userEvent.setup()
+    mockClipboard()
+    render(<App />)
+    await startPrompt(user)
+    setDoc(PROMPT)
+    const primary = await screen.findByRole('button', { name: /^填充并复制（已填写/ })
+    expect(primary).toHaveTextContent('填充并复制 · 0/2')
+    // 「复制原模板」降为次要按钮
+    expect(screen.getByRole('button', { name: '复制原模板' })).toBeInTheDocument()
+
+    await user.click(primary)
+    let panel = within(document.querySelector('.side-panel') as HTMLElement)
+    await user.type(panel.getByRole('textbox', { name: '变量 语言 的值' }), 'Go')
+    await user.click(screen.getByRole('button', { name: '关闭面板' }))
+    await user.click(screen.getByRole('button', { name: /^填充并复制（已填写/ }))
+    // 焦点落在第一个未填字段（读者），而不是第一个字段
+    panel = within(document.querySelector('.side-panel') as HTMLElement)
+    await waitFor(() =>
+      expect(panel.getByRole('textbox', { name: '变量 读者 的值' })).toHaveFocus(),
+    )
+  })
+
+  it('全部填完时主按钮直接复制，不再打开面板', async () => {
+    const user = userEvent.setup()
+    const writeText = mockClipboard()
+    render(<App />)
+    await startPrompt(user)
+    setDoc(PROMPT)
+    const panel = await openVars(user)
+    await user.type(panel.getByRole('textbox', { name: '变量 语言 的值' }), 'Go')
+    await user.type(panel.getByRole('textbox', { name: '变量 读者 的值' }), '新人')
+    await user.click(screen.getByRole('button', { name: '关闭面板' }))
+
+    await user.click(screen.getByRole('button', { name: /^填充并复制（已填写 2\/2/ }))
+    expect(writeText).toHaveBeenCalledWith('请用 Go 写一段说明，面向 新人。')
+    expect(document.querySelector('.side-panel')).toBeNull()
   })
 
   it('复制失败：已填的值都还在，提供重试与可手动复制的结果', async () => {
@@ -1268,6 +1327,78 @@ describe('Prompt 变量：填充并复制', () => {
     await user.type(panel.getByRole('textbox', { name: '变量 语言 的值' }), 'Go')
     await user.click(panel.getByRole('button', { name: '复制原模板' }))
     expect(writeText).toHaveBeenCalledWith(PROMPT)
+  })
+})
+
+describe('命令占位符：填充并复制（原文不动）', () => {
+  const CMD = [
+    "curl -sfL https://get.k3s.io | K3S_TOKEN='YOUR_TOKEN' sh -s - server \\",
+    '  --server https://<HOST>:6443 \\',
+    '  --token YOUR_TOKEN',
+  ].join('\n')
+
+  function mockClipboard() {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    return writeText
+  }
+
+  it('相同占位符合并成一个字段：填一次，所有出现位置一起替换；正文与保存状态都不变', async () => {
+    const user = userEvent.setup()
+    const writeText = mockClipboard()
+    render(<App />)
+    setDoc(CMD)
+
+    // 命令的主按钮仍是「复制全部」；编辑条上出现「填充变量」开关
+    expect(screen.getByRole('button', { name: '复制' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: '填充变量' }))
+    const panel = within(document.querySelector('.side-panel') as HTMLElement)
+    expect(panel.getByText('已填写 0/2')).toBeInTheDocument()
+    expect(panel.getByText('出现 2 次')).toBeInTheDocument()
+
+    await user.type(panel.getByRole('textbox', { name: '变量 YOUR_TOKEN 的值' }), 'abc123')
+    await user.type(panel.getByRole('textbox', { name: '变量 <HOST> 的值' }), '10.10.0.11')
+    await user.click(panel.getByRole('button', { name: '填充并复制' }))
+
+    expect(writeText).toHaveBeenCalledWith(
+      "curl -sfL https://get.k3s.io | K3S_TOKEN='abc123' sh -s - server \\\n  --server https://10.10.0.11:6443 \\\n  --token abc123",
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent('已复制填充后的内容')
+    // 原文不动，也没有因为复制而入库
+    expect(getDoc()).toBe(CMD)
+    expect(stored()).toHaveLength(0)
+    expect(saveBtn()).toBeEnabled()
+  })
+
+  it('命令也遵守「记住填写的值」：默认不落盘，打开后才写本机', async () => {
+    const user = userEvent.setup()
+    mockClipboard()
+    render(<App />)
+    setDoc(CMD)
+    await user.click(await screen.findByRole('button', { name: '填充变量' }))
+    const panel = within(document.querySelector('.side-panel') as HTMLElement)
+    await user.type(panel.getByRole('textbox', { name: '变量 YOUR_TOKEN 的值' }), 'abc123')
+    await user.click(panel.getByRole('button', { name: '填充并复制' }))
+    await screen.findByRole('status')
+    expect(localStorage.getItem(VARFILL_KEY)).toBeNull()
+
+    await user.click(panel.getByRole('switch', { name: '在这台设备记住填写的值' }))
+    await user.click(panel.getByRole('button', { name: '填充并复制' }))
+    await screen.findByRole('status')
+    expect(localStorage.getItem(VARFILL_KEY)).toContain('abc123')
+  })
+
+  it('聚焦字段时正文里它的全部出现位置一起高亮', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    setDoc(CMD)
+    await user.click(await screen.findByRole('button', { name: '填充变量' }))
+    const panel = within(document.querySelector('.side-panel') as HTMLElement)
+    await user.click(panel.getByRole('textbox', { name: '变量 YOUR_TOKEN 的值' }))
+    await waitFor(() =>
+      expect(document.querySelectorAll('.cm-vp-placeholder.cm-vp-focused')).toHaveLength(2),
+    )
+    expect(getDoc()).toBe(CMD)
   })
 })
 

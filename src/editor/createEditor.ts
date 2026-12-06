@@ -21,9 +21,11 @@ import { type EditorMode } from './editorMode'
 import {
   editorKindFacet,
   currentPlaceholderField,
+  focusedFieldState,
   placeholderField,
   placeholderHighlight,
   placeholderRanges,
+  setFocusedField,
 } from './placeholderField'
 import { markdownLite } from './markdownLite'
 import { vimpasteSyntax, vimpasteTheme } from './theme'
@@ -45,6 +47,8 @@ export interface EditorApi {
   setKind(kind: SnippetKind): Promise<void>
   /** 命令的长行折行：默认横向滚动（内容不变）；prompt 始终折行，不受这里影响 */
   setLineWrap(wrap: boolean): void
+  /** 「填充变量」面板聚焦的字段：正文里它的所有出现位置一起高亮；null = 取消高亮 */
+  setFocusedField(key: string | null): void
   setDoc(text: string): void
   destroy(): void
 }
@@ -109,6 +113,7 @@ export function createEditor(
     bracketMatching(),
     placeholderField,
     currentPlaceholderField,
+    focusedFieldState,
     placeholderHighlight,
     search({ top: true }),
     vimpasteTheme,
@@ -184,6 +189,9 @@ export function createEditor(
           currentKind === 'prompt' || wrap ? EditorView.lineWrapping : [],
         ),
       })
+    },
+    setFocusedField(key) {
+      view.dispatch({ effects: setFocusedField.of(key) })
     },
     setDoc(text) {
       view.dispatch({

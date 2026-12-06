@@ -62,7 +62,15 @@ describe('prefs（非敏感偏好）', () => {
     expect(DEFAULT_PREFS.fontSize).toBe(14)
     expect(DEFAULT_PREFS.rememberVarValues).toBe(false)
     expect(DEFAULT_PREFS.lineWrap).toBe(false)
+    expect(DEFAULT_PREFS.unfilledStrategy).toBe('keep')
     expect(DEFAULT_PREFS.theme).toBe('system')
+  })
+
+  it('未填变量的处理方式：默认保留原占位符；只有 keep / blank 被接受', () => {
+    localStorage.setItem(KEY, JSON.stringify({ unfilledStrategy: 'blank' }))
+    expect(loadPrefs().unfilledStrategy).toBe('blank')
+    localStorage.setItem(KEY, JSON.stringify({ unfilledStrategy: 'delete-everything' }))
+    expect(loadPrefs().unfilledStrategy).toBe('keep')
   })
 
   it('没有存过主题时偏好是「跟随系统」，实际配色按系统明暗解析', () => {
@@ -115,6 +123,7 @@ describe('prefs（非敏感偏好）', () => {
       theme: 'light',
       rememberVarValues: true,
       lineWrap: true,
+      unfilledStrategy: 'blank',
     })
     expect(loadPrefs()).toEqual({
       editorMode: 'emacs',
@@ -123,6 +132,7 @@ describe('prefs（非敏感偏好）', () => {
       theme: 'light',
       rememberVarValues: true,
       lineWrap: true,
+      unfilledStrategy: 'blank',
     })
   })
 
@@ -146,6 +156,7 @@ describe('prefs（非敏感偏好）', () => {
         historyPanelOpen: false,
         rememberVarValues: 'yes',
         lineWrap: 'yes',
+        unfilledStrategy: 'nope',
       }),
     )
     const prefs = loadPrefs()
@@ -156,6 +167,7 @@ describe('prefs（非敏感偏好）', () => {
       theme: 'system',
       rememberVarValues: false,
       lineWrap: false,
+      unfilledStrategy: 'keep',
     })
     expect(JSON.stringify(prefs)).not.toContain('secret')
   })
@@ -181,6 +193,7 @@ describe('prefs（非敏感偏好）', () => {
       theme: 'system',
       rememberVarValues: false,
       lineWrap: false,
+      unfilledStrategy: 'keep',
     })
   })
 
@@ -192,6 +205,7 @@ describe('prefs（非敏感偏好）', () => {
       theme: 'contrast',
       rememberVarValues: false,
       lineWrap: false,
+      unfilledStrategy: 'keep',
     })
     const raw = localStorage.getItem(KEY) ?? ''
     expect(raw).toBe(
@@ -202,6 +216,7 @@ describe('prefs（非敏感偏好）', () => {
         theme: 'contrast',
         rememberVarValues: false,
         lineWrap: false,
+        unfilledStrategy: 'keep',
       }),
     )
   })

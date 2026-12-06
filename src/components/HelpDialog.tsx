@@ -110,6 +110,21 @@ export function HelpDialog({
         </p>
       </Section>
 
+      <Section title="填充变量与填充并复制">
+        <p className="help-note">
+          命令里的 <code>YOUR_TOKEN</code>、<code>&lt;IP&gt;</code>、<code>${'{X}'}</code> 等占位符，
+          与 Prompt 的 <code>{'{{变量}}'}</code>、<code>[请填写…]</code> 共用「填充变量」面板。
+          相同的占位文本合并成一个字段，填一次，复制结果里的所有出现位置一起替换；
+          编辑器里的原文永远不变。聚焦字段时正文会高亮它的全部出现位置，并显示出现次数。
+        </p>
+        <p className="help-note">
+          允许只填一部分。还有未填字段时，可以选「保留原占位符」或「留空」，选择只记在偏好里。
+          Prompt 的桌面主按钮是「填充并复制 · x/y」：没填完时打开面板并聚焦第一个未填字段，
+          全部填完时直接复制；「复制原模板」是次要按钮。命令的主按钮仍是「复制全部」，
+          填充入口在编辑条或窄屏「⋯」菜单里。填写的值默认不落盘，只有打开「在这台设备记住填写的值」才写本机。
+        </p>
+      </Section>
+
       <Fold title="Vim 模式按键" open={vim}>
         <Row keys="h j k l" desc="移动；w/b/e 词级移动；0/$ 行首/行尾；gg/G 文件首/尾" />
         <Row keys="f{char} / t{char}" desc="行内查找字符 / 查找前一个字符" />

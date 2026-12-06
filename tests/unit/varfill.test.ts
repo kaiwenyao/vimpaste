@@ -37,6 +37,11 @@ describe('变量值记忆（仅本地语义）', () => {
     expect(lastVarValues('s1', ['语言', '代码'])).toEqual({ 语言: '', 代码: 'y := 2' })
   })
 
+  it('兼容旧版本按变量名记住的值：{{语言}} 能读回旧键「语言」', () => {
+    rememberVarValues('s1', { 语言: 'Go' })
+    expect(lastVarValues('s1', ['{{语言}}'])).toEqual({ '{{语言}}': 'Go' })
+  })
+
   it('按条目隔离；无记录返回空串', () => {
     rememberVarValues('s1', { a: '1' })
     expect(lastVarValues('s2', ['a'])).toEqual({ a: '' })

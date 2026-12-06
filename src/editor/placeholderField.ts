@@ -1,8 +1,12 @@
-import { StateField, Facet } from '@codemirror/state'
+import { StateEffect, StateField, Facet } from '@codemirror/state'
 import type { EditorState } from '@codemirror/state'
 import { Decoration, EditorView } from '@codemirror/view'
 import type { DecorationSet } from '@codemirror/view'
-import { findPlaceholders, findPromptPlaceholders } from '../detection/placeholders'
+import {
+  findPlaceholders,
+  findPromptPlaceholders,
+  promptFieldKey,
+} from '../detection/placeholders'
 import type { SnippetKind } from '../storage/snippets'
 
 /**
@@ -15,6 +19,9 @@ import type { SnippetKind } from '../storage/snippets'
  *
  * 视觉分两档：「当前占位符」用底色 + 实下划线，其余只有一道细下划线。
  * 两种样式都不改变字符宽度与行高（不加 padding、不改字重）。
+ *
+ * 「填充变量」面板聚焦某个字段时，再叠一档 cm-vp-focused：
+ * 这个字段在正文里的所有出现位置一起高亮（复用同一套装饰，不改文本）。
  */
 
 export const editorKindFacet = Facet.define<SnippetKind, SnippetKind>({
@@ -26,6 +33,8 @@ export interface AnyPlaceholderMatch {
   start: number
   end: number
   text: string
+  /** 「填充变量」的字段键：相同占位文本共用一个键（见 detection/variables.ts） */
+  key: string
 }
 
 export interface PlaceholderState {
@@ -34,10 +43,21 @@ export interface PlaceholderState {
 
 function computePlaceholders(state: EditorState): PlaceholderState {
   const text = state.doc.toString()
-  const ranges =
-    state.facet(editorKindFacet) === 'prompt'
-      ? findPromptPlaceholders(text)
-      : findPlaceholders(text)
+  const kind = state.facet(editorKindFacet)
+  const ranges: AnyPlaceholderMatch[] =
+    kind === 'prompt'
+      ? findPromptPlaceholders(text).map((m) => ({
+          start: m.start,
+          end: m.end,
+          text: m.text,
+          key: promptFieldKey(m),
+        }))
+      : findPlaceholders(text).map((m) => ({
+          start: m.start,
+          end: m.end,
+          text: m.text,
+          key: m.text,
+        }))
   return { ranges }
 }
 
@@ -77,22 +97,38 @@ export const currentPlaceholderField = StateField.define<number>({
   },
 })
 
-/** 由占位符范围与「当前下标」生成装饰（纯函数，测试直接调用） */
+/** 面板里聚焦的字段键；null = 没有字段被聚焦 */
+export const setFocusedField = StateEffect.define<string | null>()
+
+export const focusedFieldState = StateField.define<string | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setFocusedField)) value = effect.value
+    }
+    // 正文改了之后字段键可能已经不存在：交给装饰按当前范围重新匹配
+    return value
+  },
+})
+
+/** 由占位符范围、「当前下标」与聚焦字段生成装饰（纯函数，测试直接调用） */
 export function placeholderDecorations(state: EditorState): DecorationSet {
   const ranges = placeholderRanges(state)
   if (ranges.length === 0) return Decoration.none
   const current = state.field(currentPlaceholderField, false) ?? -1
+  const focused = state.field(focusedFieldState, false) ?? null
   return Decoration.set(
-    ranges.map((r, i) =>
-      Decoration.mark({
-        class: i === current ? 'cm-vp-placeholder cm-vp-current' : 'cm-vp-placeholder',
-      }).range(r.start, r.end),
-    ),
+    ranges.map((r, i) => {
+      const classes = ['cm-vp-placeholder']
+      if (i === current) classes.push('cm-vp-current')
+      if (focused !== null && r.key === focused) classes.push('cm-vp-focused')
+      return Decoration.mark({ class: classes.join(' ') }).range(r.start, r.end)
+    }),
     true,
   )
 }
 
 export const placeholderHighlight = EditorView.decorations.compute(
-  [placeholderField, currentPlaceholderField],
+  [placeholderField, currentPlaceholderField, focusedFieldState],
   placeholderDecorations,
 )
