@@ -85,8 +85,14 @@
 }
 
 .nav-link[aria-current='page'] {
-  background: var(--bg-control);
+  background: transparent;
   color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+}
+
+.nav-link[aria-current='page']:hover {
+  background: var(--bg-hover);
 }
 
 .nav-count {
@@ -103,8 +109,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.nav-link[aria-current='page'] .nav-count,
-.app-nav .nav-count {
+.nav-link[aria-current='page'] .nav-count {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
@@ -161,6 +166,24 @@
   flex: none;
 }
 
+/* 类型 chip：命令 / Prompt。始终显示，标题再长也不挤掉它 */
+.context-bar .ctx-kind {
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+/* 「保存 / 复制」前的竖线：把身份与动作分开 */
+.ctx-divider {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 var(--space-1);
+  background: var(--border);
+}
+
 .ctx-title {
   min-width: 0;
   max-width: 60%;
@@ -169,10 +192,13 @@
 }
 
 .ctx-state {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
   color: var(--text-3);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -235,26 +261,69 @@
 }
 
 .save-name-popover {
-  position: absolute;
-  right: 0;
-  z-index: 20;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   width: min(320px, calc(100vw - var(--space-4) * 2));
+  max-height: calc(var(--app-height, 100dvh) - 32px);
+  margin: 0;
   padding: var(--space-3);
+  overflow: auto;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-overlay);
   background: var(--bg-raised);
   box-shadow: var(--shadow);
+  color: var(--text);
 }
 
-.save-name-popover.below {
-  top: calc(100% + var(--space-2));
+@supports (position-area: block-end) {
+  .save-name-popover {
+    position-try-fallbacks: flip-block, flip-inline;
+    margin-block: var(--space-2);
+  }
+
+  .save-name-popover[data-placement='below'] {
+    position-area: block-end span-inline-end;
+  }
+
+  .save-name-popover[data-placement='above'] {
+    position-area: block-start span-inline-end;
+  }
 }
 
-.save-name-popover.above {
-  bottom: calc(100% + var(--space-2));
+@supports not (position-area: block-end) {
+  .save-name-popover {
+    position: fixed;
+    left: var(--space-3);
+    right: var(--space-3);
+    bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-height: 70vh;
+  }
+}
+
+@supports selector(:popover-open) {
+  .save-name-popover {
+    opacity: 0;
+    transform: translateY(4px);
+    transition:
+      opacity var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out),
+      display var(--dur-fast) allow-discrete,
+      overlay var(--dur-fast) allow-discrete;
+  }
+
+  .save-name-popover:popover-open {
+    opacity: 1;
+    transform: none;
+  }
+
+  @starting-style {
+    .save-name-popover:popover-open {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
 }
 
 .save-name-popover .choice-group.compact {
@@ -335,23 +404,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 长行折行开关：编辑条上的一个不起眼的勾选框 */
-.strip-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: var(--space-2);
-  color: var(--text-2);
-  font-size: var(--fs-meta);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.strip-check input {
-  margin: 0;
-  accent-color: var(--accent);
-}
-
 .lang-auto {
   color: var(--accent-ink);
 }
@@ -393,6 +445,15 @@
   color: var(--text-3);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+
+/* 编辑条内部的分组竖线 */
+.strip-sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 var(--space-1);
+  background: var(--border);
 }
 
 .strip-toggle.on .strip-count {
@@ -618,6 +679,13 @@
 
 .status-item {
   flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-item + .status-item::before {
+  content: '·';
+  margin-right: var(--space-2);
+  color: var(--text-3);
 }
 
 .mode-badge {
@@ -727,9 +795,10 @@
 .empty-title {
   margin: 0;
   color: var(--text-2);
-  font-size: 18px;
-  line-height: 24px;
+  font-size: var(--fs-subtitle);
+  line-height: var(--lh-subtitle);
   font-weight: var(--fw-strong);
+  text-wrap: balance;
 }
 
 .empty-desc {
@@ -917,6 +986,20 @@
 
 /* ---------- 窄屏：底部动作条固定一行，面板变成贴底浮层 ---------- */
 
+/* 1024–1279px：导航放不下「设置 / 帮助」的文字，只留图标（名称仍在 aria-label / title 里） */
+@media (max-width: 1279px) {
+  .nav-settings span,
+  .nav-help span {
+    display: none;
+  }
+
+  .nav-settings,
+  .nav-help {
+    width: 32px;
+    padding: 0;
+  }
+}
+
 .action-bar {
   display: none;
 }
@@ -997,14 +1080,12 @@
    * 命名框固定在动作条上方、左右留出安全边距。
    * 动作条里的保存按钮只占半行，向右对齐会让 320px 宽的框跑出屏幕左侧。
    */
-  .action-bar .save-name-popover {
-    position: fixed;
-    left: var(--space-3);
-    right: var(--space-3);
-    bottom: calc(var(--action-bar-h) + env(safe-area-inset-bottom, 0px) + var(--space-2));
-    width: auto;
-    max-height: calc(100vh - var(--action-bar-h) - var(--space-6));
-    overflow-y: auto;
+  /* 没有 anchor positioning 时，命名框在动作条上方展开 */
+  @supports not (position-area: block-end) {
+    .action-bar .save-name-popover {
+      bottom: calc(var(--action-bar-h) + env(safe-area-inset-bottom, 0px) + var(--space-2));
+      max-height: calc(var(--app-height, 100dvh) - var(--action-bar-h) - var(--space-6));
+    }
   }
 
   .side-panel {
@@ -1045,5 +1126,50 @@
   html[data-keyboard] .statusbar,
   html[data-keyboard] .notice {
     display: none;
+  }
+}
+
+/* ---------- 视图切换：hash 路由的转场（src/utils/viewTransition.ts） ---------- */
+
+/* 导航常驻：单独命名后不参与 root 的淡入淡出 */
+.app-nav {
+  view-transition-name: app-nav;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(root) {
+    animation: vt-out var(--dur-fast) var(--ease-out) both;
+  }
+
+  ::view-transition-new(root) {
+    animation: vt-in var(--dur-base) var(--ease-out) both;
+  }
+
+  /* 导航不跟着内容一起淡，避免每次切页都闪一下 */
+  ::view-transition-old(app-nav),
+  ::view-transition-new(app-nav) {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+@keyframes vt-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes vt-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 }

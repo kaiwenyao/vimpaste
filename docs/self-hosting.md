@@ -87,12 +87,13 @@ npm run create-user -- --email me@example.com --password '至少8位'
 
 删除不再是不可逆操作：条目先变成墓碑（`Snippet.deletedAt`）在回收站保留 `TOMBSTONE_RETENTION_DAYS` 天，期间客户端可恢复或彻底删除，到期由每日任务物理删除。相关端点（均需登录）：
 
-| 方法与路径                       | 说明                                                                    |
-| -------------------------------- | ----------------------------------------------------------------------- |
-| `GET /api/snippets/trash`        | 列出墓碑（按删除时间倒序），`meta.retentionDays` 回传保留天数           |
-| `POST /api/snippets/:id/restore` | 恢复：清墓碑并同时推进 `updatedAt` / `syncedAt`，其它设备同步后也会恢复 |
-| `DELETE /api/snippets/:id/purge` | 彻底删除单条墓碑（在用条目返回 409 `NOT_TRASHED`）                      |
-| `DELETE /api/snippets/trash`     | 清空回收站，返回被物理删除的条数                                        |
+| 方法与路径                       | 说明                                                                                  |
+| -------------------------------- | ------------------------------------------------------------------------------------- |
+| `GET /api/snippets/trash`        | 列出墓碑（按删除时间倒序），`meta.retentionDays` 回传保留天数                         |
+| `POST /api/snippets/:id/restore` | 恢复：清墓碑并同时推进 `updatedAt` / `syncedAt`，其它设备同步后也会恢复               |
+| `POST /api/snippets/:id/usage`   | 记录一次使用：`usageCount` +1、`lastUsedAt` 刷新、`syncedAt` 推进（`updatedAt` 不变） |
+| `DELETE /api/snippets/:id/purge` | 彻底删除单条墓碑（在用条目返回 409 `NOT_TRASHED`）                                    |
+| `DELETE /api/snippets/trash`     | 清空回收站，返回被物理删除的条数                                                      |
 
 - **不要急于「彻底删除」**：它与「清空回收站」都会**立即物理删除**，不等墓碑传播到
   其它设备。若某台设备在同步到这条删除之前仍持有活副本，之后你在那台设备上编辑它，

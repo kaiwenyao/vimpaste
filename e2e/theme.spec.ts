@@ -6,17 +6,19 @@ test.describe('颜色主题切换', () => {
     await page.goto('/')
 
     let dialog = await openSettings(page)
-    const select = dialog.getByRole('combobox', { name: '颜色主题' })
+    const systemRadio = dialog.getByRole('radio', { name: '跟随系统' })
     // 没选过主题：默认「跟随系统」（Playwright 默认 colorScheme: dark）
-    await expect(select).toHaveValue('system')
+    await expect(systemRadio).toBeChecked()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 
-    await select.selectOption('light')
+    await dialog.getByRole('radio', { name: '雾灰浅色' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     // 背景色确实变化（CSS 变量驱动）：石墨深色 → 雾灰浅色
     const darkBg = 'rgb(17, 22, 27)'
-    const lightBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
-    expect(lightBg).not.toBe(darkBg)
+    // 样式重算是异步的：轮询到背景真的变化为止
+    await expect
+      .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
+      .not.toBe(darkBg)
 
     // 首帧就应用主题：入口页同步加载 public/theme-init.js，不依赖应用脚本
     const earlyTheme = await page.evaluate(async () => {
@@ -25,7 +27,7 @@ test.describe('颜色主题切换', () => {
     })
     expect(earlyTheme.ok).toBe(true)
 
-    await select.selectOption('contrast')
+    await dialog.getByRole('radio', { name: '高对比' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'contrast')
 
     // 刷新后主题保留（首帧由 theme-init.js 应用，不等应用脚本）
@@ -39,9 +41,10 @@ test.describe('颜色主题切换', () => {
       bar: document.querySelector('.context-bar')?.getBoundingClientRect().height,
       status: document.querySelector('.statusbar')?.getBoundingClientRect().height,
     }))
+    const themeLabels = { light: '雾灰浅色', dark: '石墨深色', contrast: '高对比' } as const
     for (const theme of ['light', 'dark', 'contrast'] as const) {
       dialog = await openSettings(page)
-      await dialog.getByRole('combobox', { name: '颜色主题' }).selectOption(theme)
+      await dialog.getByRole('radio', { name: themeLabels[theme] }).click()
       await closeSettings(page)
       const next = await page.evaluate(() => ({
         nav: document.querySelector('.app-nav')?.getBoundingClientRect().height,
@@ -66,7 +69,7 @@ test.describe('「跟随系统」主题', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 
     const dialog = await openSettings(page)
-    await expect(dialog.getByRole('combobox', { name: '颜色主题' })).toHaveValue('system')
+    await expect(dialog.getByRole('radio', { name: '跟随系统' })).toBeChecked()
 
     // 系统切到浅色：不必重开应用，界面立刻跟着变
     await page.emulateMedia({ colorScheme: 'light' })
@@ -86,7 +89,7 @@ test.describe('「跟随系统」主题', () => {
   test('选了具体主题之后不再跟随系统', async ({ page }) => {
     await page.goto('/')
     const dialog = await openSettings(page)
-    await dialog.getByRole('combobox', { name: '颜色主题' }).selectOption('contrast')
+    await dialog.getByRole('radio', { name: '高对比' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'contrast')
 
     await page.emulateMedia({ colorScheme: 'light' })

@@ -155,7 +155,7 @@ export function registerSnippetRoutes(app: FastifyInstance, prisma: PrismaClient
         if (sanitized.updatedAt > existing.updatedAt.getTime()) {
           const updated = await prisma.snippet.update({
             where: { id: sanitized.id },
-            data: { ...dataFromPayload(sanitized), syncedAt: new Date() },
+            data: { ...dataFromPayload(sanitized, existing), syncedAt: new Date() },
           })
           await connectTags(prisma, ownerId, sanitized.tags, updated.id)
           const row = await prisma.snippet.findUniqueOrThrow({
@@ -345,6 +345,37 @@ export function registerSnippetRoutes(app: FastifyInstance, prisma: PrismaClient
   )
 
   /**
+   * 记录一次使用（自托管 API 的显式计数端点）：usageCount 原子 +1、lastUsedAt
+   * 置为服务器当前时间，并推进 syncedAt 让其它设备的增量拉取看到新计数。
+   *
+   * 刻意**不碰 updatedAt**：使用不是内容变更，推进它会让客户端手里的 updatedAt
+   * 变成「过期版本」，下一次 PATCH 标题之类的编辑被误判成 409 冲突。
+   * 归属校验与回收站一致：缺失 / 他人 / 墓碑一律 404，不泄露存在性。
+   */
+  app.post(
+    '/:id/usage',
+    { preHandler: [app.requireAuth] },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const ownerId = request.user!.id
+      const id = parseUuidParam(request)
+      const existing = await prisma.snippet.findUnique({
+        where: { id },
+        select: { ownerId: true, deletedAt: true },
+      })
+      if (!existing || existing.ownerId !== ownerId || existing.deletedAt) {
+        throw fail(404, 'NOT_FOUND', '条目不存在')
+      }
+      const now = new Date()
+      const row = await prisma.snippet.update({
+        where: { id },
+        data: { usageCount: { increment: 1 }, lastUsedAt: now, syncedAt: now },
+        include: { tags: true },
+      })
+      return reply.send(ok(serializeSnippet(row)))
+    },
+  )
+
+  /**
    * 彻底删除单条墓碑（不可恢复）。只对回收站里的条目生效：
    * 在用条目必须先软删——否则一次误调就把用户的条目永久抹掉。
    */
@@ -390,7 +421,15 @@ export function registerSnippetRoutes(app: FastifyInstance, prisma: PrismaClient
       for (const change of body.changes) newIds.push(change.id)
       const existingRows = await prisma.snippet.findMany({
         where: { id: { in: newIds } },
-        select: { id: true, ownerId: true, updatedAt: true, deletedAt: true },
+        // usageCount / lastUsedAt 一并取出：更新路径要用它们保证使用计数单调不降
+        select: {
+          id: true,
+          ownerId: true,
+          updatedAt: true,
+          deletedAt: true,
+          usageCount: true,
+          lastUsedAt: true,
+        },
       })
       const existingById = new Map(existingRows.map((r) => [r.id, r]))
       const creates = body.changes.filter((c) => {
@@ -457,8 +496,8 @@ export function registerSnippetRoutes(app: FastifyInstance, prisma: PrismaClient
               ...(change.note !== undefined ? { note: change.note } : {}),
               langId: change.langId,
               pinned: change.pinned,
-              usageCount: change.usageCount,
-              lastUsedAt: change.lastUsedAt === null ? null : new Date(change.lastUsedAt),
+              // 过期负载（例如另一台设备离线时的旧快照）不能把使用计数改小
+              ...monotonicUsage(existing, change),
               collectionId: await resolveOwnedCollectionId(prisma, ownerId, change.collectionId),
               updatedAt: new Date(change.updatedAt),
               syncedAt: new Date(),
@@ -518,18 +557,21 @@ function clampTimestampValue(ms: number): number {
   return ms
 }
 
-function dataFromPayload(s: {
-  kind: 'command' | 'prompt'
-  title: string
-  content: string
-  note?: string | null
-  langId: string
-  pinned: boolean
-  usageCount: number
-  lastUsedAt: number | null
-  collectionId: number | null
-  updatedAt: number
-}) {
+function dataFromPayload(
+  s: {
+    kind: 'command' | 'prompt'
+    title: string
+    content: string
+    note?: string | null
+    langId: string
+    pinned: boolean
+    usageCount: number
+    lastUsedAt: number | null
+    collectionId: number | null
+    updatedAt: number
+  },
+  existing: { usageCount: number; lastUsedAt: Date | null },
+) {
   return {
     kind: s.kind,
     title: s.title,
@@ -538,10 +580,30 @@ function dataFromPayload(s: {
     ...(s.note !== undefined ? { note: s.note } : {}),
     langId: s.langId,
     pinned: s.pinned,
-    usageCount: s.usageCount,
-    lastUsedAt: s.lastUsedAt === null ? null : new Date(s.lastUsedAt),
+    ...monotonicUsage(existing, s),
     collectionId: s.collectionId,
     updatedAt: new Date(s.updatedAt),
+  }
+}
+
+/**
+ * 使用计数单调不降：更新路径一律取 max(库内, 负载)。
+ *
+ * 计数的真相在服务端（`POST /:id/usage` 原子自增）与各设备的本地计数之间，
+ * 一台设备离线期间攒下的旧计数一旦推送就会把别的设备用出来的次数抹掉，
+ * 因此 usageCount 只能取大、lastUsedAt 只能往后走。新建行走 payload 原值。
+ */
+function monotonicUsage(
+  existing: { usageCount: number; lastUsedAt: Date | null },
+  payload: { usageCount: number; lastUsedAt: number | null },
+): { usageCount: number; lastUsedAt: Date | null } {
+  const payloadLastUsedAt = payload.lastUsedAt === null ? null : new Date(payload.lastUsedAt)
+  const keepExistingLastUsed =
+    existing.lastUsedAt !== null &&
+    (payloadLastUsedAt === null || payloadLastUsedAt.getTime() < existing.lastUsedAt.getTime())
+  return {
+    usageCount: Math.max(existing.usageCount, payload.usageCount),
+    lastUsedAt: keepExistingLastUsed ? existing.lastUsedAt : payloadLastUsedAt,
   }
 }
 

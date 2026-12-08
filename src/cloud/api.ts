@@ -165,6 +165,18 @@ export const cloudApi = {
     return data
   },
 
+  /**
+   * 记录一次使用：服务端原子 usageCount+1、lastUsedAt=now（不推进 updatedAt）。
+   * 调用方 fire-and-forget；失败只丢这一次计数，本地计数已经先增。
+   */
+  async recordUsage(id: string): Promise<ApiSnippet> {
+    const { data } = await request<ApiSnippet>(`/api/snippets/${encodeURIComponent(id)}/usage`, {
+      method: 'POST',
+      body: '{}',
+    })
+    return data
+  },
+
   /** 彻底删除单条墓碑（不可恢复）；服务端对在用条目返回 409 NOT_TRASHED */
   async purgeSnippet(id: string): Promise<void> {
     await request(`/api/snippets/${id}/purge`, { method: 'DELETE' })

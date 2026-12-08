@@ -10,9 +10,7 @@ const vimPrefs = (origin: string) => ({
   origins: [
     {
       origin,
-      localStorage: [
-        { name: 'vimpaste.prefs.v1', value: JSON.stringify({ editorMode: 'vim' }) },
-      ],
+      localStorage: [{ name: 'vimpaste.prefs.v1', value: JSON.stringify({ editorMode: 'vim' }) }],
     },
   ],
 })
@@ -28,6 +26,8 @@ export default defineConfig({
     baseURL: 'http://localhost:4173',
     // 默认主题是石墨深色；浅色 / 高对比由测试自己切换
     colorScheme: 'dark',
+    // 测试里关掉动效与视图过渡：断言稳定；motion.spec 单独用 no-preference 覆盖
+    contextOptions: { reducedMotion: 'reduce' },
     trace: 'retain-on-failure',
   },
   webServer: [

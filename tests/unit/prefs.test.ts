@@ -132,6 +132,7 @@ describe('prefs（非敏感偏好）', () => {
       rememberVarValues: true,
       lineWrap: true,
       unfilledStrategy: 'blank',
+      librarySort: 'used',
     })
     expect(loadPrefs()).toEqual({
       editorMode: 'emacs',
@@ -141,6 +142,7 @@ describe('prefs（非敏感偏好）', () => {
       rememberVarValues: true,
       lineWrap: true,
       unfilledStrategy: 'blank',
+      librarySort: 'used',
     })
   })
 
@@ -176,6 +178,7 @@ describe('prefs（非敏感偏好）', () => {
       rememberVarValues: false,
       lineWrap: null,
       unfilledStrategy: 'keep',
+      librarySort: 'updated',
     })
     expect(JSON.stringify(prefs)).not.toContain('secret')
   })
@@ -207,6 +210,7 @@ describe('prefs（非敏感偏好）', () => {
       rememberVarValues: false,
       lineWrap: null,
       unfilledStrategy: 'keep',
+      librarySort: 'updated',
     })
   })
 
@@ -219,6 +223,7 @@ describe('prefs（非敏感偏好）', () => {
       rememberVarValues: false,
       lineWrap: false,
       unfilledStrategy: 'keep',
+      librarySort: 'updated',
     })
     const raw = localStorage.getItem(KEY) ?? ''
     expect(raw).toBe(
@@ -230,6 +235,7 @@ describe('prefs（非敏感偏好）', () => {
         rememberVarValues: false,
         lineWrap: false,
         unfilledStrategy: 'keep',
+        librarySort: 'updated',
       }),
     )
   })

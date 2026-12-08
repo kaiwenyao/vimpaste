@@ -122,6 +122,22 @@ describe('cloudApi 回收站端点', () => {
     expect(row.deletedAt).toBeNull()
   })
 
+  it('recordUsage：POST 到 /:id/usage，带 JSON 体并回传新的计数', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(() => jsonEnvelope(apiSnippetFixture({ usageCount: 4, lastUsedAt: 99 })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const row = await cloudApi.recordUsage('abc-1')
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/snippets/abc-1/usage')
+    const init = fetchMock.mock.calls[0][1] as RequestInit
+    expect(init.method).toBe('POST')
+    expect(new Headers(init.headers).get('content-type')).toBe('application/json')
+    expect(init.body).toBe('{}')
+    expect(row).toMatchObject({ usageCount: 4, lastUsedAt: 99 })
+  })
+
   it('purgeSnippet：无 body 的 DELETE，不声明 Content-Type', async () => {
     const fetchMock = vi.fn().mockImplementation(() => jsonEnvelope({ id: 'abc-1', purged: true }))
     vi.stubGlobal('fetch', fetchMock)

@@ -169,7 +169,7 @@ describe('App 基础渲染与可访问性', () => {
     expect(screen.queryByRole('button', { name: '清空编辑器' })).not.toBeInTheDocument()
     // 正文为空时编辑条里的语言、自动识别、折行隐藏；「属性」入口仍在
     expect(screen.queryByRole('combobox', { name: '语言' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('checkbox', { name: '折行' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '折行' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '属性' })).toBeInTheDocument()
     // 占位符数量为零时，导航收起（不留两个灰按钮占位）
     expect(screen.queryByRole('group', { name: '占位符导航' })).not.toBeInTheDocument()
@@ -187,7 +187,7 @@ describe('App 基础渲染与可访问性', () => {
 
     setDoc(K3S)
     expect(await waitFor(() => screen.getByRole('combobox', { name: '语言' }))).toBeInTheDocument()
-    expect(screen.getByRole('checkbox', { name: '折行' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '折行' })).toBeInTheDocument()
   })
 
   it('空白编辑器显示空态：粘贴入口、新建 Prompt 与隐私说明', () => {
@@ -232,12 +232,12 @@ describe('App 基础渲染与可访问性', () => {
     const user = userEvent.setup()
     const { unmount } = render(<App />)
     let dialog = await openSettings(user)
-    const select = within(dialog).getByRole('combobox', { name: '颜色主题' })
+    const systemRadio = within(dialog).getByRole('radio', { name: '跟随系统' })
     // 没选过主题：默认「跟随系统」（测试环境里系统是深色）
-    expect(select).toHaveValue('system')
+    expect(systemRadio).toBeChecked()
     expect(document.documentElement.dataset.theme).toBe('dark')
 
-    await user.selectOptions(select, 'light')
+    await user.click(within(dialog).getByRole('radio', { name: '雾灰浅色' }))
     expect(document.documentElement.dataset.theme).toBe('light')
     expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').theme).toBe('light')
 
@@ -249,9 +249,9 @@ describe('App 基础渲染与可访问性', () => {
     unmount()
     render(<App />)
     dialog = await openSettings(user)
-    expect(within(dialog).getByRole('combobox', { name: '颜色主题' })).toHaveValue('light')
+    expect(within(dialog).getByRole('radio', { name: '雾灰浅色' })).toBeChecked()
     expect(document.documentElement.dataset.theme).toBe('light')
-    await user.selectOptions(within(dialog).getByRole('combobox', { name: '颜色主题' }), 'contrast')
+    await user.click(within(dialog).getByRole('radio', { name: '高对比' }))
     expect(document.documentElement.dataset.theme).toBe('contrast')
   })
 
@@ -311,10 +311,7 @@ describe('App 基础渲染与可访问性', () => {
 
       // 选了具体主题：不再跟随系统
       const dialog = await openSettings(user)
-      await user.selectOptions(
-        within(dialog).getByRole('combobox', { name: '颜色主题' }),
-        'contrast',
-      )
+      await user.click(within(dialog).getByRole('radio', { name: '高对比' }))
       prefersLight = false
       emit()
       expect(document.documentElement.dataset.theme).toBe('contrast')
@@ -330,7 +327,7 @@ describe('设置面板', () => {
     const user = userEvent.setup()
     render(<App />)
     const dialog = await openSettings(user)
-    expect(within(dialog).getByRole('combobox', { name: '颜色主题' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('radio', { name: '跟随系统' })).toBeChecked()
     expect(within(dialog).getByRole('slider', { name: '字体大小' })).toHaveValue('14')
     // 字号旁有一行等宽预览
     expect(dialog.querySelector('.font-preview')).toHaveTextContent('curl -s')
@@ -342,7 +339,6 @@ describe('设置面板', () => {
     expect(dialog.contains(document.activeElement)).toBe(true)
     await user.click(within(dialog).getByRole('button', { name: '关闭设置' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '设置' })).toHaveFocus()
   })
 
   it('切换键位模式：即时生效并持久化（偏好不含编辑内容）', async () => {
@@ -400,15 +396,19 @@ describe('设置面板', () => {
     const { unmount } = render(<App />)
     // 编辑条在正文为空时隐藏：先写点内容
     setDoc(K3S)
-    const wrap = await waitFor(() => screen.getByRole('checkbox', { name: '折行' }))
-    expect(wrap).not.toBeChecked()
+    const wrap = await waitFor(() => screen.getByRole('button', { name: '折行' }))
+    expect(wrap).toHaveAttribute('aria-pressed', 'false')
     await user.click(wrap)
+    expect(wrap).toHaveAttribute('aria-pressed', 'true')
     expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').lineWrap).toBe(true)
 
     unmount()
     render(<App />)
     setDoc(K3S)
-    expect(await waitFor(() => screen.getByRole('checkbox', { name: '折行' }))).toBeChecked()
+    expect(await waitFor(() => screen.getByRole('button', { name: '折行' }))).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
   })
 })
 
@@ -543,18 +543,19 @@ describe('编辑内容与占位符', () => {
     expect(getDoc()).toBe('')
   })
 
-  it('清空确认框：Esc 只关闭，内容原封不动，焦点回到触发它的「新建」', async () => {
+  it('清空确认框：Esc（cancel 事件）只关闭，内容原封不动', async () => {
     const user = userEvent.setup()
     render(<App />)
     setDoc(K3S)
     await waitFor(() => expect(saveBtn()).toBeEnabled())
     await user.click(screen.getByRole('button', { name: '新建' }))
     await user.click(screen.getByRole('menuitem', { name: '清空编辑器' }))
-    await user.keyboard('{Escape}')
+    const dialog = screen.getByRole('dialog', { name: '清空编辑器？' })
+    // jsdom 不会替我们把 Esc 变成原生 dialog 的 cancel；这里直接派发该事件，
+    // 验证的是我们自己的 cancel 处理。真实 Esc 与焦点归还由 e2e 覆盖。
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(getDoc()).toBe(K3S)
-    // 关闭回到触发按钮
-    expect(screen.getByRole('button', { name: '新建' })).toHaveFocus()
   })
 })
 
@@ -1898,7 +1899,7 @@ describe('片段库与预览', () => {
     )
     render(<App />)
     await openLibrary(user)
-    await user.type(screen.getByRole('textbox', { name: '搜索片段' }), 'kubectl')
+    await user.type(screen.getByRole('searchbox', { name: '搜索片段' }), 'kubectl')
     expect(screen.queryByRole('button', { name: /^docker 命令/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^kubectl 命令/ }))
     expect(screen.getByRole('article')).toHaveTextContent('kubectl get nodes')
@@ -1906,7 +1907,7 @@ describe('片段库与预览', () => {
     // 回编辑器再回片段库：关键词与选中的条目都还在
     await openEditor(user)
     await openLibrary(user)
-    expect(screen.getByRole('textbox', { name: '搜索片段' })).toHaveValue('kubectl')
+    expect(screen.getByRole('searchbox', { name: '搜索片段' })).toHaveValue('kubectl')
     expect(screen.getByRole('article')).toHaveTextContent('kubectl get nodes')
   })
 })

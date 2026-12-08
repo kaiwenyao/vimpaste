@@ -11,6 +11,8 @@ import type { UnfilledStrategy } from '../detection/variables'
 import { DEFAULT_THEME, isThemePreference } from '../theme/themes'
 import type { ThemePreference } from '../theme/themes'
 
+export type LibrarySort = 'updated' | 'used' | 'title'
+
 export interface Prefs {
   editorMode: EditorMode
   fontSize: number
@@ -33,6 +35,8 @@ export interface Prefs {
    * 只记策略，不记任何填写的值。
    */
   unfilledStrategy: UnfilledStrategy
+  /** 片段库排序：最近更新 / 最近使用 / 标题（默认保持原来的最近更新） */
+  librarySort: LibrarySort
 }
 
 const STORAGE_KEY = 'vimpaste.prefs.v1'
@@ -46,6 +50,7 @@ export const DEFAULT_PREFS: Prefs = {
   rememberVarValues: false,
   lineWrap: null,
   unfilledStrategy: 'keep',
+  librarySort: 'updated',
 }
 
 /**
@@ -88,6 +93,10 @@ function sanitize(raw: unknown): Prefs {
     unfilledStrategy: isUnfilledStrategy(source.unfilledStrategy)
       ? source.unfilledStrategy
       : DEFAULT_PREFS.unfilledStrategy,
+    librarySort:
+      source.librarySort === 'used' || source.librarySort === 'title'
+        ? source.librarySort
+        : DEFAULT_PREFS.librarySort,
   }
 }
 

@@ -55,6 +55,31 @@ describe('LocalSnippetStore（SnippetStore 抽象的本地实现）', () => {
     expect(seen).toHaveLength(2) // 取消订阅后不再收到通知
   })
 
+  it('recordUse：usageCount +1、lastUsedAt 更新、updatedAt 不变，且不触发 onUpsert', () => {
+    const onUpsert = vi.fn()
+    const store = new LocalSnippetStore(LOCAL_SNIPPET_STORAGE, { onUpsert })
+    const before = Date.now()
+    store.upsert(snippet({ updatedAt: 1000 }))
+    onUpsert.mockClear()
+
+    store.recordUse('s1')
+
+    const entry = store.current()[0]
+    expect(entry.usageCount).toBe(1)
+    expect(entry.updatedAt).toBe(1000)
+    expect(entry.lastUsedAt).toBeGreaterThanOrEqual(before)
+    // 使用记录不是内容写入：不能进同步队列
+    expect(onUpsert).not.toHaveBeenCalled()
+    const saved = JSON.parse(localStorage.getItem('vimpaste.history.v1') ?? '[]')
+    expect(saved[0].usageCount).toBe(1)
+    expect(saved[0].updatedAt).toBe(1000)
+
+    // 墓碑不算使用
+    store.trash('s1')
+    store.recordUse('s1')
+    expect(store.current().find((s) => s.id === 's1')?.usageCount).toBe(1)
+  })
+
   it('replaceAll 覆盖并落盘（登录全量拉取 / 登出回退）', () => {
     const store = new LocalSnippetStore(CLOUD_CACHE_STORAGE)
     store.replaceAll([snippet({ id: 'a' }), snippet({ id: 'b' })])

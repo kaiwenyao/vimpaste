@@ -26,6 +26,8 @@
   --lh-body: 20px;
   --fs-meta: 12px;
   --lh-meta: 18px;
+  --fs-subtitle: 18px;
+  --lh-subtitle: 26px;
   /* 窄屏输入框 16px：避免 iOS 聚焦时自动放大页面 */
   --fs-input: 14px;
   --lh-input: 20px;
@@ -42,10 +44,19 @@
   --space-3: 12px;
   --space-4: 16px;
   --space-6: 24px;
+  --radius-xs: 4px;
   --radius-control: 6px;
   --radius-surface: 8px;
   --radius-overlay: 12px;
   --radius-pill: 999px;
+
+  /* ---------- 动效 ----------
+     只回答用户动作：120ms 用于 hover / 按压，180ms 用于浮层与视图切换。
+     reduced motion 在 base.css 里统一关闭。 */
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --focus-width: 2px;
 
   /* ---------- 骨架尺寸 ---------- */
   --nav-h: 56px;
@@ -53,6 +64,7 @@
   --strip-h: 40px;
   --status-h: 30px;
   --side-panel-w: 320px;
+  --row-h: 56px;
 
   /* ---------- 石墨深色（默认）----------
      应用背景最暗，导航与操作栏提亮一级，编辑表面再亮一级——亮度集中在正文区。 */

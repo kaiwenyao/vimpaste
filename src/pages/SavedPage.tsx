@@ -1,19 +1,31 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { languageLabel } from '../detection/language'
 import type { Snippet, SnippetKind } from '../storage/snippets'
 import { isAutoTitle } from '../storage/snippets'
 import { formatRelativeTime } from '../utils/time'
+import { excerptAroundMatch } from '../utils/search'
+import type { LibrarySort } from '../storage/prefs'
 import { hasFillFields } from '../utils/fill'
 import { hasOpenDialog, hasOpenMenu, isTextEntry } from '../utils/focus'
 import type { ApiCollection, CollectionPatch } from '../cloud/api'
 import { nextColor } from '../utils/collections'
 import { CollectionFormDialog, ColorDot } from '../components/CollectionDialogs'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { Highlight } from '../components/Highlight'
 import { CollectionPanel } from '../components/CollectionPanel'
 import { Menu } from '../components/Menu'
 import type { MenuEntry } from '../components/Menu'
 import {
   IconChevronLeft,
+  IconClose,
   IconCopy,
   IconLock,
   IconPin,
@@ -51,6 +63,9 @@ export interface SavedPageProps {
   onClearAll: (ids: readonly string[]) => void
   kindFilter: SnippetKindFilter
   onKindFilterChange: (filter: SnippetKindFilter) => void
+  /** 列表排序：最近更新 / 最近使用 / 标题 */
+  sort: LibrarySort
+  onSortChange: (sort: LibrarySort) => void
   /** —— 云端模式（匿名路径不传）—— */
   cloudMode?: boolean
   collections?: ApiCollection[]
@@ -105,6 +120,8 @@ interface LibraryRowProps {
   editing: boolean
   collection: ApiCollection | null
   menuEntries: MenuEntry[]
+  /** 当前搜索词（deferred）：用于标题/摘要高亮 */
+  query: string
   onOpen: (id: string) => void
   onCopy: (entry: Snippet) => void
   onOpenFill?: (entry: Snippet) => void
@@ -123,6 +140,7 @@ function LibraryRow({
   editing,
   collection,
   menuEntries,
+  query,
   onOpen,
   onCopy,
   onOpenFill,
@@ -133,6 +151,17 @@ function LibraryRow({
   const longPressed = useRef(false)
   const kind = entry.kind ?? 'command'
   const needsFill = hasFillFields(kind, entry.content)
+  const needle = query.trim().toLowerCase()
+  const noteText = entry.note ?? ''
+  // 标题与备注都没命中、正文命中时，第二行显示命中上下文，而不是一条无关的备注
+  const contentExcerpt =
+    needle !== '' &&
+    !entry.title.toLowerCase().includes(needle) &&
+    !noteText.toLowerCase().includes(needle) &&
+    entry.content.toLowerCase().includes(needle)
+      ? excerptAroundMatch(entry.content, query)
+      : null
+  const secondary = contentExcerpt ?? noteText
 
   const stopPress = () => window.clearTimeout(pressTimer.current)
   const startPress = () => {
@@ -147,6 +176,12 @@ function LibraryRow({
 
   return (
     <li className={`row ${selected ? 'selected' : ''}`} data-id={entry.id}>
+      {/* 字形用 CSS 生成：不进入行的 textContent，列表的文本匹配仍从标题开始 */}
+      <span
+        className={`row-kind ${kind === 'prompt' ? 'kind-prompt' : 'kind-command'}`}
+        role="img"
+        aria-label={kind === 'prompt' ? 'Prompt' : '命令'}
+      />
       <button
         ref={mainRef}
         type="button"
@@ -174,7 +209,7 @@ function LibraryRow({
             className={`row-title truncate${isAutoTitle(entry) ? ' auto' : ''}`}
             title={isAutoTitle(entry) ? '点击补一个标题' : entry.title}
           >
-            {entry.title}
+            <Highlight text={entry.title} query={query} />
           </span>
           {entry.pinned === true && (
             <span className="tag pinned" aria-label="已置顶">
@@ -182,7 +217,11 @@ function LibraryRow({
             </span>
           )}
         </span>
-        {entry.note && <span className="row-note truncate">{entry.note}</span>}
+        {secondary !== '' && (
+          <span className="row-note truncate">
+            <Highlight text={secondary} query={query} />
+          </span>
+        )}
         <span className="row-meta">
           <span>{formatRelativeTime(entry.updatedAt)}</span>
           <span>
@@ -194,9 +233,6 @@ function LibraryRow({
             {entry.content.length} 字符
           </span>
           <span className="row-tags">
-            <span className={`tag ${kind === 'prompt' ? 'kind-prompt' : 'kind-command'}`}>
-              {kind === 'prompt' ? 'Prompt' : '命令'}
-            </span>
             {collection !== null && (
               <span className="tag collection-tag" title={`收藏夹：${collection.name}`}>
                 <ColorDot color={collection.color} size={8} />
@@ -267,6 +303,8 @@ export function SavedPage({
   onClearAll,
   kindFilter,
   onKindFilterChange,
+  sort,
+  onSortChange,
   cloudMode = false,
   collections = [],
   activeCollectionId = null,
@@ -285,6 +323,8 @@ export function SavedPage({
   onOpenFill,
 }: SavedPageProps) {
   const [query, setQuery] = useState('')
+  /** 过滤用 deferred：输入不被 500 条内容的 toLowerCase/includes 阻塞 */
+  const deferredQuery = useDeferredValue(query)
   /** 键盘选中的那一行（j / k / ↓ / ↑）；点击行、路由里的 detailId 都会同步它 */
   const [kbdId, setKbdId] = useState<string | null>(null)
   /** 等待确认的删除 / 清空：入口只负责打开对话框，绝不直接落库 */
@@ -313,7 +353,7 @@ export function SavedPage({
   )
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
+    const q = deferredQuery.trim().toLowerCase()
     let list = collectionEntries
     if (kindFilter !== 'all') list = list.filter((e) => (e.kind ?? 'command') === kindFilter)
     if (!q) return list
@@ -323,13 +363,21 @@ export function SavedPage({
         e.content.toLowerCase().includes(q) ||
         (e.note ?? '').toLowerCase().includes(q),
     )
-  }, [collectionEntries, query, kindFilter])
+  }, [collectionEntries, deferredQuery, kindFilter])
 
-  // 置顶条目排到最前（其余保持时间序）
-  const ordered = useMemo(
-    () => [...filtered.filter((e) => e.pinned), ...filtered.filter((e) => !e.pinned)],
-    [filtered],
-  )
+  // 置顶条目永远在前；组内按所选排序。默认仍是「最近更新」，与旧行为一致
+  const ordered = useMemo(() => {
+    const compare = (a: Snippet, b: Snippet) => {
+      if (sort === 'title') return a.title.localeCompare(b.title, 'zh-Hans-CN')
+      if (sort === 'used') {
+        return (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0) || b.updatedAt - a.updatedAt
+      }
+      return b.updatedAt - a.updatedAt
+    }
+    const pinned = filtered.filter((e) => e.pinned).sort(compare)
+    const rest = filtered.filter((e) => !e.pinned).sort(compare)
+    return [...pinned, ...rest]
+  }, [filtered, sort])
 
   const detailEntry = detailId !== null ? (entries.find((e) => e.id === detailId) ?? null) : null
   // 窄屏的详情页：路由带 id 且不是桌面布局
@@ -422,6 +470,11 @@ export function SavedPage({
       // Esc：从搜索框回到列表（焦点交给当前选中项）
       if (e.key === 'Escape' && target === searchRef.current) {
         e.preventDefault()
+        // 有搜索词时先清空，再按一次才回到列表；不会一下子跳走
+        if (query !== '') {
+          setQuery('')
+          return
+        }
         if (activeRowId !== null) focusRow(activeRowId)
         else searchRef.current?.blur()
         return
@@ -600,6 +653,7 @@ export function SavedPage({
             editing={entry.id === activeId}
             collection={collections.find((c) => c.id === entry.collectionId) ?? null}
             menuEntries={rowMenu(entry)}
+            query={deferredQuery}
             onOpen={openRow}
             onCopy={onCopy}
             onOpenFill={onOpenFill}
@@ -714,16 +768,50 @@ export function SavedPage({
               />
             </div>
             <div className="library-tools">
-              <div className="search-field">
+              <search className="search-field">
                 <IconSearch size={14} />
                 <input
                   ref={searchRef}
-                  type="text"
+                  type="search"
                   placeholder="搜索标题、正文、备注"
                   aria-label="搜索片段"
+                  enterKeyHint="search"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
+                {query !== '' && (
+                  <button
+                    type="button"
+                    className="search-clear"
+                    aria-label="清除搜索"
+                    onClick={() => {
+                      setQuery('')
+                      searchRef.current?.focus()
+                    }}
+                  >
+                    <IconClose size={12} />
+                  </button>
+                )}
+              </search>
+              {query.trim() !== '' && (
+                <output className="search-count" aria-live="polite">
+                  {ordered.length} 条结果
+                </output>
+              )}
+              <div className="sort-field">
+                <label htmlFor="library-sort">排序</label>
+                <select
+                  id="library-sort"
+                  className="select bare"
+                  value={sort}
+                  onChange={(e) => onSortChange(e.target.value as LibrarySort)}
+                >
+                  <option value="updated">最近更新</option>
+                  <option value="used">最近使用</option>
+                  <option value="title">标题</option>
+                </select>
               </div>
               <div className="segmented" role="group" aria-label="类型筛选">
                 {KIND_FILTERS.map((f) => (

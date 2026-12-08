@@ -79,7 +79,7 @@
 
 .library {
   display: grid;
-  grid-template-columns: minmax(300px, 38%) minmax(0, 1fr);
+  grid-template-columns: clamp(300px, 34%, 380px) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
 
@@ -113,7 +113,7 @@
   align-items: center;
   gap: var(--space-2);
   height: 32px;
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-2) 0 var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   background: var(--bg-control);
@@ -142,6 +142,65 @@
   color: var(--text-3);
 }
 
+/* 自定义清除按钮：隐藏 WebKit 自带的叉，避免两个叉 */
+.search-field input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-clear {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.search-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* 结果计数：等宽数字，放在工具行右侧 */
+.search-count {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 排序下拉：与筛选同一行，不抢搜索框的宽度 */
+.sort-field {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+
+.sort-field .select {
+  height: 28px;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: var(--fs-meta);
+}
+
+/* 搜索命中：底色与正文同亮度，不改变行高 */
+mark.hl {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: var(--search);
+  color: inherit;
+}
+
 .library-list-col {
   grid-column: 1;
   grid-row: 2;
@@ -149,6 +208,8 @@
   display: flex;
   flex-direction: column;
   overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   border-right: 1px solid var(--border);
 }
 
@@ -191,6 +252,7 @@
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
+  min-height: var(--row-h);
   border-radius: var(--radius-surface);
 }
 
@@ -210,8 +272,10 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: var(--space-2);
-  padding-left: calc(var(--space-2) + 4px);
+  /* 吃掉行首字形那一列（22 + 4px），点击范围覆盖整行；文字仍从字形右侧开始 */
+  margin-left: -26px;
+  padding: 10px var(--space-2);
+  padding-left: calc(26px + var(--space-2) + 4px);
   border: 0;
   border-radius: var(--radius-surface);
   background: transparent;
@@ -219,6 +283,35 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+/* 行首的类型字形：命令 >_ / Prompt ¶。等宽、不参与读屏与选中 */
+.row-kind {
+  flex: none;
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  margin-left: var(--space-1);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: var(--fw-medium);
+  user-select: none;
+  /* 字形不拦截点击：下面的 row-main 用负 margin 覆盖这一列，整行都能点 */
+  pointer-events: none;
+}
+
+.row-kind::before {
+  content: '>_';
+}
+
+.row-kind.kind-prompt::before {
+  content: '¶';
+}
+
+.row.selected .row-kind {
+  color: var(--accent-ink);
 }
 
 button.row-main:focus-visible {
@@ -379,7 +472,7 @@ button.row-main:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-4) var(--space-6) 0;
+  padding: 20px var(--space-6) 12px;
 }
 
 .detail-heading {
@@ -396,6 +489,11 @@ button.row-main:focus-visible {
   margin-top: calc((var(--lh-title) - 20px) / 2);
 }
 
+/* 窄屏进入详情时用脚本把焦点交给标题：标题不需要可见的焦点圈 */
+h1.detail-title:focus {
+  outline: none;
+}
+
 .detail-title {
   flex: 1 1 0;
   min-width: 0;
@@ -406,6 +504,7 @@ button.row-main:focus-visible {
   font-weight: var(--fw-strong);
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 /* 自动生成的标题：次要色 + 可点（点了就地补一个标题） */
@@ -469,7 +568,9 @@ button.row-main:focus-visible {
   margin-left: auto;
 }
 
-/* 中等宽度的桌面：预览区只有六百多像素，动作换到标题下面一行，标题不被挤成四五行的窄条 */
+/* 中等宽度的桌面：预览区只有六百多像素，动作换到标题下面一行，标题不被挤成四五行的窄条。
+   注意：这里先不用容器查询——.library-preview 的 container-type 会成为 fixed 菜单的包含块，
+   而菜单目前是 position: fixed 的普通浮层；等 PR3 把菜单迁到 top-layer popover 后再换。 */
 @media (max-width: 1279px) {
   .detail-actions {
     flex-basis: 100%;
@@ -729,6 +830,15 @@ button.row-main:focus-visible {
     line-height: 24px;
   }
 
+  /* 详情页整页滚动：头部吸顶，返回按钮常驻 */
+  .detail-page .detail-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+  }
+
   .library {
     display: flex;
     flex-direction: column;
@@ -776,8 +886,9 @@ button.row-main:focus-visible {
     min-height: 44px;
   }
 
+  /* 详情页整页滚动：让容器随内容长高，吸顶的头部不会在一屏后被裁掉 */
   .detail-page {
-    flex: 1;
+    flex: 1 0 auto;
   }
 
   .detail-head {
@@ -827,7 +938,7 @@ button.row-main:focus-visible {
 
 @media (max-width: 480px) {
   .row-main {
-    padding: var(--space-3) var(--space-1) var(--space-3) var(--space-2);
+    padding: var(--space-3) var(--space-1) var(--space-3) calc(26px + var(--space-2));
   }
 }
 

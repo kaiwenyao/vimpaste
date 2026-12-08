@@ -68,7 +68,7 @@ test.describe('Prompt 类型片段', () => {
     await page.reload()
     const reopened = await openLibrary(page)
     await reopened.getByRole('button', { name: 'Prompt', exact: true }).click()
-    await reopened.getByRole('textbox', { name: '搜索片段' }).fill('边界条件')
+    await reopened.getByRole('searchbox', { name: '搜索片段' }).fill('边界条件')
     const detail = await openDetail(page, /^请审查下面的/)
     await expect(detail.locator('.preview-host')).toHaveClass(/is-prompt/)
     await detail.getByRole('button', { name: '在编辑器中打开' }).click()
@@ -217,10 +217,15 @@ test.describe('Prompt 类型片段', () => {
     await expect(page.locator('.editor-view .cm-content')).not.toHaveClass(/cm-lineWrapping/)
 
     // 编辑条上的「折行」开关：打开后长行在编辑器内折行，内容不变
-    await page.getByRole('checkbox', { name: '折行' }).check()
+    await page.getByRole('button', { name: '折行' }).click()
+    await expect(page.getByRole('button', { name: '折行' })).toHaveAttribute('aria-pressed', 'true')
     await expect(page.locator('.editor-view .cm-content')).toHaveClass(/cm-lineWrapping/)
     expect((await getDoc(page)).includes('x'.repeat(300))).toBe(true)
-    await page.getByRole('checkbox', { name: '折行' }).uncheck()
+    await page.getByRole('button', { name: '折行' }).click()
+    await expect(page.getByRole('button', { name: '折行' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
   })
 
   test('草稿阶段切换类型保留正文；同一段正文可分别存成命令和 Prompt', async ({ page }) => {
@@ -236,7 +241,7 @@ test.describe('Prompt 类型片段', () => {
     await openLibrary(page)
     await expect(page.locator('.row-list .row')).toHaveCount(2)
     // 两条各带自己的类型标签
-    await expect(page.locator('.row-list .tag.kind-prompt')).toHaveCount(1)
-    await expect(page.locator('.row-list .tag.kind-command')).toHaveCount(1)
+    await expect(page.locator('.row-list .row-kind.kind-prompt')).toHaveCount(1)
+    await expect(page.locator('.row-list .row-kind.kind-command')).toHaveCount(1)
   })
 })

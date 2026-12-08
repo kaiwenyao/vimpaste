@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { getTabStops } from './Dialog'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { getTabStops } from '../utils/focus'
 import { IconChevronDown, IconMore } from './icons'
 
 /**
@@ -9,8 +9,9 @@ import { IconChevronDown, IconMore } from './icons'
  * Esc 关闭并把焦点还给触发按钮；Tab / Shift+Tab 关闭菜单，焦点移到菜单之外的下 / 上一个停靠点
  * （菜单项本身不占 Tab 停靠点，与原生菜单一致）。点外部、滚动或缩放时收起。
  *
- * 浮层用 position: fixed，按触发按钮的矩形定位：列表是 overflow: auto 的滚动区，
- * 绝对定位会被裁掉；fixed 不受祖先 overflow 裁剪（祖先没有 transform）。
+ * 浮层是原生 Popover（top layer）：不受祖先 overflow / transform 裁剪，点外关闭与 Esc 由浏览器负责。
+ * 位置用 CSS anchor positioning（position-area + position-try-fallbacks）贴着触发按钮；
+ * 不支持 anchor positioning 的浏览器退回贴底的固定浮层（见 dialog.css 的 @supports）。
  */
 export type MenuEntry =
   | {
@@ -64,8 +65,6 @@ export interface MenuProps {
   anchorRef?: React.RefObject<HTMLElement | null>
 }
 
-const estimateHeight = (count: number) => 40 + count * 36
-
 export function Menu({
   label,
   entries,
@@ -87,60 +86,80 @@ export function Menu({
     if (controlledOpen === undefined) setUncontrolledOpen(value)
     onOpenChange?.(value)
   }
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   /** 定位与归还焦点用的锚点：优先触发按钮，长按场景用传入的那一行 */
   const anchor = () => triggerRef.current ?? anchorRef?.current ?? null
 
+  /** 每个菜单一个唯一的 anchor-name（useId 可能带冒号，CSS ident 里要洗掉） */
+  const menuId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const anchorName = `--vp-menu-${menuId}`
+  /** 灯箱关闭如果是「再次点触发按钮」造成的，onClick 不要再把它打开 */
+  const pointerInsideTrigger = useRef(false)
+  const closedByTrigger = useRef(false)
+
+  const isPopoverOpen = (menu: HTMLElement): boolean => {
+    try {
+      return menu.matches(':popover-open')
+    } catch {
+      // jsdom 没有 :popover-open；桩用 data-popover-open 记录状态
+      return menu.hasAttribute('data-popover-open')
+    }
+  }
+
+  // 打开：把锚点与浮层关联起来，然后 showPopover + 焦点交给第一项
   useLayoutEffect(() => {
     if (!open) return
     const triggerEl = anchor()
     const menu = menuRef.current
-    if (!triggerEl || !menu) return
-    const rect = triggerEl.getBoundingClientRect()
-    const width = menu.offsetWidth || 220
-    const height = menu.offsetHeight || estimateHeight(entries.length)
-    const left =
-      align === 'end'
-        ? Math.min(Math.max(8, rect.right - width), Math.max(8, window.innerWidth - width - 8))
-        : Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8))
-    const below = rect.bottom + 6
-    // 贴近视口底部时向上翻，浮层不会被窗口切掉
-    const top = below + height > window.innerHeight - 8 ? Math.max(8, rect.top - height - 6) : below
-    setPos({ top, left })
+    if (!menu) return
+    triggerEl?.style.setProperty('anchor-name', anchorName)
+    menu.style.setProperty('position-anchor', anchorName)
+    if (typeof menu.showPopover === 'function' && !isPopoverOpen(menu)) {
+      try {
+        menu.showPopover()
+      } catch {
+        /* 已经在 top layer 里：忽略 */
+      }
+    }
+    menu.querySelector<HTMLElement>('[role^="menuitem"]')?.focus()
+    return () => {
+      if (typeof menu.hidePopover === 'function') {
+        try {
+          menu.hidePopover()
+        } catch {
+          /* 已关闭：忽略 */
+        }
+      }
+      triggerEl?.style.removeProperty('anchor-name')
+    }
+    // 只在打开 / 关闭时执行：entries 变化不重新 showPopover
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, entries.length, align])
+  }, [open, anchorName])
 
-  // 打开时把焦点送进菜单。浮层定位前是 visibility:hidden（不可聚焦），
-  // 所以要等位置算出来（pos 就绪）再聚焦，否则 .focus() 会静默失败、焦点留在触发按钮上
-  useEffect(() => {
-    if (!open || pos === null) return
-    menuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus()
-  }, [open, pos])
-
-  // 点外部 / 滚动 / 缩放即收起
+  // 浏览器灯箱关闭（点外 / Esc）后同步 React 状态
   useEffect(() => {
     if (!open) return
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as Node
-      if (menuRef.current?.contains(target) || anchor()?.contains(target)) return
+    const menu = menuRef.current
+    if (!menu) return
+    const onToggle = (event: Event) => {
+      const newState = (event as Event & { newState?: string }).newState
+      // jsdom 的桩没有 newState，用 data-popover-open 判断是否真的关上了
+      if (newState !== 'closed' && isPopoverOpen(menu)) return
+      if (pointerInsideTrigger.current) {
+        closedByTrigger.current = true
+        window.setTimeout(() => {
+          closedByTrigger.current = false
+        }, 400)
+      }
+      // 焦点还在菜单里（Esc）才还给触发按钮；点外关闭时焦点在用户点的地方
+      const active = document.activeElement
+      const focusInside = active instanceof HTMLElement && menu.contains(active)
       setOpen(false)
+      if (focusInside) anchor()?.focus()
     }
-    const close = () => setOpen(false)
-    // 菜单自己内部滚动（收藏夹很多时）不算：只有页面在动才需要收起
-    const onScroll = (e: Event) => {
-      if (menuRef.current?.contains(e.target as Node)) return
-      setOpen(false)
-    }
-    document.addEventListener('mousedown', onPointerDown)
-    window.addEventListener('resize', close)
-    window.addEventListener('scroll', onScroll, true)
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown)
-      window.removeEventListener('resize', close)
-      window.removeEventListener('scroll', onScroll, true)
-    }
+    menu.addEventListener('toggle', onToggle)
+    return () => menu.removeEventListener('toggle', onToggle)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
@@ -156,15 +175,20 @@ export function Menu({
   const tabOut = (backwards: boolean) => {
     const trigger = anchor()
     setOpen(false)
-    const stops = getTabStops(document.body).filter((el) => !menuRef.current?.contains(el))
+    // 菜单在 dialog 里时，Tab 只应在 dialog 内部循环；否则会落到被 inert 的背景上
+    const scope = menuRef.current?.closest<HTMLElement>('dialog[open]') ?? document.body
+    const stops = getTabStops(scope).filter((el) => !menuRef.current?.contains(el))
     const index = trigger ? stops.indexOf(trigger) : -1
     const next = backwards ? stops[index - 1] : index >= 0 ? stops[index + 1] : undefined
     ;(next ?? trigger)?.focus()
   }
 
   const pick = (onSelect: () => void) => {
-    onSelect()
+    // 先把焦点还给触发按钮，再执行动作：如果动作会打开原生 dialog，
+    // showModal() 记下的「打开前焦点」就是触发按钮，关闭后浏览器会正确归还。
+    // 反过来做的话记下的是即将被卸载的菜单项，关闭后焦点会掉到 body。
     close(true)
+    onSelect()
   }
 
   return (
@@ -179,7 +203,20 @@ export function Menu({
           aria-expanded={open}
           title={triggerTitle}
           disabled={disabled}
-          onClick={() => setOpen((prev) => !prev)}
+          onPointerEnter={() => {
+            pointerInsideTrigger.current = true
+          }}
+          onPointerLeave={() => {
+            pointerInsideTrigger.current = false
+          }}
+          onClick={() => {
+            // 刚被这个触发按钮点外关闭：这次 click 不再重新打开
+            if (closedByTrigger.current) {
+              closedByTrigger.current = false
+              return
+            }
+            setOpen((prev) => !prev)
+          }}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown' || (e.key === 'ArrowUp' && !open)) {
               e.preventDefault()
@@ -193,14 +230,12 @@ export function Menu({
       {open && (
         <div
           ref={menuRef}
+          id={menuId}
           className="menu"
           role="menu"
           aria-label={menuLabel ?? label}
-          style={{
-            top: pos?.top ?? 0,
-            left: pos?.left ?? 0,
-            visibility: pos ? 'visible' : 'hidden',
-          }}
+          data-align={align}
+          {...({ popover: 'auto' } as Record<string, string>)}
           onKeyDown={(e) => {
             const all = items()
             const current = all.indexOf(document.activeElement as HTMLElement)
