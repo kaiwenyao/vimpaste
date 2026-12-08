@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { SNIPPET_TITLE_MAX_CHARS } from '../storage/snippets'
 
 export interface SaveNamePopoverProps {
@@ -24,6 +24,8 @@ export interface SaveNamePopoverProps {
   onCancel: () => void
   /** below = 桌面上下文栏的保存按钮下方；above = 窄屏底部动作条的上方 */
   placement: 'below' | 'above'
+  /** 保存按钮外层的定位容器：popover 用它作为 anchor */
+  anchorRef: RefObject<HTMLElement | null>
 }
 
 /**
@@ -48,47 +50,95 @@ export function SaveNamePopover({
   onSave,
   onCancel,
   placement,
+  anchorRef,
 }: SaveNamePopoverProps) {
   const [value, setValue] = useState(initialTitle ?? suggestedTitle)
   const boxRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const cancelRef = useRef<HTMLButtonElement | null>(null)
+  const anchorName = `--vp-save-name-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
+  /** 保存 / 取消 / Esc 引起的关闭不再当成「点在外面」 */
+  const dismissedByAction = useRef(false)
 
-  useEffect(() => {
-    // 全部置顶时没有可保存的动作：焦点直接落在「取消」，避免误按回车
+  const isPopoverOpen = (el: HTMLElement): boolean => {
+    try {
+      return el.matches(':popover-open')
+    } catch {
+      return el.hasAttribute('data-popover-open')
+    }
+  }
+
+  // 打开：锚定保存按钮 → showPopover → 聚焦输入框（全部置顶时聚焦取消）
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current
+    const box = boxRef.current
+    if (!box) return
+    anchor?.style.setProperty('anchor-name', anchorName)
+    box.style.setProperty('position-anchor', anchorName)
+    if (typeof box.showPopover === 'function' && !isPopoverOpen(box)) {
+      try {
+        box.showPopover()
+      } catch {
+        /* 已经在 top layer 里：忽略 */
+      }
+    }
     if (blocked) {
       cancelRef.current?.focus()
-      return
+    } else {
+      inputRef.current?.focus()
+      inputRef.current?.select()
     }
-    inputRef.current?.focus()
-    inputRef.current?.select()
-  }, [blocked])
+    return () => {
+      if (typeof box.hidePopover === 'function') {
+        try {
+          box.hidePopover()
+        } catch {
+          /* 已关闭：忽略 */
+        }
+      }
+      anchor?.style.removeProperty('anchor-name')
+    }
+    // 只在挂载 / blocked 变化时执行
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blocked, anchorName])
 
-  // 非阻塞：点在框外就收起，不保存
+  // 点击框外：popover 自动关闭；同步 onCancel
   useEffect(() => {
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target
-      if (target instanceof Node && boxRef.current?.contains(target)) return
-      onCancel()
+    const box = boxRef.current
+    if (!box) return
+    const onToggle = (event: Event) => {
+      const newState = (event as Event & { newState?: string }).newState
+      if (newState !== 'closed' && isPopoverOpen(box)) return
+      if (!dismissedByAction.current) {
+        dismissedByAction.current = true
+        onCancel()
+      }
     }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => document.removeEventListener('pointerdown', onPointerDown, true)
-    // 只在打开期间监听一次；onCancel 用最新闭包即可
+    box.addEventListener('toggle', onToggle)
+    return () => box.removeEventListener('toggle', onToggle)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const finish = (action: 'save' | 'cancel', title?: string) => {
+    dismissedByAction.current = true
+    if (action === 'save' && title !== undefined) onSave(title)
+    else onCancel()
+  }
+
   return (
     <div
-      className={`save-name-popover ${placement}`}
+      className="save-name-popover"
       ref={boxRef}
       role="group"
       aria-label="给这条片段起个标题"
+      data-placement={placement}
+      {...({ popover: 'auto' } as Record<string, string>)}
       onKeyDown={(e) => {
         if (e.key !== 'Escape') return
         e.preventDefault()
         e.stopPropagation()
-        if (blocked) onCancel()
-        else onSave(suggestedTitle)
+        if (blocked) finish('cancel')
+        else finish('save', suggestedTitle)
       }}
     >
       <label className="field-label" htmlFor="save-name-input">
@@ -109,21 +159,21 @@ export function SaveNamePopover({
             if (e.key === 'Escape') {
               e.preventDefault()
               e.stopPropagation()
-              onCancel()
+              finish('cancel')
             }
             return
           }
           if (e.key === 'Enter') {
             e.preventDefault()
             e.stopPropagation()
-            onSave(value)
+            finish('save', value)
             return
           }
           if (e.key === 'Escape') {
             // Esc 也保存：用的是建议标题
             e.preventDefault()
             e.stopPropagation()
-            onSave(suggestedTitle)
+            finish('save', suggestedTitle)
           }
         }}
       />
@@ -167,7 +217,7 @@ export function SaveNamePopover({
 
       <div className="popover-actions">
         {!blocked && (
-          <button type="button" className="btn primary sm" onClick={() => onSave(value)}>
+          <button type="button" className="btn primary sm" onClick={() => finish('save', value)}>
             {loggedIn
               ? localOnly
                 ? '仅保存在本机'
@@ -179,7 +229,12 @@ export function SaveNamePopover({
                   : '移除最早的一条并保存'}
           </button>
         )}
-        <button ref={cancelRef} type="button" className="btn ghost sm" onClick={onCancel}>
+        <button
+          ref={cancelRef}
+          type="button"
+          className="btn ghost sm"
+          onClick={() => finish('cancel')}
+        >
           取消
         </button>
       </div>

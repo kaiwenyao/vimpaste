@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { languageLabel } from '../detection/language'
 import { collectFillFields, fillTemplate } from '../detection/variables'
 import type { UnfilledStrategy } from '../detection/variables'
@@ -53,6 +53,8 @@ export interface SnippetDetailPageProps {
   onBack?: () => void
   onOpenInEditor: (id: string) => void
   onCopy: (entry: Snippet) => void
+  /** 复制成功后记录一次使用（本地 +1，登录版再通知服务端） */
+  onUsed?: (id: string) => void
   onTogglePin?: (id: string) => void
   onToggleLocalOnly?: (id: string) => void
   onDelete: (id: string) => void
@@ -86,6 +88,7 @@ export function SnippetDetailPage({
   onBack,
   onOpenInEditor,
   onCopy,
+  onUsed,
   onTogglePin,
   onToggleLocalOnly,
   onDelete,
@@ -112,6 +115,12 @@ export function SnippetDetailPage({
   const [titleDraft, setTitleDraft] = useState('')
   const cancelRename = useRef(false)
   const canRename = autoTitle && onTitleChange !== undefined
+  /** 窄屏详情是独立页面：进入后把焦点交给标题，读屏会先播报这是哪一条 */
+  const titleRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (embedded) return
+    titleRef.current?.focus()
+  }, [embedded, entry.id])
 
   const kind = entry.kind ?? 'command'
   const isPrompt = kind === 'prompt'
@@ -166,6 +175,7 @@ export function SnippetDetailPage({
       setHasMemory(true)
       onVarMemoryChange?.()
     }
+    onUsed?.(entry.id)
     setFillState({ state: 'ok' })
     window.clearTimeout(fillTimer.current)
     fillTimer.current = window.setTimeout(
@@ -275,6 +285,9 @@ export function SnippetDetailPage({
               className="detail-title auto"
               title="点击补一个标题"
               aria-label={`点击补一个标题：${entry.title}`}
+              ref={(el) => {
+                titleRef.current = el
+              }}
               onClick={() => {
                 setTitleDraft(entry.title)
                 setRenaming(true)
@@ -283,7 +296,14 @@ export function SnippetDetailPage({
               {entry.title}
             </button>
           ) : (
-            <h1 className="detail-title" title={entry.title}>
+            <h1
+              className="detail-title"
+              title={entry.title}
+              tabIndex={-1}
+              ref={(el) => {
+                titleRef.current = el
+              }}
+            >
               {entry.title}
             </h1>
           )}
@@ -429,6 +449,15 @@ export function SnippetDetailPage({
             <dt>更新</dt>
             <dd title={formatFullTime(entry.updatedAt)}>{formatRelativeTime(entry.updatedAt)}</dd>
           </div>
+          {(entry.usageCount ?? 0) > 0 && (
+            <div>
+              <dt>使用</dt>
+              <dd>
+                用过 {entry.usageCount} 次
+                {entry.lastUsedAt ? ` · 最近 ${formatRelativeTime(entry.lastUsedAt)}` : ''}
+              </dd>
+            </div>
+          )}
         </dl>
       </details>
 

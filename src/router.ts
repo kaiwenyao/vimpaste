@@ -4,6 +4,7 @@
  * 浏览器的前进/后退键天然可用。编辑器内容不写入路由，只表达视图位置。
  */
 import { useEffect, useState } from 'react'
+import { withViewTransition } from './utils/viewTransition'
 
 export type Route =
   { view: 'editor' } | { view: 'saved' } | { view: 'detail'; id: string } | { view: 'trash' }
@@ -30,7 +31,8 @@ export function navigate(path: string): void {
 export function useHashRoute(): Route {
   const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash))
   useEffect(() => {
-    const onChange = () => setRoute(parseHash(window.location.hash))
+    // 一次转场包住 hash 路由的整次更新：编辑器 ↔ 片段库 ↔ 回收站 ↔ 详情
+    const onChange = () => withViewTransition(() => setRoute(parseHash(window.location.hash)))
     window.addEventListener('hashchange', onChange)
     return () => window.removeEventListener('hashchange', onChange)
   }, [])

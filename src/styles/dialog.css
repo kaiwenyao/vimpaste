@@ -3,33 +3,75 @@
 
 /* ---------- 对话框 ---------- */
 
-.dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-4);
-  background: var(--backdrop);
-}
-
+/* 原生 <dialog>：top layer、::backdrop、背景 inert 与焦点归还都由浏览器负责。
+   display 只在 [open] 上设置——关闭态交给 UA 的 display: none。 */
 .dialog {
-  display: flex;
-  flex-direction: column;
-  width: min(500px, 100%);
-  max-height: 100%;
+  width: min(500px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(var(--app-height, 100dvh) - 32px);
   min-height: 0;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-overlay);
   background: var(--bg-raised);
   box-shadow: var(--shadow-lg);
   color: var(--text);
   outline: none;
+
+  /* 退场：close() 之后由 overlay / display 的离散过渡把 top layer 留到动画结束 */
+  opacity: 0;
+  transform: translateY(6px) scale(0.99);
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out),
+    display var(--dur-base) allow-discrete,
+    overlay var(--dur-base) allow-discrete;
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+  opacity: 1;
+  transform: none;
+}
+
+@starting-style {
+  .dialog[open] {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+}
+
+/* 背景遮罩：自身不滚动，滚动手势也不会链到页面 */
+.dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: transparent;
+  transition:
+    background-color var(--dur-base) var(--ease-out),
+    display var(--dur-base) allow-discrete,
+    overlay var(--dur-base) allow-discrete;
+}
+
+.dialog[open]::backdrop {
+  background-color: var(--backdrop);
+}
+
+@starting-style {
+  .dialog[open]::backdrop {
+    background-color: transparent;
+  }
+}
+
+/* 弹窗打开时页面不可滚动；不要用 body overflow: hidden 锁滚动 */
+.dialog:modal {
+  overscroll-behavior: contain;
 }
 
 .dialog-wide {
-  width: min(640px, 100%);
+  width: min(640px, calc(100vw - 32px));
 }
 
 .dialog-header {
@@ -168,18 +210,25 @@
 
 /* ---------- 贴底面板（窄屏）：属性 / 填充变量 ---------- */
 
-.dialog-backdrop.sheet {
-  align-items: flex-end;
-  padding: 0;
-}
-
 .dialog-sheet {
   width: 100%;
   max-width: 640px;
   max-height: calc(var(--app-height, 100dvh) * 0.92);
-  margin: 0 auto;
+  margin: auto auto 0;
   border-bottom: 0;
   border-radius: var(--radius-overlay) var(--radius-overlay) 0 0;
+  transform: translateY(24px);
+}
+
+.dialog-sheet[open] {
+  transform: none;
+}
+
+@starting-style {
+  .dialog-sheet[open] {
+    opacity: 0;
+    transform: translateY(24px);
+  }
 }
 
 .dialog-sheet .dialog-header {
@@ -201,38 +250,6 @@
   min-height: 44px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .dialog {
-    animation: dialog-in 160ms ease-out;
-  }
-
-  .dialog-sheet {
-    animation: sheet-in 200ms ease-out;
-  }
-}
-
-@keyframes dialog-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.99);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes sheet-in {
-  from {
-    transform: translateY(24px);
-    opacity: 0;
-  }
-  to {
-    transform: none;
-    opacity: 1;
-  }
-}
-
 /* ---------- 弹出菜单 ---------- */
 
 .menu-wrap {
@@ -242,17 +259,69 @@
 }
 
 .menu {
-  position: fixed;
-  z-index: 90;
   min-width: 200px;
-  max-width: 300px;
+  max-width: min(300px, calc(100vw - 16px));
   max-height: min(60vh, 440px);
-  overflow-y: auto;
+  margin: 0;
   padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-overlay);
   background: var(--bg-raised);
   box-shadow: var(--shadow-lg);
+  color: var(--text);
+}
+
+/* 贴着触发按钮：block-end 下方，end 对齐；贴边时自动翻到上方 / 另一侧。
+   position-area 与 position-try-fallbacks 需要 anchor positioning；
+   不支持的浏览器（Safari < 26 等）用贴底的固定浮层兜底。 */
+@supports (position-area: block-end) {
+  .menu {
+    position-area: block-end span-inline-end;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
+    margin-block: 6px;
+  }
+
+  .menu[data-align='start'] {
+    position-area: block-end span-inline-start;
+  }
+}
+
+@supports not (position-area: block-end) {
+  .menu {
+    position: fixed;
+    inset: auto 8px calc(8px + env(safe-area-inset-bottom, 0px)) 8px;
+    max-height: 60vh;
+  }
+}
+
+/* 进出场：top-layer 元素需要 display / overlay 的离散过渡才能留下退场帧 */
+@supports selector(:popover-open) {
+  .menu {
+    opacity: 0;
+    transform: translateY(-4px);
+    transition:
+      opacity var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out),
+      display var(--dur-fast) allow-discrete,
+      overlay var(--dur-fast) allow-discrete;
+  }
+
+  .menu:popover-open {
+    opacity: 1;
+    transform: none;
+  }
+
+  @starting-style {
+    .menu:popover-open {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
 }
 
 .menu-item {
@@ -428,6 +497,116 @@
 
 .settings-section .field {
   gap: var(--space-2);
+}
+
+/* 颜色主题：四张带色板的单选卡，比原生下拉更能看清「选的是哪一套」 */
+.theme-field {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.theme-field legend {
+  padding: 0;
+}
+
+.theme-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.theme-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  cursor: pointer;
+}
+
+.theme-option.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.theme-option:has(input:focus-visible) {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-width);
+}
+
+.theme-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+
+.theme-option-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theme-swatches {
+  flex: none;
+  display: flex;
+  width: 34px;
+  height: 22px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+}
+
+.theme-swatch {
+  flex: 1;
+}
+
+.theme-option[data-preview='dark'] {
+  --sw-bg: #11161b;
+  --sw-surface: #191f26;
+  --sw-accent: #79cbd5;
+}
+
+.theme-option[data-preview='light'] {
+  --sw-bg: #f0f3f6;
+  --sw-surface: #ffffff;
+  --sw-accent: #005b68;
+}
+
+.theme-option[data-preview='contrast'] {
+  --sw-bg: #000000;
+  --sw-surface: #0d0d0d;
+  --sw-accent: #a6f6ff;
+}
+
+.swatch-bg {
+  background: var(--sw-bg);
+}
+
+.swatch-surface {
+  background: var(--sw-surface);
+}
+
+.swatch-accent {
+  background: var(--sw-accent);
+}
+
+/* 跟随系统：一半深色、一半浅色，说明它不是一个固定配色 */
+.theme-option[data-preview='system'] .theme-swatches {
+  background: linear-gradient(90deg, #11161b 0 50%, #f0f3f6 50% 100%);
+}
+
+.theme-option[data-preview='system'] .theme-swatch {
+  display: none;
 }
 
 .mode-options {
@@ -949,8 +1128,12 @@
 /* ---------- 窄屏：对话框占满宽度，菜单项加高到手指可点 ---------- */
 
 @media (max-width: 1023px) {
-  .dialog-backdrop {
-    padding: var(--space-3);
+  .dialog {
+    width: calc(100vw - 24px);
+  }
+
+  .dialog-sheet {
+    width: 100%;
   }
 
   .menu-item {

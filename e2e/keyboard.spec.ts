@@ -36,14 +36,16 @@ test.describe('键盘操作：片段库 / 全局帮助 / 快速取用', () => {
 
     // / 聚焦搜索框
     await page.keyboard.press('/')
-    const search = page.getByRole('textbox', { name: '搜索片段' })
+    const search = page.getByRole('searchbox', { name: '搜索片段' })
     await expect(search).toBeFocused()
     // 搜索框里 j 是文字：不会被当成「移动选中项」
     await page.keyboard.type('docker')
     await expect(search).toHaveValue('docker')
     await expect(rows).toHaveCount(2)
 
-    // Esc 从搜索框回到列表：焦点落在当前选中项（第一行）
+    // Esc 先清空搜索（不跳走），再按一次才回到列表：焦点落在当前选中项（第一行）
+    await page.keyboard.press('Escape')
+    await expect(search).toHaveValue('')
     await page.keyboard.press('Escape')
     await expect(row(page, /^docker compose up/)).toBeFocused()
 
@@ -124,7 +126,7 @@ test.describe('键盘操作：片段库 / 全局帮助 / 快速取用', () => {
     // 焦点在输入框里：? 仍然是文字
     await openLibrary(page)
     await page.keyboard.press('/')
-    const search = page.getByRole('textbox', { name: '搜索片段' })
+    const search = page.getByRole('searchbox', { name: '搜索片段' })
     await page.keyboard.type('?')
     await expect(search).toHaveValue('?')
     await expect(help).toHaveCount(0)
@@ -171,7 +173,10 @@ test.describe('键盘操作：片段库 / 全局帮助 / 快速取用', () => {
 
     await page.keyboard.press('ControlOrMeta+k')
     const quick = page.getByRole('dialog', { name: '快速取用' })
+    const quickInput = quick.getByRole('combobox', { name: '搜索片段' })
+    await expect(quickInput).toBeFocused()
     await page.keyboard.type('ssh')
+    await expect(quickInput).toHaveValue('ssh')
     await page.keyboard.press('Enter')
     await expect(quick).toBeHidden()
 

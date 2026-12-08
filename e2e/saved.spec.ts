@@ -409,7 +409,7 @@ test.describe('手动保存与片段库', () => {
     await saveViaToolbar(page)
 
     await openLibrary(page)
-    const search = page.getByRole('textbox', { name: '搜索片段' })
+    const search = page.getByRole('searchbox', { name: '搜索片段' })
     await search.fill('k3s.io')
     await expect(row(page, ITEM)).toBeVisible()
     await search.fill('不存在的命令')
@@ -432,11 +432,11 @@ test.describe('手动保存与片段库', () => {
     await expect(confirmDelete).toContainText('这条命令会移入回收站，30 天内仍可恢复。')
     // 危险确认默认聚焦取消
     await expect(confirmDelete.getByRole('button', { name: '取消' })).toBeFocused()
-    // 遮罩铺满整个视口（对话框挂在 body 上，不被列表布局压窄）
-    const backdropBox = await page.locator('.dialog-backdrop').boundingBox()
+    // 原生 dialog 在 top layer、直接挂在 body 上，不被列表布局压窄
+    expect(await confirmDelete.evaluate((el) => el.parentElement === document.body)).toBe(true)
+    const box = await confirmDelete.boundingBox()
     const viewport = page.viewportSize()
-    expect(Math.round(backdropBox?.width ?? 0)).toBe(viewport?.width)
-    expect(Math.round(backdropBox?.height ?? 0)).toBe(viewport?.height)
+    expect(box?.width ?? 0).toBeLessThanOrEqual(viewport?.width ?? 0)
     await expect(row(page, ITEM)).toBeVisible()
 
     // 取消不删
@@ -471,6 +471,60 @@ test.describe('手动保存与片段库', () => {
     expect(history.every((s) => s.deletedAt !== null)).toBe(true)
   })
 
+  test('搜索命中高亮、结果计数与清除；排序切换并持久化', async ({ page }) => {
+    await page.goto('/')
+    await setDoc(page, 'zsh last')
+    await saveViaToolbar(page)
+    // 先明确开一条新片段：否则第二次编辑会写回上一条，库里只有一条
+    await startNew(page, '命令')
+    await setDoc(page, 'aaa first')
+    await saveViaToolbar(page)
+    await openLibrary(page)
+
+    const search = page.getByRole('searchbox', { name: '搜索片段' })
+    await search.fill('aaa')
+    await expect(page.locator('mark.hl').first()).toHaveText('aaa')
+    await expect(page.getByText('1 条结果')).toBeVisible()
+    await page.getByRole('button', { name: '清除搜索' }).click()
+    await expect(search).toHaveValue('')
+
+    const sort = page.getByRole('combobox', { name: '排序' })
+    await sort.selectOption('title')
+    await expect(page.locator('.row-title').first()).toHaveText(/aaa/)
+    await expect(sort).toHaveValue('title')
+
+    // 偏好保留：刷新后仍是标题排序
+    await page.reload()
+    await openLibrary(page)
+    await expect(page.getByRole('combobox', { name: '排序' })).toHaveValue('title')
+  })
+
+  test('复制记录使用次数；「最近使用」排序把刚用过的排到前面', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.goto('/')
+    await setDoc(page, 'aaa first')
+    await saveViaToolbar(page)
+    await startNew(page, '命令')
+    await setDoc(page, 'zzz last')
+    await saveViaToolbar(page)
+    await openLibrary(page)
+
+    // 默认「最近更新」：后保存的 zzz 在前
+    await expect(page.locator('.row-title').first()).toHaveText('zzz last')
+    // 复制较早的 aaa：使用记录写在本地，不改 updatedAt
+    await openRowMenu(page, 'aaa first')
+    await page.getByRole('menuitem', { name: '复制内容' }).click()
+    await expect(page.getByRole('status')).toContainText('已复制「aaa first」')
+
+    await page.getByRole('combobox', { name: '排序' }).selectOption('used')
+    await expect(page.locator('.row-title').first()).toHaveText('aaa first')
+
+    const history = await readHistory(page)
+    const used = history.find((row) => row.title === 'aaa first')
+    expect(used?.usageCount).toBe(1)
+    expect(typeof used?.lastUsedAt).toBe('number')
+  })
+
   test('搜索后进出详情再回来：关键词与筛选结果都还在', async ({ page }) => {
     await page.goto('/')
     await setDoc(page, K3S)
@@ -480,7 +534,7 @@ test.describe('手动保存与片段库', () => {
     await saveViaToolbar(page)
 
     await openLibrary(page)
-    const search = page.getByRole('textbox', { name: '搜索片段' })
+    const search = page.getByRole('searchbox', { name: '搜索片段' })
     await search.fill('k3s')
     await openDetail(page, ITEM)
     // 回到列表：窄屏从详情页返回；桌面没有详情页，切去编辑器再回片段库
@@ -770,9 +824,7 @@ test.describe('同一入口只留一处；空态不做无意义的展示', () =>
     await expect(page.locator('.editor-strip').getByRole('combobox', { name: '语言' })).toHaveCount(
       0,
     )
-    await expect(page.locator('.editor-strip').getByRole('checkbox', { name: '折行' })).toHaveCount(
-      0,
-    )
+    await expect(page.locator('.editor-strip').getByRole('button', { name: '折行' })).toHaveCount(0)
     // 主按钮退成中性描边，不再是半透明的青色块
     const copy = copyButton(page)
     await expect(copy).toBeDisabled()

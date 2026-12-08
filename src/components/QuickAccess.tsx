@@ -63,19 +63,29 @@ export function QuickAccess({
     [onNewCommand, onNewPrompt],
   )
 
+  /** 最近用过的在前（置顶仍优先）：快速取用要的是「随手拿到刚才那条」 */
+  const recent = useMemo(() => {
+    const compare = (a: Snippet, b: Snippet) =>
+      (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0) || b.updatedAt - a.updatedAt
+    return [
+      ...entries.filter((e) => e.pinned).sort(compare),
+      ...entries.filter((e) => !e.pinned).sort(compare),
+    ]
+  }, [entries])
+
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase()
     const list =
       q === ''
-        ? entries
-        : entries.filter(
+        ? recent
+        : recent.filter(
             (e) =>
               e.title.toLowerCase().includes(q) ||
               e.content.toLowerCase().includes(q) ||
               (e.note ?? '').toLowerCase().includes(q),
           )
     return list.slice(0, MAX_RESULTS)
-  }, [entries, query])
+  }, [recent, query])
 
   const items: QuickItem[] = useMemo(
     () => [...newItems, ...matches.map((entry): QuickItem => ({ kind: 'snippet', entry }))],

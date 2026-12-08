@@ -27,6 +27,7 @@ import {
   IconCopy,
   IconPanel,
   IconSave,
+  IconWrap,
 } from './components/icons'
 import type { LangId } from './detection/language'
 import { detectLanguage } from './detection/language'
@@ -41,6 +42,7 @@ import type { EditorMode } from './editor/editorMode'
 import { jumpToPlaceholder } from './editor/navigation'
 import type { CloudSession } from './cloud/session'
 import type { SyncStatus } from './cloud/sync'
+import { cloudApi } from './cloud/api'
 import type { ApiCollection, ApiSnippet, CollectionPatch } from './cloud/api'
 import { countByCollection, planCollectionMove } from './utils/collections'
 import type { Snippet, SnippetKind, SnippetSyncState } from './storage/snippets'
@@ -63,6 +65,7 @@ import type {
   UpsertResult,
 } from './storage/SnippetStore'
 import { loadPrefs, savePrefs, effectiveLineWrap } from './storage/prefs'
+import type { LibrarySort } from './storage/prefs'
 import { createHistoryId } from './storage/history'
 import { suggestTitle } from './utils/suggestTitle'
 import { SAVED_PATH, TRASH_PATH, navigate, useHashRoute } from './router'
@@ -71,7 +74,12 @@ import type { SnippetKindFilter } from './pages/SavedPage'
 import { SnippetDetailPage } from './pages/SnippetDetailPage'
 import { TrashPage } from './pages/TrashPage'
 import { mergeTrashEntries } from './utils/trash'
-import { isThemePreference, resolveTheme, SYSTEM_THEME_QUERY } from './theme/themes'
+import {
+  applyThemeColor,
+  isThemePreference,
+  resolveTheme,
+  SYSTEM_THEME_QUERY,
+} from './theme/themes'
 import type { ThemeId, ThemePreference } from './theme/themes'
 import { copyText } from './utils/clipboard'
 import { parseImportJson, planImport } from './utils/importSnippets'
@@ -216,6 +224,7 @@ export default function App() {
    * （窄屏默认折行，桌面默认横向滚动）；用户显式选过之后以选过的值为准。
    */
   const [lineWrapPref, setLineWrapPref] = useState<boolean | null>(() => loadPrefs().lineWrap)
+  const [librarySort, setLibrarySort] = useState<LibrarySort>(() => loadPrefs().librarySort)
   const [hasVarMemory, setHasVarMemory] = useState<boolean>(() => hasRememberedVarValues())
   const [store, setStore] = useState<SnippetStore>(
     () => new LocalSnippetStore(LOCAL_SNIPPET_STORAGE),
@@ -295,6 +304,8 @@ export default function App() {
 
   const toastTimer = useRef(0)
   const copyTimer = useRef(0)
+  /** 首次保存的命名框：popover 的锚点是保存按钮外层的这个 span */
+  const saveAnchorRef = useRef<HTMLSpanElement | null>(null)
   const firstVarFieldRef = useRef<HTMLInputElement | null>(null)
   const stayRef = useRef<HTMLButtonElement | null>(null)
 
@@ -586,8 +597,18 @@ export default function App() {
       rememberVarValues: rememberVars,
       lineWrap: lineWrapPref,
       unfilledStrategy,
+      librarySort,
     })
-  }, [editorMode, fontSize, hintDismissed, theme, rememberVars, lineWrapPref, unfilledStrategy])
+  }, [
+    editorMode,
+    fontSize,
+    hintDismissed,
+    theme,
+    rememberVars,
+    lineWrapPref,
+    unfilledStrategy,
+    librarySort,
+  ])
 
   // 「跟随系统」：系统明暗一变就实时切换（只在这个偏好下监听）
   const [systemThemeId, setSystemThemeId] = useState<ThemeId>(() => resolveTheme('system'))
@@ -609,6 +630,7 @@ export default function App() {
   const resolvedTheme: ThemeId = theme === 'system' ? systemThemeId : theme
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme
+    applyThemeColor(resolvedTheme)
   }, [resolvedTheme])
 
   // 未保存标记进标签页标题：切到别的标签页也能一眼看出这里还有没入库的内容
@@ -1667,6 +1689,27 @@ export default function App() {
   const copyEntryRef = useRef<(entry: Snippet) => void>(() => {})
 
   /** 全选正文并把焦点交给编辑器：剪贴板不可用时的手动复制路径 */
+  /**
+   * 记录一次使用：先本地 +1（UI 立即反映），登录版再 fire-and-forget 通知服务端。
+   * 只有已同步的条目才调 /usage（待推送的条目服务端还没有，404 没有意义）；
+   * 失败不提示——下一次复制会再试，本地计数已经保留。
+   */
+  const recordUse = useCallback((id: string) => {
+    const entry = storeRef.current.current().find((s) => s.id === id)
+    if (!entry || entry.deletedAt != null) return
+    storeRef.current.recordUse(id)
+    if (
+      sessionRef.current &&
+      entry.syncState === 'synced' &&
+      entry.localOnly !== true &&
+      typeof cloudApi.recordUsage === 'function'
+    ) {
+      void cloudApi.recordUsage(id).catch(() => {
+        /* 使用记录是尽力而为：本地计数已增量，下一次复制再同步 */
+      })
+    }
+  }, [])
+
   const selectAllForManualCopy = useCallback(() => {
     const view = editorRef.current?.view
     if (!view) return
@@ -1695,6 +1738,7 @@ export default function App() {
     }
     setCopyFeedback('ok')
     copyTimer.current = window.setTimeout(() => setCopyFeedback(null), COPY_FEEDBACK_MS)
+    if (activeEntryIdRef.current) recordUse(activeEntryIdRef.current)
     const active = libraryRef.current.find((e) => e.id === activeEntryIdRef.current)
     // 命令里还有没替换的占位符：照样复制原文，但就地说明还剩几处
     const remaining = editorKindRef.current === 'command' ? placeholderCount : 0
@@ -1705,7 +1749,7 @@ export default function App() {
         remaining > 0 ? ` · 还有 ${remaining} 处占位符` : ''
       }`,
     })
-  }, [placeholderCount, selectAllForManualCopy, showNotice])
+  }, [placeholderCount, recordUse, selectAllForManualCopy, showNotice])
 
   /** 从详情页复制该条目的已保存内容（结果同样以实际写入为准） */
   const handleCopyEntry = useCallback(
@@ -1720,13 +1764,14 @@ export default function App() {
         })
         return
       }
+      recordUse(entry.id)
       showNotice({
         text: `已复制「${entry.title}」`,
         kind: 'ok',
         note: `${entry.content.length} 字符`,
       })
     },
-    [showNotice],
+    [recordUse, showNotice],
   )
   useEffect(() => {
     copyAllRef.current = () => void handleCopy()
@@ -1760,8 +1805,9 @@ export default function App() {
       () => setFillCopy((prev) => (prev.state === 'ok' ? { state: 'idle' } : prev)),
       COPY_FEEDBACK_MS,
     )
+    if (activeEntryIdRef.current) recordUse(activeEntryIdRef.current)
     showNotice({ text: '已复制填充后的内容', kind: 'ok', note: `${filled.length} 字符` })
-  }, [showNotice])
+  }, [recordUse, showNotice])
 
   /**
    * 主按钮「填充并复制 · x/y」：全部填完时直接复制；
@@ -2159,11 +2205,10 @@ export default function App() {
           {/* 上下文栏：左边是当前片段与状态，右边「保存」「复制」位置固定 */}
           <div className="context-bar">
             <div className="context-identity">
-              {editingExisting && (
-                <span className={`tag ${isPrompt ? 'kind-prompt' : 'kind-command'}`}>
-                  {KIND_LABEL[editorKind]}
-                </span>
-              )}
+              {/* 类型始终显示：新建时也知道自己在写命令还是 Prompt */}
+              <span className={`tag ctx-kind ${isPrompt ? 'kind-prompt' : 'kind-command'}`}>
+                {KIND_LABEL[editorKind]}
+              </span>
               <span className="ctx-title truncate" title={contextTitle}>
                 {contextTitle}
               </span>
@@ -2180,6 +2225,7 @@ export default function App() {
             </div>
             {isDesktop ? (
               <>
+                <span className="ctx-divider" aria-hidden="true" />
                 {oneOffFill && (
                   <button
                     type="button"
@@ -2190,7 +2236,7 @@ export default function App() {
                     放弃修改
                   </button>
                 )}
-                <span className="save-anchor">
+                <span className="save-anchor" ref={saveAnchorRef}>
                   <button
                     type="button"
                     className={`btn save-btn ${oneOffFill ? 'ghost' : 'outline'}`}
@@ -2216,6 +2262,7 @@ export default function App() {
                       onSave={confirmSaveRequest}
                       onCancel={closeSaveRequest}
                       placement="below"
+                      anchorRef={saveAnchorRef}
                     />
                   )}
                 </span>
@@ -2314,14 +2361,18 @@ export default function App() {
                         )}
                       </span>
                       {placeholderNav(false)}
-                      <label className="strip-check">
-                        <input
-                          type="checkbox"
-                          checked={lineWrap}
-                          onChange={(e) => setLineWrapPref(e.target.checked)}
-                        />
-                        折行
-                      </label>
+                      {placeholderCount > 0 && <span className="strip-sep" aria-hidden="true" />}
+                      <button
+                        type="button"
+                        className={`btn ghost strip-toggle ${lineWrap ? 'on' : ''}`}
+                        aria-label="折行"
+                        aria-pressed={lineWrap}
+                        title="长行在显示上折行，不改内容"
+                        onClick={() => setLineWrapPref(!lineWrap)}
+                      >
+                        <IconWrap size={15} />
+                        <span aria-hidden="true">折行</span>
+                      </button>
                     </>
                   )}
                   <span className="spacer" />
@@ -2426,7 +2477,7 @@ export default function App() {
                   放弃修改
                 </button>
               )}
-              <span className="save-anchor">
+              <span className="save-anchor" ref={saveAnchorRef}>
                 <button
                   type="button"
                   className={`btn save-btn ${oneOffFill ? 'ghost' : 'outline'}`}
@@ -2453,6 +2504,7 @@ export default function App() {
                     onSave={confirmSaveRequest}
                     onCancel={closeSaveRequest}
                     placement="above"
+                    anchorRef={saveAnchorRef}
                   />
                 )}
               </span>
@@ -2525,6 +2577,7 @@ export default function App() {
                 onBack={() => navigate(SAVED_PATH)}
                 onOpenInEditor={handleOpenEntry}
                 onCopy={(snippet) => void handleCopyEntry(snippet)}
+                onUsed={recordUse}
                 onTogglePin={handleTogglePin}
                 onToggleLocalOnly={loggedIn ? handleToggleLocalOnly : undefined}
                 onDelete={handleDeleteFromDetail}
@@ -2540,6 +2593,8 @@ export default function App() {
             onClearAll={handleClearHistory}
             kindFilter={kindFilter}
             onKindFilterChange={setKindFilter}
+            sort={librarySort}
+            onSortChange={setLibrarySort}
             cloudMode={loggedIn}
             collections={collections}
             activeCollectionId={activeCollectionId}
@@ -2656,9 +2711,10 @@ export default function App() {
           unfilledStrategy={unfilledStrategy}
           onUnfilledStrategyChange={setUnfilledStrategy}
           onClose={() => setFillEntry(null)}
-          onCopied={(text) =>
+          onCopied={(text) => {
+            if (fillEntry) recordUse(fillEntry.id)
             showNotice({ text: '已复制填充后的内容', kind: 'ok', note: `${text.length} 字符` })
-          }
+          }}
           onCopyTemplate={() => void handleCopyEntry(fillEntry)}
           onRemembered={() => setHasVarMemory(true)}
         />

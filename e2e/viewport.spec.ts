@@ -137,6 +137,8 @@ test.describe('四种视口下的布局', () => {
       // —— 长命令：横滚只在编辑器内 ——
       await setDoc(page, LONG_COMMAND)
       await expect.poll(() => pageOverflow(page)).toBeLessThanOrEqual(1)
+      // CodeMirror 的首次布局在 rAF 里完成：等正文区真的有高度再量
+      await expect.poll(async () => (await editorBox(page)).visibleHeight).toBeGreaterThan(0)
       let box = await editorBox(page)
       expect(box.top).toBeGreaterThanOrEqual(0)
       expect(box.bottom).toBeLessThanOrEqual(box.viewportHeight + 1)
@@ -149,6 +151,7 @@ test.describe('四种视口下的布局', () => {
       await setDoc(page, PROMPT6)
       await expect(page.locator('.editor-view .cm-vp-placeholder')).toHaveCount(6)
       expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
+      await expect.poll(async () => (await editorBox(page)).visibleHeight).toBeGreaterThan(0)
       box = await editorBox(page)
       // 390 × 844、无软键盘、面板关闭：正文区至少可见 12 个 24px 的行高
       if (width === 390 && height === 844) {

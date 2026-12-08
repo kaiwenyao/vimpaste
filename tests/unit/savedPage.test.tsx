@@ -26,6 +26,8 @@ function snippet(overrides: Partial<Snippet> = {}): Snippet {
     tags: overrides.tags,
     collectionId: overrides.collectionId,
     syncState: overrides.syncState ?? 'local',
+    usageCount: overrides.usageCount,
+    lastUsedAt: overrides.lastUsedAt,
   }
 }
 
@@ -57,6 +59,8 @@ function renderSavedPage(overrides: Partial<SavedPageProps> = {}) {
     onClearAll: vi.fn(),
     kindFilter: 'all',
     onKindFilterChange: vi.fn(),
+    sort: 'updated' as const,
+    onSortChange: vi.fn(),
     onOpenEditor: vi.fn(),
     onExport: vi.fn(),
     ...overrides,
@@ -266,10 +270,9 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
     await user.click(within(menu).getByRole('menuitem', { name: '删除' }))
     expect(props.onDeleteEntry).not.toHaveBeenCalled()
     const dialog = screen.getByRole('dialog', { name: `删除「${TITLE}」？` })
-    // 遮罩必须挂到 body 上：留在 .page 里会被列表与预览区的布局压成一条竖条
-    const backdrop = document.querySelector('.dialog-backdrop')
-    expect(backdrop?.parentElement).toBe(document.body)
-    expect(document.querySelector('.page')?.contains(backdrop)).toBe(false)
+    // 原生 dialog 直接挂在 body 上：不在 .page 的布局里，也不会被预览区压窄
+    expect(dialog.parentElement).toBe(document.body)
+    expect(document.querySelector('.page')?.contains(dialog)).toBe(false)
 
     await user.click(within(dialog).getByRole('button', { name: '取消' }))
     expect(props.onDeleteEntry).not.toHaveBeenCalled()
@@ -324,8 +327,8 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
         snippet({ id: 'p', title: '一条提示', kind: 'prompt', langId: 'plaintext' }),
       ],
     })
-    expect(screen.getByText('命令', { selector: '.tag.kind-command' })).toBeInTheDocument()
-    expect(screen.getByText('Prompt', { selector: '.tag.kind-prompt' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '命令' })).toHaveClass('kind-command')
+    expect(screen.getByRole('img', { name: 'Prompt' })).toHaveClass('kind-prompt')
   })
 
   it('页头不再有「新建」入口：新建统一走全局导航', () => {
@@ -358,7 +361,7 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
         snippet({ id: 'a', title: 'kubectl 命令', content: 'kubectl get nodes', note: '看节点' }),
       ],
     })
-    const search = screen.getByRole('textbox', { name: '搜索片段' })
+    const search = screen.getByRole('searchbox', { name: '搜索片段' })
     expect(search).toHaveAttribute('placeholder', '搜索标题、正文、备注')
 
     await user.type(search, 'nodes')
@@ -373,6 +376,39 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
     expect(screen.getByText(/生效中的筛选：关键词「docker-compose」/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '清除搜索与筛选' }))
     expect(screen.getByRole('button', { name: /^kubectl 命令/ })).toBeInTheDocument()
+  })
+
+  it('搜索命中高亮、结果计数与清除按钮', async () => {
+    const user = userEvent.setup()
+    renderSavedPage({
+      entries: [
+        snippet({ id: 'a', title: 'kubectl 命令', content: 'kubectl get nodes' }),
+        snippet({ id: 'b', title: 'docker ps', content: 'docker ps' }),
+      ],
+    })
+    const search = screen.getByRole('searchbox', { name: '搜索片段' })
+    await user.type(search, 'kubectl')
+    await waitFor(() => expect(document.querySelector('mark.hl')?.textContent).toBe('kubectl'))
+    expect(screen.getByText('1 条结果')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '清除搜索' }))
+    expect(search).toHaveValue('')
+  })
+
+  it('排序：最近使用按 lastUsedAt，标题按 localeCompare；切换回调携带新值', async () => {
+    const user = userEvent.setup()
+    const { props } = renderSavedPage({
+      sort: 'used',
+      entries: [
+        snippet({ id: 'a', title: 'AAA', updatedAt: NOW - 1000, lastUsedAt: NOW - 5000 }),
+        snippet({ id: 'b', title: 'BBB', updatedAt: NOW - 2000, lastUsedAt: NOW - 100 }),
+      ],
+    })
+    const titles = () =>
+      Array.from(document.querySelectorAll('.row-title')).map((el) => el.textContent)
+    expect(titles()).toEqual(['BBB', 'AAA'])
+
+    await user.selectOptions(screen.getByRole('combobox', { name: '排序' }), 'title')
+    expect(props.onSortChange).toHaveBeenCalledWith('title')
   })
 
   it('只按类型筛空时，空态说的是类型而不是「没有匹配『』」', async () => {
@@ -470,7 +506,7 @@ describe('SavedPage（窄屏：单列，点行进详情）', () => {
     view.rerender(<SavedPage {...props} detailId="e1" />)
     expect(screen.getByTestId('detail-pane')).toHaveTextContent(`详情：${TITLE}`)
     expect(props.renderDetail).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1' }), false)
-    expect(screen.queryByRole('textbox', { name: '搜索片段' })).toBeNull()
+    expect(screen.queryByRole('searchbox', { name: '搜索片段' })).toBeNull()
 
     view.rerender(<SavedPage {...props} detailId="missing" />)
     expect(screen.getByText('这条片段不存在或已经被删除')).toBeInTheDocument()
@@ -482,13 +518,13 @@ describe('SavedPage（窄屏：单列，点行进详情）', () => {
       isDesktop: false,
       entries: [snippet({ id: 'a', title: '第一条' }), snippet({ id: 'b', title: '第二条' })],
     })
-    await user.type(screen.getByRole('textbox', { name: '搜索片段' }), '条')
+    await user.type(screen.getByRole('searchbox', { name: '搜索片段' }), '条')
     await user.click(screen.getByRole('button', { name: /^第二条/ }))
     expect(props.onOpenDetail).toHaveBeenCalledWith('b')
 
     view.rerender(<SavedPage {...props} detailId="b" />)
     view.rerender(<SavedPage {...props} detailId={null} />)
-    expect(screen.getByRole('textbox', { name: '搜索片段' })).toHaveValue('条')
+    expect(screen.getByRole('searchbox', { name: '搜索片段' })).toHaveValue('条')
     expect(screen.getByRole('button', { name: /^第二条/ })).toHaveFocus()
   })
 
@@ -1031,6 +1067,14 @@ describe('SnippetDetailPage（片段详情 / 预览）', () => {
     renderDetail()
     const menu = await openDetailMenu(user)
     expect(within(menu).queryByRole('menuitemcheckbox')).toBeNull()
+  })
+
+  it('「属性与同步详情」显示使用次数与最近使用时间', () => {
+    freezeClock()
+    renderDetail({ entry: snippet({ usageCount: 4, lastUsedAt: NOW - 60_000 }) })
+    const details = screen.getByText('属性与同步详情').closest('details') as HTMLElement
+    expect(details).toHaveTextContent('用过 4 次')
+    expect(details).toHaveTextContent('最近 1 分钟前')
   })
 
   it('「属性与同步详情」默认折叠，里面有标签、字符数与创建 / 更新时间', () => {

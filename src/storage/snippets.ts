@@ -34,6 +34,10 @@ export interface Snippet extends HistoryEntry {
   /** 软删除墓碑（epoch ms）：云端路径删除的传播标记 */
   deletedAt?: number | null
   syncState?: SnippetSyncState
+  /** 复制次数（「最近使用 / 常用」排序；可选，旧数据没有） */
+  usageCount?: number
+  /** 最近一次复制的时间（epoch ms；可选，旧数据没有） */
+  lastUsedAt?: number | null
   /**
    * 标题是否由应用自动生成（建议标题 / 第一行）。
    * 可选字段：旧数据没有它时按「标题 === 第一行」推断（见 isAutoTitle）；
@@ -114,6 +118,13 @@ export function sanitizeSnippet(raw: unknown): Snippet | null {
     tags: sanitizeTags(r.tags),
     deletedAt: toTimeOrNull(r.deletedAt),
     syncState: r.syncState === 'pending' || r.syncState === 'synced' ? r.syncState : 'local',
+    // 使用记录只接受非负整数 / 正时间戳；旧数据没有时保持缺省，不凭空写 0
+    ...(typeof r.usageCount === 'number' && Number.isFinite(r.usageCount) && r.usageCount >= 0
+      ? { usageCount: Math.floor(r.usageCount) }
+      : {}),
+    ...(typeof r.lastUsedAt === 'number' && Number.isFinite(r.lastUsedAt) && r.lastUsedAt > 0
+      ? { lastUsedAt: r.lastUsedAt }
+      : {}),
     // 缺省（旧数据）时保持 undefined：交由 isAutoTitle 按「标题 === 第一行」推断
     ...(typeof r.titleAuto === 'boolean' ? { titleAuto: r.titleAuto } : {}),
   }

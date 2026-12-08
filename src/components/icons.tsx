@@ -305,6 +305,16 @@ export function IconPanel(props: IconProps) {
   )
 }
 
+/** 折行：长行在显示上折行，不改内容 */
+export function IconWrap(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 6h16M4 12h11a3 3 0 0 1 0 6H9" />
+      <path d="m12 15-3 3 3 3" />
+    </svg>
+  )
+}
+
 /** 剪贴板：「粘贴内容」 */
 export function IconClipboard(props: IconProps) {
   return (

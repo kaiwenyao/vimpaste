@@ -1,98 +1,15 @@
-import { type ReactNode, type RefObject, useEffect, useId, useInsertionEffect, useRef } from 'react'
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+} from 'react'
 import { createPortal } from 'react-dom'
+import { getTabStops } from '../utils/focus'
 import { IconClose } from './icons'
-
-const FOCUSABLE = [
-  'a[href]',
-  'area[href]',
-  'input:not([type="hidden"])',
-  'select',
-  'textarea',
-  'button',
-  'summary',
-  'iframe',
-  'object',
-  'embed',
-  'audio[controls]',
-  'video[controls]',
-  '[tabindex]:not([tabindex="-1"])',
-  '[contenteditable]:not([contenteditable="false"])',
-].join(',')
-
-function isActuallyHidden(el: HTMLElement): boolean {
-  if (el.hidden || el.getAttribute('aria-hidden') === 'true') return true
-  // 收起的 <details> 里只有 <summary> 可达；用类名折叠的区域在真实浏览器里由计算样式兜底
-  const closedDetails = el.closest('details:not([open])')
-  if (closedDetails && !el.closest('summary')) return true
-  for (let node: HTMLElement | null = el; node; node = node.parentElement) {
-    const style = getComputedStyle(node)
-    if (style.display === 'none' || style.visibility === 'hidden') return true
-  }
-  return false
-}
-
-/** 属性选择器里的字符串转义（name 可能含 useId 生成的冒号） */
-function attrValue(value: string): string {
-  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
-}
-
-/**
- * 容器里的 Tab 停靠点：跳过禁用、隐藏与 tabindex=-1 的元素；
- * 单选组与 native Tab 一致，只停靠选中的那一个（全未选中时停靠第一个）。
- */
-export function getTabStops(container: HTMLElement): HTMLElement[] {
-  const stops: HTMLElement[] = []
-  const seenRadioGroups = new Set<string>()
-  for (const el of Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE))) {
-    if (el.matches(':disabled') || el.getAttribute('tabindex') === '-1') continue
-    if (isActuallyHidden(el)) continue
-    if (el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'radio') {
-      const group = (el as HTMLInputElement).name
-      const checked = (el as HTMLInputElement).checked
-      if (group !== '') {
-        const groupChecked = container.querySelector<HTMLInputElement>(
-          `input[type="radio"][name=${attrValue(group)}]:checked`,
-        )
-        // 组里已有选中项：只停靠它；否则只停靠组里第一个
-        if (groupChecked ? !checked : seenRadioGroups.has(group)) continue
-        seenRadioGroups.add(group)
-      } else if (!checked) {
-        continue
-      }
-    }
-    stops.push(el)
-  }
-  return stops
-}
-
-/** 当前打开的对话框数量：它归零时背景才恢复可交互（对话框可以叠放） */
-let openDialogs = 0
-/** 被本模块置为 inert 的背景节点：只撤销自己设过的，不碰应用自己管理的 inert */
-const inertedBackground = new WeakSet<HTMLElement>()
-
-/** 背景不可交互：指针被遮罩挡住，键盘与读屏由 inert 负责 */
-function setBackgroundInert(backdrop: HTMLElement | null, inert: boolean) {
-  if (inert) {
-    openDialogs += 1
-    for (const node of Array.from(document.body.children)) {
-      if (!(node instanceof HTMLElement) || node === backdrop) continue
-      if (node.tagName === 'SCRIPT' || node.tagName === 'STYLE') continue
-      if (!node.hasAttribute('inert')) {
-        node.setAttribute('inert', '')
-        inertedBackground.add(node)
-      }
-    }
-    return
-  }
-  openDialogs = Math.max(0, openDialogs - 1)
-  if (openDialogs > 0) return
-  for (const node of Array.from(document.body.children)) {
-    if (node instanceof HTMLElement && inertedBackground.has(node)) {
-      node.removeAttribute('inert')
-      inertedBackground.delete(node)
-    }
-  }
-}
 
 export interface DialogProps {
   open: boolean
@@ -105,9 +22,7 @@ export interface DialogProps {
    * 表单指向第一个字段。不传则落在正文区的第一个可聚焦元素。
    */
   initialFocusRef?: RefObject<HTMLElement | null>
-  /** 关闭后把焦点交还触发元素（默认开）。关闭即跳转的场景关掉它，由调用方把焦点移到新页面 */
-  restoreFocus?: boolean
-  /** 对话框关闭之后的通知：触发元素已不存在时，调用方在这里决定焦点去哪 */
+  /** 对话框完全关闭之后的通知：触发元素已不存在时，调用方在这里决定焦点去哪 */
   onClosed?: () => void
   /**
    * sheet = 贴底部的面板（窄屏上的「属性」「填充变量」）：焦点策略与居中弹窗完全一致，
@@ -118,19 +33,35 @@ export interface DialogProps {
   className?: string
 }
 
+/** 浏览器是否支持让 top-layer 元素播放退场动画（不支持时立即卸载，测试环境也走这条路） */
+function supportsDiscreteTopLayer(): boolean {
+  return (
+    typeof CSS !== 'undefined' &&
+    typeof CSS.supports === 'function' &&
+    CSS.supports('transition-behavior', 'allow-discrete')
+  )
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
 /**
- * 通用对话框：Esc 关闭、点击遮罩关闭。
+ * 通用对话框：原生 `<dialog>` + `showModal()`。
  *
- * 焦点策略（所有弹窗共用一套）：
- * - 打开后焦点进入弹窗，Tab / Shift+Tab 在弹窗内循环，背景 inert（不可聚焦、不可点击、不进读屏）；
- * - 关闭后焦点回到打开前的触发元素；触发元素已不在页面时交给 onClosed 的调用方处理。
+ * 平台负责的部分（不再手写）：
+ * - top layer、`::backdrop`、背景 inert、焦点限制在弹窗内；
+ * - `Esc` / 返回手势的关闭请求（`cancel` 事件）；
+ * - 关闭后把焦点交还给打开它的元素。
  *
- * Tab 由这里全权接管（而不只是在首尾兜底）：只靠 inert 的浏览器实现与测试环境行为不一，
- * 全接管后无论背景是否支持 inert，焦点都不会漏到弹窗外面。
+ * 这里只负责：把 React 的 `open` 映射到 `showModal()` / `close()`、初始焦点、
+ * 点遮罩关闭（`closedby="any"`，Safari 用指针位置兜底）以及退场动画结束后的卸载。
  *
- * 一律 portal 到 <body>：遮罩是 `position: fixed; inset: 0`，若原地渲染在页面容器里，
- * 会被内容列布局（如 `.page > *` 的限宽 + 居中）和带 transform/overflow 的祖先约束，
- * 变成只盖住中间一列的暗条。挂到 body 后遮罩天然铺满视口，也不受调用位置影响。
+ * 一律 portal 到 <body>：遮罩天然铺满视口，也不受调用位置的内容列布局影响。
  */
 export function Dialog({
   open,
@@ -139,14 +70,13 @@ export function Dialog({
   closeLabel = '关闭',
   children,
   initialFocusRef,
-  restoreFocus = true,
   onClosed,
   variant = 'center',
   className = '',
 }: DialogProps) {
-  const dialogRef = useRef<HTMLDivElement | null>(null)
+  const dialogRef = useRef<HTMLDialogElement | null>(null)
   const titleId = useId()
-  // 最新回调的镜像：监听器只在 open 变化时重新绑定，回调换了也不必重挂
+  // 最新回调的镜像：监听器只在挂载时重新绑定，回调换了也不必重挂
   const onCloseRef = useRef(onClose)
   const onClosedRef = useRef(onClosed)
   useEffect(() => {
@@ -154,112 +84,228 @@ export function Dialog({
     onClosedRef.current = onClosed
   })
 
-  const triggerRef = useRef<HTMLElement | null>(null)
-
   /**
-   * 记下触发元素：必须在提交阶段里表单的 autoFocus 抢走焦点之前读到它。
-   * 插入 effect 在所有布局 effect（包括子元素的 autoFocus 聚焦）之前运行，
-   * 此时 activeElement 还是用户刚才点的那个按钮。
+   * 关闭动画期间继续保留节点；真正卸载由 close effect 决定。
+   * 用 reducer 而不是 setState：这是「打开 → 挂载」的派生状态，
+   * react-hooks 的 set-state-in-effect 规则会把 effect 里的 setMounted 标红。
    */
-  useInsertionEffect(() => {
-    if (!open) return
-    triggerRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
-  }, [open])
+  const [mounted, dispatchMount] = useReducer(
+    (_state: boolean, action: 'open' | 'close') => action === 'open',
+    open,
+  )
+  /** close() 是 React 状态驱动的，close 事件不应再回调一次 onClose */
+  const programmaticClose = useRef(false)
+  const unmountTimer = useRef<number | null>(null)
+  /** 打开前的焦点元素：原生归还在某些菜单路径下会掉到 body，这里做兜底 */
+  const openerRef = useRef<HTMLElement | null>(null)
+  /** onClosed 只通知一次：正常关闭与「父组件直接卸载」两条路径共用它 */
+  const closedNotified = useRef(false)
+  const wasOpened = useRef(open)
 
-  // Esc：capture 阶段先于编辑器 / 浏览器默认行为
+  // open=true → 挂载；open=false 的卸载交给下面的 close effect（可能等退场动画）
   useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      onCloseRef.current()
+    if (open) {
+      wasOpened.current = true
+      closedNotified.current = false
+      dispatchMount('open')
     }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
   }, [open])
 
-  // 焦点进出与背景 inert。依赖只有 open：onClose 等回调变化不应重新搬动焦点
-  useEffect(() => {
-    if (!open) return
+  // 打开：showModal + 初始焦点。showModal 必须在元素已经渲染之后调用
+  useLayoutEffect(() => {
+    if (!open || !mounted) return
     const dialog = dialogRef.current
     if (!dialog) return
-    const trigger = triggerRef.current
-    setBackgroundInert(dialog.parentElement, true)
-    // 调用方指定 > 表单自己的 autoFocus 已把焦点放进弹窗 > 正文区第一个停靠点（与视线落点一致）
-    // > 关闭按钮 > 弹窗本身
-    const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const alreadyInside = focused !== null && dialog.contains(focused)
+    programmaticClose.current = false
+    if (unmountTimer.current !== null) {
+      window.clearTimeout(unmountTimer.current)
+      unmountTimer.current = null
+    }
+    if (!dialog.open) {
+      // 只在真正打开的那一次记下触发元素；StrictMode 的第二次 layout effect
+      // 里焦点已经在弹窗内，不能再把它当成 opener
+      openerRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null
+      dialog.showModal()
+    }
     const body = dialog.querySelector<HTMLElement>('.dialog-body')
     const target =
-      initialFocusRef?.current ??
-      (alreadyInside ? focused : (body && getTabStops(body)[0]) || getTabStops(dialog)[0] || dialog)
-    target.focus()
-    return () => {
-      setBackgroundInert(dialog.parentElement, false)
-      // StrictMode 的开发环境会把 effect 多跑一遍（挂载 → 清理 → 再挂载）：那次清理不是
-      // 真的关闭，弹窗节点还在文档里。只有节点已被移除（真的关了）才归还焦点并通知 onClosed
-      if (dialog.isConnected) return
-      if (restoreFocus && trigger && trigger.isConnected) trigger.focus()
-      onClosedRef.current?.()
-    }
-    // 只在打开 / 关闭时搬动焦点：initialFocusRef 是节点引用，不在依赖里
+      initialFocusRef?.current ?? (body ? getTabStops(body)[0] : null) ?? getTabStops(dialog)[0]
+    target?.focus()
+    // initialFocusRef 是节点引用：只在打开 / 挂载时搬一次焦点
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, restoreFocus])
+  }, [open, mounted])
 
-  if (!open) return null
-  return createPortal(
-    <div
-      className={`dialog-backdrop ${variant === 'sheet' ? 'sheet' : ''}`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-    >
-      <div
-        ref={dialogRef}
-        className={`dialog ${variant === 'sheet' ? 'dialog-sheet' : ''} ${className}`.trim()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        onKeyDown={(e) => {
-          if (e.key !== 'Tab') return
-          const stops = getTabStops(e.currentTarget)
-          if (stops.length === 0) {
-            e.preventDefault()
-            return
-          }
+  // 关闭：close() +（支持时）等退场动画结束再卸载
+  useEffect(() => {
+    if (open || !mounted) return
+    const dialog = dialogRef.current
+    if (!dialog) return
+    programmaticClose.current = true
+    if (dialog.open) dialog.close()
+
+    let finished = false
+    const finish = () => {
+      if (finished) return
+      finished = true
+      closedNotified.current = true
+      dispatchMount('close')
+      onClosedRef.current?.()
+      // 原生焦点归还偶尔会落到 body（例如从菜单项打开、菜单项随即卸载）。
+      // 放到下一个任务里检查，避免和浏览器自己的归还顺序打架；只在真的丢失焦点时补。
+      window.setTimeout(() => {
+        const active = document.activeElement
+        if ((active === null || active === document.body) && openerRef.current?.isConnected) {
+          openerRef.current.focus()
+        }
+      }, 0)
+    }
+
+    // jsdom / 旧浏览器没有 discrete top-layer 过渡：同步卸载，单测的同步断言不会被拖红
+    if (prefersReducedMotion() || !supportsDiscreteTopLayer()) {
+      finish()
+      return
+    }
+
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.target === dialog) finish()
+    }
+    dialog.addEventListener('transitionend', onTransitionEnd)
+    unmountTimer.current = window.setTimeout(finish, 240)
+    return () => {
+      dialog.removeEventListener('transitionend', onTransitionEnd)
+      if (unmountTimer.current !== null) {
+        window.clearTimeout(unmountTimer.current)
+        unmountTimer.current = null
+      }
+    }
+  }, [open, mounted])
+
+  // 原生事件：Esc / 返回手势（cancel）与灯箱关闭（close）
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!mounted || !dialog) return
+
+    // Esc / 返回手势：先阻止浏览器直接关闭，统一走 React 状态，关闭动画与 onClosed 只发生一次
+    const onCancel = (event: Event) => {
+      event.preventDefault()
+      onCloseRef.current()
+    }
+    // closedby="any" 的点外关闭 / 浏览器直接 close()：同步 React 状态
+    const onNativeClose = () => {
+      if (programmaticClose.current) {
+        programmaticClose.current = false
+        return
+      }
+      onCloseRef.current()
+    }
+
+    dialog.addEventListener('cancel', onCancel)
+    dialog.addEventListener('close', onNativeClose)
+    return () => {
+      dialog.removeEventListener('cancel', onCancel)
+      dialog.removeEventListener('close', onNativeClose)
+    }
+  }, [mounted])
+
+  // Safari 还没有 closedby：按指针位置兜底点外关闭（按下与抬起都在外面才算）
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!mounted || !dialog) return
+    if ('closedBy' in HTMLDialogElement.prototype) return
+
+    const outside = (event: PointerEvent) => {
+      const rect = dialog.getBoundingClientRect()
+      return (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      )
+    }
+    let pressedOutside = false
+    const onPointerDown = (event: PointerEvent) => {
+      pressedOutside = outside(event)
+    }
+    const onPointerUp = (event: PointerEvent) => {
+      if (pressedOutside && outside(event)) dialog.close()
+    }
+    dialog.addEventListener('pointerdown', onPointerDown)
+    dialog.addEventListener('pointerup', onPointerUp)
+    return () => {
+      dialog.removeEventListener('pointerdown', onPointerDown)
+      dialog.removeEventListener('pointerup', onPointerUp)
+    }
+  }, [mounted])
+
+  // 父组件直接卸载弹窗（例如确认后立刻移除 <ConfirmDialog />）时也要通知 onClosed。
+  // StrictMode 的「挂载 → 清理 → 再挂载」里节点仍然连着，不能当成真的关闭。
+  useEffect(
+    () => () => {
+      if (!wasOpened.current || closedNotified.current) return
+      const dialog = dialogRef.current
+      if (dialog?.isConnected) return
+      closedNotified.current = true
+      onClosedRef.current?.()
+      const opener = openerRef.current
+      if (opener?.isConnected) {
+        window.setTimeout(() => {
           const active = document.activeElement
-          const index = active instanceof HTMLElement ? stops.indexOf(active) : -1
-          const last = stops.length - 1
-          const next = e.shiftKey
-            ? index <= 0
-              ? last
-              : index - 1
-            : index === -1 || index === last
-              ? 0
-              : index + 1
-          // 每次都由这里接管：只放一个停靠点在弹窗里时，默认的 Tab 会直接跳到背景
-          e.preventDefault()
-          stops[next]?.focus()
-        }}
-      >
-        <div className="dialog-header">
-          <h2 className="dialog-title" id={titleId}>
-            {title}
-          </h2>
-          <button
-            type="button"
-            className="btn ghost icon dialog-close"
-            aria-label={closeLabel}
-            onClick={onClose}
-          >
-            <IconClose size={13} />
-          </button>
-        </div>
-        <div className="dialog-body">{children}</div>
+          if ((active === null || active === document.body) && opener.isConnected) opener.focus()
+        }, 0)
+      }
+    },
+    [],
+  )
+
+  if (!mounted) return null
+
+  /**
+   * 原生 modal 会把背景 inert，但 Chromium 在最后一个可聚焦元素之后按 Tab 仍会
+   * 先把焦点交给 document.body，再转回弹窗——那一步焦点环会消失。
+   * 这里只在首尾接管一次，把循环闭合；Tab 的其余行为仍由浏览器负责。
+   */
+  const trapTabEdges = (event: React.KeyboardEvent<HTMLDialogElement>) => {
+    if (event.key !== 'Tab' || event.defaultPrevented) return
+    const dialog = dialogRef.current
+    if (!dialog) return
+    const stops = getTabStops(dialog)
+    if (stops.length === 0) return
+    const active = document.activeElement
+    const index = active instanceof HTMLElement ? stops.indexOf(active) : -1
+    const last = stops.length - 1
+    if (event.shiftKey && index <= 0) {
+      event.preventDefault()
+      stops[last]?.focus()
+    } else if (!event.shiftKey && (index === -1 || index === last)) {
+      event.preventDefault()
+      stops[0]?.focus()
+    }
+  }
+
+  return createPortal(
+    <dialog
+      ref={dialogRef}
+      className={`dialog ${variant === 'sheet' ? 'dialog-sheet' : ''} ${className}`.trim()}
+      aria-labelledby={titleId}
+      onKeyDown={trapTabEdges}
+      {...({ closedby: 'any' } as Record<string, string>)}
+    >
+      <div className="dialog-header">
+        <h2 className="dialog-title" id={titleId}>
+          {title}
+        </h2>
+        <button
+          type="button"
+          className="btn ghost icon dialog-close"
+          aria-label={closeLabel}
+          onClick={onClose}
+        >
+          <IconClose size={13} />
+        </button>
       </div>
-    </div>,
+      <div className="dialog-body">{children}</div>
+    </dialog>,
     document.body,
   )
 }

@@ -45,29 +45,36 @@ export function SettingsDialog({
       className="dialog-wide"
     >
       <section className="settings-section">
-        <h3 className="settings-head" id="settings-theme-label">
-          外观
-        </h3>
-        <div className="field">
-          <label className="field-label" htmlFor="settings-theme">
-            颜色主题
-          </label>
-          <select
-            id="settings-theme"
-            className="select"
-            value={theme}
-            onChange={(e) => onThemeChange(e.target.value as ThemePreference)}
-          >
+        <h3 className="settings-head">外观</h3>
+        <fieldset className="field theme-field">
+          <legend className="field-label">颜色主题</legend>
+          <div className="theme-options">
             {THEMES.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.label}
-              </option>
+              <label
+                key={t.id}
+                className={`theme-option ${theme === t.id ? 'active' : ''}`}
+                data-preview={t.id === 'system' ? 'system' : t.id}
+              >
+                <input
+                  type="radio"
+                  name="settings-theme"
+                  value={t.id}
+                  checked={theme === t.id}
+                  onChange={() => onThemeChange(t.id)}
+                />
+                <span className="theme-swatches" aria-hidden="true">
+                  <span className="theme-swatch swatch-bg" />
+                  <span className="theme-swatch swatch-surface" />
+                  <span className="theme-swatch swatch-accent" />
+                </span>
+                <span className="theme-option-label">{t.label}</span>
+              </label>
             ))}
-          </select>
+          </div>
           <p className="field-hint">
             「跟随系统」按系统的明暗设置切换；「高对比」加强文字与焦点圈的对比度。
           </p>
-        </div>
+        </fieldset>
         <div className="field">
           <label className="field-label" htmlFor="settings-font">
             字体大小

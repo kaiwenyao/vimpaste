@@ -4,7 +4,7 @@
  * 彻底删除与清空的统一确认框（默认聚焦取消、关闭回到触发按钮、删完焦点交还相邻行），
  * 以及云端加载失败时不假装「回收站是空的」。
  */
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TrashPage } from '../../src/pages/TrashPage'
@@ -128,20 +128,20 @@ describe('TrashPage', () => {
     expect(props.onPurge).toHaveBeenCalledWith('e1')
   })
 
-  it('确认框里按 Esc 或点「取消」只关闭对话框，绝不执行彻底删除；焦点回到触发按钮', async () => {
+  it('确认框里按 Esc 或点「取消」只关闭对话框，绝不执行彻底删除', async () => {
     const user = userEvent.setup()
     const props = renderTrashPage()
     const trigger = listRegion().getByRole('button', { name: '彻底删除「curl 命令」' })
 
     await user.click(trigger)
-    await user.keyboard('{Escape}')
+    const dialog = screen.getByRole('dialog')
+    // jsdom 不会把 Esc 变成原生 dialog 的 cancel；真实 Esc / 焦点归还由 e2e 覆盖
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(trigger).toHaveFocus()
 
     await user.click(trigger)
     await user.click(screen.getByRole('button', { name: '取消' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(trigger).toHaveFocus()
     expect(props.onPurge).not.toHaveBeenCalled()
   })
 

@@ -86,6 +86,8 @@ export function serverToLocal(api: ApiSnippet): Snippet {
     deletedAt: api.deletedAt,
     createdAt: api.createdAt,
     updatedAt: api.updatedAt,
+    usageCount: api.usageCount,
+    lastUsedAt: api.lastUsedAt,
     syncState: 'synced',
   }
 }
@@ -99,6 +101,21 @@ function keepTitleFlag(remote: Snippet, local: Snippet | undefined): Snippet {
   return local.title === remote.title ? { ...remote, titleAuto: local.titleAuto } : remote
 }
 
+/**
+ * 使用记录取两侧的最大值：本机刚复制过、服务端还没收到时，拉取不能把计数改小。
+ * 内容仍以远端为准（调用方只在远端更新 >= 本地时走到这里）。
+ */
+export function mergeUsage(remote: Snippet, local: Snippet | undefined): Snippet {
+  if (!local) return remote
+  const usageCount = Math.max(remote.usageCount ?? 0, local.usageCount ?? 0)
+  const lastUsedAt = Math.max(remote.lastUsedAt ?? 0, local.lastUsedAt ?? 0)
+  return {
+    ...remote,
+    ...(usageCount > 0 ? { usageCount } : {}),
+    ...(lastUsedAt > 0 ? { lastUsedAt } : {}),
+  }
+}
+
 /** 本地条目 → 服务端 payload（字段名与 server schema 一致） */
 export function localToApi(s: Snippet): ApiSnippet {
   return {
@@ -109,8 +126,8 @@ export function localToApi(s: Snippet): ApiSnippet {
     note: s.note ?? null,
     langId: s.langId,
     pinned: s.pinned === true,
-    usageCount: 0,
-    lastUsedAt: null,
+    usageCount: s.usageCount ?? 0,
+    lastUsedAt: s.lastUsedAt ?? null,
     collectionId: s.collectionId ?? null,
     tags: s.tags ?? [],
     createdAt: s.createdAt,
@@ -547,7 +564,7 @@ export class SyncEngine {
           continue
         }
         if (!local || p.updatedAt >= local.updatedAt) {
-          this.opts.store.upsert(keepTitleFlag(serverToLocal(p), local))
+          this.opts.store.upsert(keepTitleFlag(mergeUsage(serverToLocal(p), local), local))
         }
       }
     } finally {

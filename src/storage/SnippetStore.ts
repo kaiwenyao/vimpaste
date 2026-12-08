@@ -114,6 +114,11 @@ export interface SnippetStore {
   replaceAll(snippets: Snippet[]): void
   /** 订阅变更；返回取消订阅函数 */
   subscribe(listener: (snippets: Snippet[]) => void): () => void
+  /**
+   * 记录一次复制使用：usageCount +1、lastUsedAt = now。
+   * 刻意不改 updatedAt、不触发 onUpsert——使用不是内容变更，不应进入同步队列。
+   */
+  recordUse(id: string): void
 }
 
 export interface LocalWriteHooks {
@@ -330,6 +335,27 @@ export class LocalSnippetStore implements SnippetStore {
   subscribe(listener: (snippets: Snippet[]) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  recordUse(id: string): void {
+    const index = this.list.findIndex((s) => s.id === id)
+    if (index < 0) return
+    const entry = this.list[index]
+    // 墓碑不算「用过」；计数只为仍在库里的条目增长
+    if (entry.deletedAt != null) return
+    const before = this.list
+    const next = [...before]
+    next[index] = {
+      ...entry,
+      usageCount: (entry.usageCount ?? 0) + 1,
+      lastUsedAt: Date.now(),
+    }
+    this.list = next
+    if (!this.persist()) {
+      this.list = before
+      return
+    }
+    this.emit()
   }
 
   /** 硬删且不触发写透钩子：回收站的彻底删除/清空不需要再往服务端入队软删除 */

@@ -25,6 +25,20 @@ export const THEMES: ThemeInfo[] = [
 /** 没有保存过主题时的默认偏好：跟随系统的明暗设置 */
 export const DEFAULT_THEME: ThemePreference = 'system'
 
+/** 浏览器地址栏 / 状态栏用的底色：与 tokens.css 的 --bg-app 一致 */
+export const THEME_COLORS: Record<ThemeId, string> = {
+  dark: '#11161b',
+  light: '#f0f3f6',
+  contrast: '#000000',
+}
+
+/** 同步 <meta name="theme-color">，让移动浏览器的地址栏跟随主题（首帧由 theme-init.js 负责） */
+export function applyThemeColor(theme: ThemeId): void {
+  if (typeof document === 'undefined') return
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  if (meta) meta.content = THEME_COLORS[theme]
+}
+
 /** 跟随系统时监听的媒体查询：命中即浅色，否则石墨深色 */
 export const SYSTEM_THEME_QUERY = '(prefers-color-scheme: light)'
 

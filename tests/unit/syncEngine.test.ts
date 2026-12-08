@@ -28,7 +28,14 @@ vi.mock('../../src/cloud/api', () => {
   }
 })
 
-import { SyncEngine, loadQueue, saveQueue, serverToLocal, localToApi } from '../../src/cloud/sync'
+import {
+  SyncEngine,
+  loadQueue,
+  saveQueue,
+  serverToLocal,
+  localToApi,
+  mergeUsage,
+} from '../../src/cloud/sync'
 import type { SyncQueue } from '../../src/cloud/sync'
 import { CloudApiError } from '../../src/cloud/api'
 import type { ApiSnippet } from '../../src/cloud/api'
@@ -110,6 +117,26 @@ describe('本地 ↔ 服务端条目映射（note 往返）', () => {
     expect(withNote.note).toBe('生产环境的入口命令')
     const withoutNote = serverToLocal(apiSnippet({ note: '' }))
     expect(withoutNote).not.toHaveProperty('note')
+  })
+
+  it('使用记录随映射往返；缺省时发送 0 / null', () => {
+    const local = snippet({ usageCount: 12, lastUsedAt: 1234 })
+    expect(localToApi(local)).toMatchObject({ usageCount: 12, lastUsedAt: 1234 })
+    expect(localToApi(snippet())).toMatchObject({ usageCount: 0, lastUsedAt: null })
+    expect(serverToLocal(apiSnippet({ usageCount: 7, lastUsedAt: 999 }))).toMatchObject({
+      usageCount: 7,
+      lastUsedAt: 999,
+    })
+  })
+
+  it('mergeUsage：本机刚复制过的计数不会被服务端旧值覆盖', () => {
+    const remote = serverToLocal(apiSnippet({ usageCount: 3, lastUsedAt: 1000 }))
+    const local = snippet({ usageCount: 9, lastUsedAt: 2000 })
+    expect(mergeUsage(remote, local)).toMatchObject({ usageCount: 9, lastUsedAt: 2000 })
+    // 服务端更高时以服务端为准
+    expect(
+      mergeUsage(serverToLocal(apiSnippet({ usageCount: 11, lastUsedAt: 3000 })), local),
+    ).toMatchObject({ usageCount: 11, lastUsedAt: 3000 })
   })
 })
 

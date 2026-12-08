@@ -17,7 +17,7 @@ const ITEM = K3S_ROW
 
 /** 焦点是否在对话框里 */
 function focusInsideDialog(page: Page): Promise<boolean> {
-  return page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null)
+  return page.evaluate(() => document.activeElement?.closest('dialog[open]') !== null)
 }
 
 /** 连按 n 次 Tab（或 Shift+Tab），每一次焦点都应留在对话框里 */
@@ -40,24 +40,71 @@ test.describe('对话框的键盘与焦点（真实浏览器）', () => {
 
     const dialog = page.getByRole('dialog', { name: '设置' })
     await expect(dialog).toBeVisible()
-    // 焦点进得去：落在弹窗里的第一个控件（主题下拉）
+    // 焦点进得去：落在弹窗里的第一个控件（主题单选卡）
     expect(await focusInsideDialog(page)).toBe(true)
-    await expect(dialog.getByRole('combobox', { name: '颜色主题' })).toBeFocused()
-    // 背景不可交互：应用根节点被打上 inert
-    expect(await page.evaluate(() => document.getElementById('root')?.hasAttribute('inert'))).toBe(
-      true,
-    )
-    // Tab / Shift+Tab 多圈都留在弹窗里
+    await expect(dialog.getByRole('radio', { name: '跟随系统' })).toBeFocused()
+    // Tab / Shift+Tab 多圈都留在弹窗里（原生 modal 的焦点限制）
     await tabAround(page, 12)
     await tabAround(page, 12, true)
 
-    // Esc 关闭：焦点回到触发按钮，背景恢复可交互
+    // Esc 关闭：焦点回到触发按钮
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
     await expect(trigger).toBeFocused()
-    expect(await page.evaluate(() => document.getElementById('root')?.hasAttribute('inert'))).toBe(
-      false,
+  })
+
+  test('点遮罩关闭；弹窗内的点击不会误关', async ({ page }) => {
+    test.skip(isNarrow(page), '这条用桌面设置弹窗验证；窄屏的「更多」菜单另有用例')
+    await page.goto('/')
+    const trigger = nav(page).getByRole('button', { name: '设置', exact: true })
+    await trigger.click()
+    const dialog = page.getByRole('dialog', { name: '设置' })
+    await expect(dialog).toBeVisible()
+
+    // 点弹窗内部：不关闭
+    await dialog.getByRole('radio', { name: '跟随系统' }).click()
+    await expect(dialog).toBeVisible()
+
+    // 点左上角（遮罩）：closedby="any" 关闭并归还焦点
+    await page.mouse.click(6, 6)
+    await expect(dialog).toBeHidden()
+    await expect(trigger).toBeFocused()
+  })
+
+  test('行菜单：贴着触发按钮、点外部关闭、Esc 关闭并归还焦点', async ({ page }) => {
+    test.skip(isNarrow(page), '窄屏的菜单由「更多」用例覆盖')
+    await page.goto('/')
+    await setDoc(page, K3S)
+    await saveViaToolbar(page)
+    await openLibrary(page)
+
+    const trigger = rowMenu(page, K3S_ROW)
+    await trigger.click()
+    const menu = page.getByRole('menu', { name: /^更多操作：「curl · get\.k3s\.io/ })
+    await expect(menu).toBeVisible()
+    // 不是飘在屏幕角落：浮层的上沿贴着触发按钮的下沿
+    const [triggerBox, menuBox] = await Promise.all([trigger.boundingBox(), menu.boundingBox()])
+    expect(menuBox?.y ?? 0).toBeGreaterThanOrEqual(
+      (triggerBox?.y ?? 0) + (triggerBox?.height ?? 0) - 8,
     )
+    expect(menuBox?.y ?? 0).toBeLessThan((triggerBox?.y ?? 0) + (triggerBox?.height ?? 0) + 32)
+
+    // 再点一次触发按钮：只关闭，不应被同一次点击重新打开
+    await trigger.click()
+    await expect(menu).toBeHidden()
+
+    // 点外部：popover 的灯箱关闭
+    await trigger.click()
+    await expect(menu).toBeVisible()
+    await page.getByRole('heading', { name: '片段库' }).click()
+    await expect(menu).toBeHidden()
+
+    // Esc：关闭并把焦点还给触发按钮
+    await trigger.click()
+    await expect(menu).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+    await expect(trigger).toBeFocused()
   })
 
   test('窄屏「更多」菜单：键盘打开、方向键移动、Esc 收起并把焦点还给触发按钮', async ({ page }) => {

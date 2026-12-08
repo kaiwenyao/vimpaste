@@ -69,6 +69,18 @@ describe('sanitizeSnippet（白名单清洗）', () => {
     })
   })
 
+  it('保留使用记录；非法值丢弃、旧数据不凭空补 0', () => {
+    expect(
+      sanitizeSnippet({ id: 'a', content: 'x', usageCount: 3, lastUsedAt: 1000 }),
+    ).toMatchObject({ usageCount: 3, lastUsedAt: 1000 })
+    const old = sanitizeSnippet({ id: 'a', content: 'x' })
+    expect(old).not.toHaveProperty('usageCount')
+    expect(old).not.toHaveProperty('lastUsedAt')
+    const bad = sanitizeSnippet({ id: 'a', content: 'x', usageCount: -1, lastUsedAt: -5 })
+    expect(bad).not.toHaveProperty('usageCount')
+    expect(bad).not.toHaveProperty('lastUsedAt')
+  })
+
   it('kind 只接受 prompt/command，其它值归为 command；标签去重、去空白、上限 20', () => {
     expect(sanitizeSnippet({ id: 'a', content: 'x', kind: 'bogus' })?.kind).toBe('command')
     expect(sanitizeSnippet({ id: 'a', content: 'x', kind: 'prompt' })?.kind).toBe('prompt')
