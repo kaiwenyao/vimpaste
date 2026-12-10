@@ -94,6 +94,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       void reply.code(error.statusCode).send({
         ok: false,
         error: { code: error.code, message: error.message },
+        ...(error.data !== undefined ? { data: error.data } : {}),
       })
       return reply
     }

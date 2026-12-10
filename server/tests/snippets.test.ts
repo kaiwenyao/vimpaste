@@ -1,7 +1,7 @@
 /**
  * Snippet 路由契约测试（plan-v2-accounts.md Phase 3 验收）：
- * 每类端点覆盖 成功 / 校验失败 / 未授权 / 越权 四种情况，外加配额、时间戳钳制、
- * 分页游标与搜索。核心安全断言：A 用户拿不到 B 用户的条目。
+ * 每类端点覆盖 成功 / 校验失败 / 未授权 / 越权 四种情况，外加配额、服务端计时、
+ * 严格乐观并发、分页游标与搜索。核心安全断言：A 用户拿不到 B 用户的条目。
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
@@ -48,14 +48,22 @@ describe.skipIf(!dbUp)('Snippet API', () => {
     expect(first.json().ok).toBe(true)
     expect(first.json().data).toMatchObject({ id: uuid(1), langId: 'shell' })
 
-    const again = await createAs(alice.cookie, { title: '改动过的标题', updatedAt: Date.now() })
+    const again = await createAs(alice.cookie, {
+      title: '改动过的标题',
+      content: '不应覆盖原正文',
+      tags: ['不应覆盖原标签'],
+      updatedAt: Date.now() + 60_000,
+    })
     expect(again.statusCode).toBe(200)
+    expect(again.json().data).toEqual(first.json().data)
     const list = await ctx.app.inject({
       method: 'GET',
       url: '/api/snippets',
       headers: { cookie: alice.cookie },
     })
     expect(list.json().data).toHaveLength(1)
+    expect(list.json().data[0].title).toBe('curl 命令')
+    expect(list.json().data[0].content).toBe(first.json().data.content)
   })
 
   it('校验失败返回 400 VALIDATION_FAILED 且不回显输入内容', async () => {
@@ -77,38 +85,83 @@ describe.skipIf(!dbUp)('Snippet API', () => {
     expect(res.json().error.code).toBe('VALIDATION_FAILED')
   })
 
-  it('时间戳钳制：未来时间与 1970 纪元值都落到服务器当前时间', async () => {
+  it('POST 忽略客户端 createdAt / updatedAt，统一使用服务端当前时间', async () => {
     const before = Date.now()
     const res = await createAs(alice.cookie, {
-      createdAt: Date.now() + 60 * 60 * 1000, // 一小时后：超过 5 分钟容差
-      updatedAt: 3600_000, // 1970-01-01：早于 1990 边界
+      createdAt: Date.UTC(2020, 0, 1),
+      updatedAt: Date.now() + 60 * 60 * 1000,
     })
     const data = res.json().data
     expect(data.createdAt).toBeGreaterThanOrEqual(before)
     expect(data.updatedAt).toBeGreaterThanOrEqual(before)
+    expect(data.createdAt).toBe(data.updatedAt)
     expect(data.createdAt).toBeLessThanOrEqual(Date.now() + 1000)
   })
 
-  it('PATCH 局部更新与乐观并发：过期 updatedAt 返回 409', async () => {
-    await createAs(alice.cookie)
-    const stale = Date.now() - 60_000
+  it('PATCH 接受完全相等的 baseUpdatedAt，由服务端推进版本并保存 titleAuto', async () => {
+    const created = await createAs(alice.cookie, { titleAuto: true })
+    expect(created.json().data.titleAuto).toBe(true)
+    const baseUpdatedAt = created.json().data.updatedAt
     const res = await ctx.app.inject({
       method: 'PATCH',
       url: `/api/snippets/${uuid(1)}`,
       headers: { cookie: alice.cookie },
-      payload: { title: '新标题', updatedAt: stale },
+      payload: { title: '新标题', titleAuto: false, baseUpdatedAt },
     })
-    expect(res.statusCode).toBe(409)
-    expect(res.json().error.code).toBe('UPDATE_CONFLICT')
+    expect(res.statusCode).toBe(200)
+    expect(res.json().data.title).toBe('新标题')
+    expect(res.json().data.titleAuto).toBe(false)
+    expect(res.json().data.updatedAt).toBeGreaterThan(baseUpdatedAt)
+  })
 
-    const okRes = await ctx.app.inject({
+  it('PATCH 的 baseUpdatedAt 不论较早或较晚，只要不相等就返回 409 和服务端版本', async () => {
+    const created = await createAs(alice.cookie)
+    const server = created.json().data
+    for (const baseUpdatedAt of [server.updatedAt - 1, server.updatedAt + 1]) {
+      const res = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/snippets/${uuid(1)}`,
+        headers: { cookie: alice.cookie },
+        payload: { title: '不应覆盖', baseUpdatedAt },
+      })
+      expect(res.statusCode).toBe(409)
+      expect(res.json().error.code).toBe('UPDATE_CONFLICT')
+      expect(res.json().data.server).toEqual(server)
+    }
+    expect((await ctx.prisma.snippet.findUniqueOrThrow({ where: { id: uuid(1) } })).title).toBe(
+      server.title,
+    )
+  })
+
+  it('PATCH 缺省 baseUpdatedAt 返回 400', async () => {
+    await createAs(alice.cookie)
+    const res = await ctx.app.inject({
       method: 'PATCH',
       url: `/api/snippets/${uuid(1)}`,
       headers: { cookie: alice.cookie },
-      payload: { title: '新标题', updatedAt: Date.now() + 5000 },
+      payload: { title: '缺省版本' },
     })
-    expect(okRes.statusCode).toBe(200)
-    expect(okRes.json().data.title).toBe('新标题')
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error.code).toBe('VALIDATION_FAILED')
+    expect(res.json().error.message).toContain('baseUpdatedAt')
+  })
+
+  it('PATCH 不接受使用计数字段，计数只能走 usage 端点', async () => {
+    const created = await createAs(alice.cookie)
+    const res = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/snippets/${uuid(1)}`,
+      headers: { cookie: alice.cookie },
+      payload: {
+        title: '只改标题',
+        baseUpdatedAt: created.json().data.updatedAt,
+        usageCount: 99,
+        lastUsedAt: Date.now(),
+      },
+    })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().data.usageCount).toBe(0)
+    expect(res.json().data.lastUsedAt).toBeNull()
   })
 
   it('DELETE 是软删除：列表消失、带墓碑保留在库里', async () => {
@@ -159,7 +212,7 @@ describe.skipIf(!dbUp)('Snippet API', () => {
       method: 'PATCH',
       url: `/api/snippets/${uuid(1)}`,
       headers: { cookie: bob.cookie },
-      payload: { title: '劫持', updatedAt: Date.now() },
+      payload: { title: '劫持', baseUpdatedAt: Date.now() },
     })
     expect(patch.statusCode).toBe(404)
 
@@ -203,7 +256,7 @@ describe.skipIf(!dbUp)('Snippet API', () => {
       method: 'PATCH',
       url: `/api/snippets/${uuid(1)}`,
       headers: { cookie: alice.cookie },
-      payload: { note: null, updatedAt: Date.now() + 5000 },
+      payload: { note: null, baseUpdatedAt: created.json().data.updatedAt },
     })
     expect(patched.statusCode).toBe(200)
     expect(patched.json().data.note).toBeNull()
@@ -217,23 +270,22 @@ describe.skipIf(!dbUp)('Snippet API', () => {
     expect(miss.json().data).toHaveLength(0)
   })
 
-  it('旧版客户端省略 note 的更新不清空已有备注（省略 ≠ 显式 null）', async () => {
-    await createAs(alice.cookie, { note: '要保留的备注' })
+  it('旧 /sync 客户端省略 note 的更新不清空已有备注（省略 ≠ 显式 null）', async () => {
+    const created = await createAs(alice.cookie, { note: '要保留的备注' })
 
-    // 旧版客户端的 upsert（POST 同 id、updatedAt 更新、不带 note 字段）
-    const upsert = await createAs(alice.cookie, {
-      title: '旧版客户端的修改',
-      updatedAt: Date.now() + 5000,
-    })
-    expect(upsert.statusCode).toBe(200)
-    expect(upsert.json().data.note).toBe('要保留的备注')
-
-    // sync 上行同样省略 note：备注保留
     const synced = await ctx.app.inject({
       method: 'POST',
       url: '/api/snippets/sync',
       headers: { cookie: alice.cookie },
-      payload: { since: 0, changes: [snippetPayload({ updatedAt: Date.now() + 6000 })] },
+      payload: {
+        since: 0,
+        changes: [
+          snippetPayload({
+            title: '旧版客户端的修改',
+            updatedAt: created.json().data.updatedAt + 5000,
+          }),
+        ],
+      },
     })
     expect(synced.json().data.applied).toEqual([uuid(1)])
     const row = await ctx.prisma.snippet.findUniqueOrThrow({ where: { id: uuid(1) } })
@@ -329,7 +381,7 @@ describe.skipIf(!dbUp)('Snippet API', () => {
     const mine = await createAs(alice.cookie, { collectionId: colId })
     expect(mine.statusCode).toBe(201)
 
-    const foreign = await createAs(bob.cookie, { collectionId: colId })
+    const foreign = await createAs(bob.cookie, { id: uuid(2), collectionId: colId })
     expect(foreign.statusCode).toBe(400)
   })
 })

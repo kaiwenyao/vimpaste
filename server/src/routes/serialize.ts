@@ -8,6 +8,7 @@ export interface ApiSnippet {
   id: string
   kind: 'command' | 'prompt'
   title: string
+  titleAuto: boolean
   content: string
   note: string | null
   langId: string
@@ -45,6 +46,7 @@ export function serializeSnippet(row: Snippet & { tags: Tag[] }): ApiSnippet {
     id: row.id,
     kind: row.kind,
     title: row.title,
+    titleAuto: row.titleAuto,
     content: row.content,
     note: row.note,
     langId: row.langId,
