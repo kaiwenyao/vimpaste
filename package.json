@@ -3,19 +3,18 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "为 AI 生成命令准备的、支持 Vim 的临时代码编辑器（本地处理，不上传）",
+  "description": "支持 Vim、命令与 Prompt 的自托管云端片段库",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build && node scripts/check-build.mjs",
-    "build:cloud": "tsc -b && vite build --mode cloud --base=/ --outDir dist-cloud && node scripts/check-build.mjs dist-cloud",
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc -b",
     "test": "vitest",
-    "test:e2e": "npm run build && npm run build:cloud && playwright test",
+    "test:e2e": "npm run build && playwright test",
     "icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {

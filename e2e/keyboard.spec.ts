@@ -1,8 +1,9 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures'
 import {
   clearEditor,
   closeSettings,
   getDoc,
+  HISTORY_KEY,
   nav,
   openLibrary,
   openSettings,
@@ -92,7 +93,7 @@ test.describe('键盘操作：片段库 / 全局帮助 / 快速取用', () => {
       'ssh user@10.0.0.1 -p 2222',
     )
     // 模板原文没有被改写
-    const history = await page.evaluate(() => localStorage.getItem('vimpaste.history.v1') ?? '')
+    const history = await page.evaluate((key) => localStorage.getItem(key) ?? '', HISTORY_KEY)
     expect(history).toContain('<HOST>')
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
@@ -189,7 +190,7 @@ test.describe('键盘操作：片段库 / 全局帮助 / 快速取用', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       'ssh user@10.0.0.1 -p 2222',
     )
-    const history = await page.evaluate(() => localStorage.getItem('vimpaste.history.v1') ?? '')
+    const history = await page.evaluate((key) => localStorage.getItem(key) ?? '', HISTORY_KEY)
     expect(history).toContain('<HOST>')
     expect(history).not.toContain('10.0.0.1')
   })

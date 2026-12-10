@@ -1,13 +1,7 @@
-# VimPaste 自托管指南（v2）
+# VimPaste 自托管指南
 
-VimPaste 有两种形态，代码同源，由构建开关区分：
-
-| 形态             | 云端开关                   | 数据在哪                   | 适合场景                      |
-| ---------------- | -------------------------- | -------------------------- | ----------------------------- |
-| **匿名本地版**   | `VITE_CLOUD_ENABLED=false` | 只在浏览器 localStorage    | GitHub Pages 演示、纯本地使用 |
-| **自托管登录版** | `VITE_CLOUD_ENABLED=true`  | 自建 Postgres + 浏览器缓存 | 跨设备同步、个人片段库        |
-
-匿名路径在两种形态下行为完全一致：未登录时内容只留在本机，不上传任何数据。
+VimPaste 只有一种自托管形态：未登录只显示登录页，登录后使用 Postgres 中的账号与片段库。
+当前 Phase 2 版本仍保留浏览器缓存与后台同步；纯云端数据层由 v3 Phase 3 接手。
 
 ## 快速起步（docker compose）
 
@@ -59,12 +53,6 @@ npm run create-user -- --email me@example.com --password '至少8位'
 | `TOMBSTONE_RETENTION_DAYS` | `30`     | 回收站保留天数：软删除墓碑到期由每日任务硬删；客户端 UI 的「剩余 N 天」取自该值 |
 | `PORT`                     | `3000`   | 监听端口                                                                        |
 | `TRUST_PROXY`              | `true`   | 信任反向代理的 `X-Forwarded-*`（nginx / k3s ingress 场景保持开启）              |
-
-前端构建期变量：
-
-| 变量                 | 默认    | 说明                                                                |
-| -------------------- | ------- | ------------------------------------------------------------------- |
-| `VITE_CLOUD_ENABLED` | `false` | **构建期**开关；Docker 镜像里默认 `true`，GitHub Pages 保持 `false` |
 
 ## 数据可靠性：请务必阅读
 

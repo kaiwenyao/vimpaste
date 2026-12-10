@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures'
 import { closeSettings, openSettings, setDoc } from './helpers'
 
 test.describe('颜色主题切换', () => {

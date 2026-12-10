@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures'
 import {
   HISTORY_KEY,
   K3S,
@@ -121,7 +121,7 @@ test.describe('手动保存与片段库', () => {
     // 命名框不是阻塞式弹窗：回车即保存
     await expect(page.locator('.save-name-popover')).toBeVisible()
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('status')).toHaveText('已保存到本机')
+    await expect(page.getByRole('status')).toHaveText('已保存在本机 · 待同步')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)).toContain('YOUR_TOKEN')
   })
@@ -752,11 +752,11 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
   test('属性面板按需出现：打开后正文仍可见，页面不横向溢出；关闭回到入口', async ({ page }) => {
     await page.goto('/')
     await setDoc(page, K3S)
-    const before = await page.locator('.editor-view .cm-content').boundingBox()
+    const before = await page.locator('.editor-view .cm-scroller').boundingBox()
     const props = await openPropsPanel(page)
     await expect(props.getByRole('textbox', { name: '片段标题' })).toBeVisible()
     if (!isNarrow(page)) {
-      const after = await page.locator('.editor-view .cm-content').boundingBox()
+      const after = await page.locator('.editor-view .cm-scroller').boundingBox()
       expect(after?.width).toBeLessThan(before?.width ?? 0)
       // 正文宽度收窄了 320px 的面板，但仍在视口里
       expect(after?.width).toBeGreaterThan(300)
@@ -765,7 +765,7 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
     await closePanel(page)
     await expect(page.locator('.side-panel, .dialog')).toHaveCount(0)
     if (!isNarrow(page)) {
-      const restored = await page.locator('.editor-view .cm-content').boundingBox()
+      const restored = await page.locator('.editor-view .cm-scroller').boundingBox()
       expect(Math.round(restored?.width ?? 0)).toBe(Math.round(before?.width ?? 0))
     }
   })

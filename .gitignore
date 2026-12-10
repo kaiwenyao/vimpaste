@@ -1,7 +1,6 @@
 # 依赖与构建产物
 node_modules/
 dist/
-dist-cloud/
 dev-dist/
 *.tsbuildinfo
 

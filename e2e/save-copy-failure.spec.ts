@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures'
 import {
   K3S,
   contextBar,
@@ -16,7 +16,7 @@ import {
  * 复制结果以实际写入剪贴板为准（失败时不说「已复制」）。
  */
 
-const HISTORY_KEY = 'vimpaste.history.v1'
+const HISTORY_KEY = 'vimpaste.snippets.v2.7'
 
 /** 把 localStorage 写满：从大到小逐级塞，直到连一个字符都放不下 */
 function fillStorage(page: Page) {

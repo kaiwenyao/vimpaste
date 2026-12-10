@@ -1,5 +1,5 @@
 /**
- * 自托管登录版（cloud 构建 + 模拟 API）：只在 cloud-desktop / cloud-mobile 两个项目里运行。
+ * 自托管登录版（单一构建 + 模拟 API）：cloud-desktop / cloud-mobile 两个项目运行。
  * 服务端全部由 page.route 模拟，不依赖真实服务器。
  *
  * 覆盖设计文档里「本地与登录」的验收条件：
@@ -8,7 +8,7 @@
  *   - 全库同步情况在账号菜单里，长账号名不改变导航与动作的位置；
  *   - 回收站保留期取部署（服务端）配置。
  */
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures'
 import { cloudCacheStorage, type Snippet } from '../src/storage/snippets'
 import {
   K3S,
@@ -86,6 +86,9 @@ async function mockServer(
             body: JSON.stringify({ ok: false, error: { code: 'UNAUTHORIZED', message: '未登录' } }),
           })
         : ok({ user: { id: 7, email: LONG_EMAIL, name: null } })
+    }
+    if (path === '/api/auth/login' || path === '/api/auth/register') {
+      return ok({ user: { id: 7, email: LONG_EMAIL, name: null } })
     }
     if (path === '/api/snippets/sync' && req.method() === 'POST') {
       const body = req.postDataJSON() as { since: number; changes: PushedChange[] }
@@ -419,36 +422,24 @@ test.describe('登录版：首次保存的去向', () => {
   })
 })
 
-test.describe('未登录的云端构建', () => {
-  test('未登录时与本地版一致：直接保存到本机，导航标明「未登录 · 仅本机」', async ({ page }) => {
+test.describe('未登录的登录门', () => {
+  test('未登录只有整页登录表单；登录成功后才显示工作区', async ({ page }) => {
     await mockServer(page, { loggedIn: false })
     await page.goto('/')
-    await setDoc(page, K3S)
-    await saveButton(page).click()
-    // 没有去向选择：只有命名框，回车即存本机
-    const popover = namePopover(page)
-    await expect(popover.getByRole('radio')).toHaveCount(0)
-    await page.keyboard.press('Enter')
-    await expect(page.getByRole('status')).toHaveText('已保存到本机')
-    await expect(contextBar(page)).toContainText('已保存')
+    await expect(page.getByRole('heading', { name: '登录 VimPaste' })).toBeVisible()
+    await expect(page.getByRole('textbox', { name: '邮箱' })).toHaveAttribute(
+      'autocomplete',
+      'username',
+    )
+    await expect(page.getByLabel('密码')).toHaveAttribute('autocomplete', 'current-password')
+    await expect(nav(page)).toHaveCount(0)
+    await expect(page.locator('.cm-content')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '关闭', exact: true })).toHaveCount(0)
 
-    // 登录入口 → 账号对话框；Esc 关闭后焦点回来
-    // （桌面上是导航的「账号」菜单里的一项；窄屏在「更多」菜单里）
-    const accountButton = isNarrow(page)
-      ? await (async () => {
-          await nav(page).getByRole('button', { name: '更多', exact: true }).click()
-          return page.getByRole('menuitem', { name: '登录或注册' })
-        })()
-      : await (async () => {
-          await nav(page).getByRole('button', { name: '账号', exact: true }).click()
-          return page
-            .getByRole('menu', { name: '账号' })
-            .getByRole('menuitem', { name: '登录或注册' })
-        })()
-    await accountButton.click()
-    const dialog = page.getByRole('dialog', { name: '登录 VimPaste 云端' })
-    await expect(dialog.getByRole('textbox', { name: '邮箱' })).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(dialog).toBeHidden()
+    await page.getByRole('textbox', { name: '邮箱' }).fill(LONG_EMAIL)
+    await page.getByLabel('密码').fill('password-123')
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await expect(nav(page)).toBeVisible()
+    await expect(page.locator('.cm-content')).toBeVisible()
   })
 })

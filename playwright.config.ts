@@ -32,16 +32,8 @@ export default defineConfig({
   },
   webServer: [
     {
-      // Vite 8 的 preview 不自动应用 build.base，需要显式 --base 与 GitHub Pages 子路径一致
-      command: 'npm run preview -- --port 4173 --strictPort --base /vimpaste/',
-      url: 'http://localhost:4173/vimpaste/',
-      reuseExistingServer: !process.env.CI,
-      timeout: 60_000,
-    },
-    {
-      // 自托管登录版（npm run build:cloud → dist-cloud，根路径托管）：cloud.spec 用模拟 API 跑在它上面
-      command: 'npm run preview -- --outDir dist-cloud --port 4174 --strictPort --base /',
-      url: 'http://localhost:4174/',
+      command: 'npm run preview -- --port 4173 --strictPort --base /',
+      url: 'http://localhost:4173/',
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,
     },
@@ -63,7 +55,7 @@ export default defineConfig({
       use: {
         ...devices['Desktop Chrome'],
         viewport: { width: 1280, height: 800 },
-        baseURL: 'http://localhost:4174/',
+        baseURL: 'http://localhost:4173/',
       },
     },
     {
@@ -71,8 +63,8 @@ export default defineConfig({
       testMatch: /cloud\.spec\.ts/,
       use: {
         ...devices['Pixel 7'],
-        baseURL: 'http://localhost:4174/',
-        storageState: vimPrefs('http://localhost:4174'),
+        baseURL: 'http://localhost:4173/',
+        storageState: vimPrefs('http://localhost:4173'),
       },
     },
   ],
