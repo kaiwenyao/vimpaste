@@ -136,11 +136,42 @@ describe('旧版本一次性迁移', () => {
       />,
     )
     await user.click(screen.getByRole('button', { name: '上传勾选的 2 条' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('未勾选的旧片段仍保留')
+    expect(await screen.findByRole('status')).toHaveTextContent('未勾选或未上传的片段不会被删除')
     expect(localStorage.getItem(KEYS.anonymous)).toBeNull()
     const remaining = readLegacySnippets(USER_ID)
     expect(remaining.map((item) => item.snippet.id)).toEqual(['local'])
     expect(JSON.parse(localStorage.getItem(KEYS.cache) ?? '[]')).toHaveLength(1)
+  })
+
+  it('batch skipped 表示未上传：即使全选也保留该旧条目，绝不静默丢弃较新的本机修改', async () => {
+    const user = userEvent.setup()
+    const items = readLegacySnippets(USER_ID)
+    const remote = makeApiSnippet({
+      id: 'pending',
+      title: '云端旧版',
+      content: 'echo cloud older',
+      updatedAt: NOW - 5000,
+    })
+    const { library, transport } = createTestSession([remote])
+    const onComplete = vi.fn()
+    render(
+      <LegacyMigrationDialog
+        userId={USER_ID}
+        items={items}
+        library={library}
+        onComplete={onComplete}
+        onClose={vi.fn()}
+      />,
+    )
+    await user.click(screen.getByRole('checkbox', { name: /仅本机/ }))
+    await user.click(screen.getByRole('button', { name: '上传勾选的 3 条' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('1 条因服务端已有同 id 而未上传')
+    expect(onComplete).not.toHaveBeenCalled()
+    const remaining = readLegacySnippets(USER_ID)
+    expect(remaining.map((item) => item.snippet.id)).toEqual(['pending'])
+    expect(remaining[0].snippet.content).toBe('echo pending')
+    expect(transport.rows.find((row) => row.id === 'pending')?.content).toBe('echo cloud older')
+    expect(localStorage.getItem(KEYS.anonymous)).toBeNull()
   })
 
   it('全部上传成功后删旧键；服务端失败时保留', async () => {

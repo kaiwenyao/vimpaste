@@ -23,7 +23,6 @@ export interface SaveNamePopoverProps {
  * - 预填建议标题，打开即全选；
  * - 回车保存；Esc 也保存——用的是建议标题（不打断「存了就走」的节奏）；
  * - 点「取消」或点在框外：不保存，继续编辑。
- * 登录版的保存去向与片段库已满的提示都并进这一个框，不再连弹两次。
  */
 export function SaveNamePopover({
   suggestedTitle,

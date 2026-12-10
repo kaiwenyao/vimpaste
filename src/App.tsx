@@ -580,7 +580,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
     editorRef.current?.setEditorMode(editorMode)
   }, [editorMode])
 
-  // 持久化非敏感偏好（编辑内容只随片段功能保存在片段库存储键中）
+  // 持久化非敏感偏好；片段内容只通过 CloudLibrary 写入服务端。
   useEffect(() => {
     savePrefs({
       ...loadPrefs(),
@@ -1517,7 +1517,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
   }, [cloudLibrary, runWithReauth, showNotice])
 
   /**
-   * 「从 JSON 导入」：文件只在本机读入与解析，原始文件不上传。
+   * 「从 JSON 导入」：文件只在本机解析，确认后把条目上传服务器。
    * 导入前先给出预览（新增几条、跳过几条重复、超出上限会怎么处理），确认后才落库。
    */
   const handleImportFile = useCallback(async (file: File) => {
@@ -1715,7 +1715,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
    * 填充并复制：只影响复制出去的内容，模板原文不动。
    * 命令与 Prompt 共用：已填的字段全部替换，未填的字段按偏好里的策略处理。
    * 失败时已填的值原样保留（它们在表单状态里），并提供重试与可选中的结果文本；
-   * 变量记忆只在复制成功、且用户打开了「记住填写的值」时才写入本机。
+   * 变量值只用于本次内存中的替换与复制，不做浏览器持久化。
    */
   const handleFillAndCopy = useCallback(async () => {
     const text = contentRef.current
@@ -2522,7 +2522,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
         touch={!isDesktop}
       />
 
-      {/* 「从 JSON 导入」：文件只在本机读取与解析，原始文件不上传 */}
+      {/* 「从 JSON 导入」：文件在本机解析，确认后条目上传服务器 */}
       <input
         ref={importInputRef}
         type="file"

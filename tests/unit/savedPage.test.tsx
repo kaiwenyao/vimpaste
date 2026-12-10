@@ -186,7 +186,7 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
     expect(row).toHaveTextContent('30 秒前')
     expect(row).toHaveTextContent('Shell / Bash')
     expect(row).toHaveTextContent(`${CONTENT.length} 字符`)
-    expect(screen.getByText('仅保存在这台设备 · 不上传')).toBeInTheDocument()
+    expect(screen.getByText('片段保存在你的服务器')).toBeInTheDocument()
   })
 
   it('不再按时间分组：每一行自带相对时间', () => {

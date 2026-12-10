@@ -819,9 +819,7 @@ export function SavedPage({
                 ))}
               </div>
             </div>
-            <p className="library-note">
-              {cloudMode ? '已登录 · 片段保存在你的服务器' : '仅保存在这台设备 · 不上传'}
-            </p>
+            <p className="library-note">片段保存在你的服务器</p>
           </header>
 
           <section

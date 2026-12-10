@@ -746,7 +746,9 @@ describe('手动保存（唯一的入库入口）', () => {
     await waitFor(() => expect(saveBtn()).toBeEnabled())
     fireEvent.keyDown(window, { key: 's', ctrlKey: true })
     // 新片段：命名框弹出来，回车即保存
+    await screen.findByRole('group', { name: '给这条片段起个标题' })
     await confirmNamePopover(user)
+    expect(await screen.findByRole('status')).toHaveTextContent('已保存')
     await waitFor(() => expect(stored()).toHaveLength(1))
 
     // 无修改再按：不产生新条目，也不刷新 updatedAt

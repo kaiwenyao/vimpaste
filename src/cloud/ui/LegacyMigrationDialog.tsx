@@ -82,14 +82,19 @@ export function LegacyMigrationDialog({
     setMessage(null)
     try {
       const report = await library.importMany(prepareLegacyUpload(chosen, library.current()))
-      if (selected.size === items.length) {
+      const skipped = new Set(report.skipped)
+      const uploadedIds = new Set(
+        chosen.map((item) => item.snippet.id).filter((id) => !skipped.has(id)),
+      )
+      if (selected.size === items.length && skipped.size === 0) {
         clearLegacySnippets(userId)
         onComplete()
         return
       }
-      removeUploadedLegacySnippets(userId, new Set(chosen.map((item) => item.snippet.id)))
+      // skipped 代表服务端没有写入这条，旧键必须保留；绝不能把「跳过」当上传成功。
+      if (uploadedIds.size > 0) removeUploadedLegacySnippets(userId, uploadedIds)
       setMessage(
-        `已上传 ${report.created.length} 条，跳过 ${report.skipped.length} 条；未勾选的旧片段仍保留，请导出或明确丢弃。`,
+        `已上传 ${report.created.length} 条；${skipped.size} 条因服务端已有同 id 而未上传，旧内容已保留。未勾选或未上传的片段不会被删除，请导出、重试或明确丢弃。`,
       )
     } catch (error) {
       setMessage(`${error instanceof Error ? error.message : '上传失败'}；旧片段仍保留，可以重试。`)

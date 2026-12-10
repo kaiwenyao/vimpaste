@@ -148,7 +148,7 @@
   line-height: var(--lh-body);
 }
 
-/* 单选卡片（保存去向）：整张卡片可点，选中态用边框与底色表示 */
+/* 单选卡片：整张卡片可点，选中态用边框与底色表示 */
 .choice-group {
   display: flex;
   flex-direction: column;

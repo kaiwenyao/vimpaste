@@ -36,7 +36,7 @@ export type MenuEntry =
   | { type: 'separator' }
   /** 只读的信息块（账号邮箱、隐私说明）：不可聚焦，不参与方向键导航 */
   | { type: 'info'; content: ReactNode }
-  /** 菜单页脚：小字说明（如「仅本机 · 不上传」），不可聚焦，样式上也不像菜单项 */
+  /** 菜单页脚：小字说明（如云端保存位置），不可聚焦，样式上也不像菜单项 */
   | { type: 'footer'; content: ReactNode }
 
 export interface MenuProps {
