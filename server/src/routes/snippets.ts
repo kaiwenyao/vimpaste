@@ -1,8 +1,9 @@
 /**
  * Snippet 路由（plan-v2-accounts.md §6、§7.1）：
  * - 全部挂在 requireAuth 之后，ownerId 只取自会话，请求体不可指定；
- * - 时间戳由客户端提供，入库前钳制；
- * - POST /sync 一个端点完成上行推送 + 下行拉取，冲突不覆盖、回传服务端版本。
+ * - 直接 POST 幂等且由服务端计时，PATCH 用 baseUpdatedAt 做严格版本校验；
+ * - POST /batch 在单个事务中导入，只有原始 createdAt 可由客户端提供；
+ * - POST /sync 暂时保留 v2 上行推送 + 下行拉取行为，Phase 4 才下线。
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Prisma, PrismaClient, Snippet, Tag } from '@prisma/client'
@@ -10,15 +11,17 @@ import { fail, ok } from '../envelope.js'
 import type { Env } from '../env.js'
 import {
   makeSnippetPatchSchema,
-  makeSnippetPayloadSchema,
+  makeSnippetBatchSchema,
+  makeSnippetCreateSchema,
   snippetQuerySchema,
   syncSchema,
 } from '../schemas/snippet.js'
-import { clampSnippetTimestamps } from '../schemas/timestamps.js'
+import { clampSnippetTimestamps, clampTimestamp } from '../schemas/timestamps.js'
 import { connectTags } from './tags.js'
 import { serializeSnippet, type ApiSnippet } from './serialize.js'
 
 type SnippetWithTags = Snippet & { tags: Tag[] }
+type DbClient = PrismaClient | Prisma.TransactionClient
 
 /** 回收站列表单页上限：回收站是「最近删的东西」，不值得翻页 */
 const TRASH_PAGE_LIMIT = 200
@@ -45,7 +48,7 @@ function decodeCursor(raw: string): { updatedAt: Date; id: string } | null {
 
 /** 校验 collectionId 归属；非法时抛 400 */
 async function assertCollectionOwned(
-  prisma: PrismaClient,
+  prisma: DbClient,
   ownerId: number,
   collectionId: number,
 ): Promise<void> {
@@ -61,7 +64,7 @@ async function assertCollectionOwned(
  * 否则一条失效引用会把客户端队列永远堵住。直接 CRUD 路由仍走 assertCollectionOwned 报 400。
  */
 async function resolveOwnedCollectionId(
-  prisma: PrismaClient,
+  prisma: DbClient,
   ownerId: number,
   collectionId: number | null,
 ): Promise<number | null> {
@@ -74,8 +77,9 @@ async function resolveOwnedCollectionId(
 }
 
 export function registerSnippetRoutes(app: FastifyInstance, prisma: PrismaClient, env: Env): void {
-  const snippetPayloadSchema = makeSnippetPayloadSchema(env.MAX_CONTENT_CHARS)
+  const snippetCreateSchema = makeSnippetCreateSchema(env.MAX_CONTENT_CHARS)
   const snippetPatchSchema = makeSnippetPatchSchema(env.MAX_CONTENT_CHARS)
+  const snippetBatchSchema = makeSnippetBatchSchema(env.MAX_CONTENT_CHARS)
   const syncBodySchema = syncSchema(env.MAX_CONTENT_CHARS)
 
   app.get(
@@ -132,19 +136,15 @@ export function registerSnippetRoutes(app: FastifyInstance, prisma: PrismaClient
     },
   )
 
-  /** 创建（幂等）：id 已存在时按 upsert 处理——仅当传入版本更新才覆盖 */
+  /** 创建（严格幂等）：同一用户的 id 已存在时原样返回，绝不覆盖。 */
   app.post(
     '/',
     { preHandler: [app.requireAuth] },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const payload = snippetPayloadSchema.parse(request.body)
+      const payload = snippetCreateSchema.parse(request.body)
       const ownerId = request.user!.id
-      const sanitized = clampSnippetTimestamps(payload)
-      if (sanitized.collectionId !== null) {
-        await assertCollectionOwned(prisma, ownerId, sanitized.collectionId)
-      }
       const existing = await prisma.snippet.findUnique({
-        where: { id: sanitized.id },
+        where: { id: payload.id },
         include: { tags: true },
       })
       if (existing && existing.ownerId !== ownerId) {
@@ -152,47 +152,83 @@ export function registerSnippetRoutes(app: FastifyInstance, prisma: PrismaClient
         throw fail(409, 'ID_CONFLICT', '条目 id 已被占用')
       }
       if (existing) {
-        if (sanitized.updatedAt > existing.updatedAt.getTime()) {
-          const updated = await prisma.snippet.update({
-            where: { id: sanitized.id },
-            data: { ...dataFromPayload(sanitized, existing), syncedAt: new Date() },
-          })
-          await connectTags(prisma, ownerId, sanitized.tags, updated.id)
-          const row = await prisma.snippet.findUniqueOrThrow({
-            where: { id: updated.id },
-            include: { tags: true },
-          })
-          return reply.send(ok(serializeSnippet(row)))
-        }
         return reply.send(ok(serializeSnippet(existing)))
       }
+      if (payload.collectionId !== null) {
+        await assertCollectionOwned(prisma, ownerId, payload.collectionId)
+      }
       await assertQuota(prisma, ownerId, env.MAX_SNIPPETS_PER_USER)
+      const now = new Date()
       const created = await prisma.snippet.create({
-        data: {
-          id: sanitized.id,
-          ownerId,
-          kind: sanitized.kind,
-          title: sanitized.title,
-          content: sanitized.content,
-          // 创建行时省略视为无备注；更新路径由 dataFromPayload 区分省略与显式 null
-          note: sanitized.note ?? null,
-          langId: sanitized.langId,
-          pinned: sanitized.pinned,
-          usageCount: sanitized.usageCount,
-          lastUsedAt: sanitized.lastUsedAt === null ? null : new Date(sanitized.lastUsedAt),
-          collectionId: sanitized.collectionId,
-          createdAt: new Date(sanitized.createdAt),
-          updatedAt: new Date(sanitized.updatedAt),
-          syncedAt: new Date(),
-          deletedAt: null,
-        },
+        data: dataForNewSnippet(ownerId, payload, now),
       })
-      await connectTags(prisma, ownerId, sanitized.tags, created.id)
+      await connectTags(prisma, ownerId, payload.tags, created.id)
       const row = await prisma.snippet.findUniqueOrThrow({
         where: { id: created.id },
         include: { tags: true },
       })
       return reply.code(201).send(ok(serializeSnippet(row)))
+    },
+  )
+
+  /** JSON 导入与旧数据迁移：最多 500 条，要么全部可创建条目落库，要么整批回滚。 */
+  app.post(
+    '/batch',
+    { preHandler: [app.requireAuth] },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { items } = snippetBatchSchema.parse(request.body)
+      const ownerId = request.user!.id
+      const result = await prisma.$transaction(
+        async (tx) => {
+          const existingRows = await tx.snippet.findMany({
+            where: { id: { in: items.map((item) => item.id) } },
+            select: { id: true },
+          })
+          const existingIds = new Set(existingRows.map((row) => row.id))
+          const seen = new Set<string>()
+          const skipped: string[] = []
+          const creatable: typeof items = []
+          for (const item of items) {
+            if (existingIds.has(item.id) || seen.has(item.id)) {
+              skipped.push(item.id)
+              continue
+            }
+            seen.add(item.id)
+            creatable.push(item)
+          }
+
+          const currentCount = await tx.snippet.count({ where: { ownerId, deletedAt: null } })
+          if (currentCount + creatable.length > env.MAX_SNIPPETS_PER_USER) {
+            throw fail(409, 'QUOTA_EXCEEDED', `条目数超出上限（${env.MAX_SNIPPETS_PER_USER}）`)
+          }
+
+          const created: ApiSnippet[] = []
+          for (const item of creatable) {
+            // 校验与创建放在同一事务里；后续条目失败时，前面已写入的条目也回滚。
+            if (item.collectionId !== null) {
+              await assertCollectionOwned(tx, ownerId, item.collectionId)
+            }
+            const now = new Date()
+            const row = await tx.snippet.create({
+              data: dataForNewSnippet(ownerId, item, now, true),
+              include: { tags: true },
+            })
+            if (item.tags.length === 0) {
+              created.push(serializeSnippet(row))
+              continue
+            }
+            await connectTags(tx, ownerId, item.tags, row.id)
+            const withTags = await tx.snippet.findUniqueOrThrow({
+              where: { id: row.id },
+              include: { tags: true },
+            })
+            created.push(serializeSnippet(withTags))
+          }
+          return { created, skipped }
+        },
+        { timeout: 30_000 },
+      )
+      return reply.send(ok(result))
     },
   )
 
@@ -203,41 +239,59 @@ export function registerSnippetRoutes(app: FastifyInstance, prisma: PrismaClient
       const ownerId = request.user!.id
       const id = parseUuidParam(request)
       const patch = snippetPatchSchema.parse(request.body)
-      const existing = await prisma.snippet.findUnique({ where: { id } })
+      const existing = await prisma.snippet.findUnique({
+        where: { id },
+        include: { tags: true },
+      })
       if (!existing || existing.ownerId !== ownerId || existing.deletedAt) {
         throw fail(404, 'NOT_FOUND', '条目不存在')
       }
-      // 乐观并发：客户端带它看到的 updatedAt；服务端已更新到更新的版本时拒绝覆盖
-      const clientUpdatedAt = clampTimestampValue(patch.updatedAt)
-      if (clientUpdatedAt < existing.updatedAt.getTime()) {
-        throw fail(409, 'UPDATE_CONFLICT', '条目已在其他设备上被更新，请先同步')
+      if (patch.baseUpdatedAt !== existing.updatedAt.getTime()) {
+        throw fail(409, 'UPDATE_CONFLICT', '条目已在其他设备上被更新', {
+          server: serializeSnippet(existing),
+        })
       }
-      if (patch.collectionId) {
+      if (patch.collectionId !== undefined && patch.collectionId !== null) {
         await assertCollectionOwned(prisma, ownerId, patch.collectionId)
       }
-      const updatedAt = new Date(Math.max(clientUpdatedAt, existing.updatedAt.getTime()))
-      await prisma.snippet.update({
-        where: { id },
-        data: {
-          ...(patch.title !== undefined ? { title: patch.title } : {}),
-          ...(patch.content !== undefined ? { content: patch.content } : {}),
-          ...(patch.note !== undefined ? { note: patch.note } : {}),
-          ...(patch.langId !== undefined ? { langId: patch.langId } : {}),
-          ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
-          ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
-          ...(patch.usageCount !== undefined ? { usageCount: patch.usageCount } : {}),
-          ...(patch.lastUsedAt !== undefined
-            ? { lastUsedAt: patch.lastUsedAt === null ? null : new Date(patch.lastUsedAt) }
-            : {}),
-          ...(patch.collectionId !== undefined ? { collectionId: patch.collectionId } : {}),
-          updatedAt,
-          syncedAt: new Date(),
-        },
+
+      // 版本必须随每次成功更新前进；同毫秒内的连续 PATCH 也不能复用旧版本。
+      const updatedAt = new Date(Math.max(Date.now(), existing.updatedAt.getTime() + 1))
+      const row = await prisma.$transaction(async (tx) => {
+        const updated = await tx.snippet.updateMany({
+          where: {
+            id,
+            ownerId,
+            deletedAt: null,
+            updatedAt: existing.updatedAt,
+          },
+          data: {
+            ...(patch.title !== undefined ? { title: patch.title } : {}),
+            ...(patch.titleAuto !== undefined ? { titleAuto: patch.titleAuto } : {}),
+            ...(patch.content !== undefined ? { content: patch.content } : {}),
+            ...(patch.note !== undefined ? { note: patch.note } : {}),
+            ...(patch.langId !== undefined ? { langId: patch.langId } : {}),
+            ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
+            ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+            ...(patch.collectionId !== undefined ? { collectionId: patch.collectionId } : {}),
+            updatedAt,
+            syncedAt: updatedAt,
+          },
+        })
+        if (updated.count === 0) {
+          const current = await tx.snippet.findUnique({ where: { id }, include: { tags: true } })
+          if (!current || current.ownerId !== ownerId || current.deletedAt) {
+            throw fail(404, 'NOT_FOUND', '条目不存在')
+          }
+          throw fail(409, 'UPDATE_CONFLICT', '条目已在其他设备上被更新', {
+            server: serializeSnippet(current),
+          })
+        }
+        if (patch.tags !== undefined) {
+          await connectTags(tx, ownerId, patch.tags, id)
+        }
+        return tx.snippet.findUniqueOrThrow({ where: { id }, include: { tags: true } })
       })
-      if (patch.tags !== undefined) {
-        await connectTags(prisma, ownerId, patch.tags, id)
-      }
-      const row = await prisma.snippet.findUniqueOrThrow({ where: { id }, include: { tags: true } })
       return reply.send(ok(serializeSnippet(row)))
     },
   )
@@ -550,17 +604,13 @@ function parseUuidParam(request: FastifyRequest): string {
   return id
 }
 
-function clampTimestampValue(ms: number): number {
-  const now = Date.now()
-  const FUTURE = 5 * 60 * 1000
-  if (!Number.isFinite(ms) || ms > now + FUTURE || ms < Date.UTC(1990, 0, 1)) return now
-  return ms
-}
-
-function dataFromPayload(
-  s: {
+function dataForNewSnippet(
+  ownerId: number,
+  snippet: {
+    id: string
     kind: 'command' | 'prompt'
     title: string
+    titleAuto: boolean
     content: string
     note?: string | null
     langId: string
@@ -568,21 +618,34 @@ function dataFromPayload(
     usageCount: number
     lastUsedAt: number | null
     collectionId: number | null
-    updatedAt: number
+    createdAt?: number
   },
-  existing: { usageCount: number; lastUsedAt: Date | null },
-) {
+  now: Date,
+  preserveCreatedAt = false,
+): Prisma.SnippetUncheckedCreateInput {
+  const nowMs = now.getTime()
+  const createdAt =
+    preserveCreatedAt && snippet.createdAt !== undefined
+      ? clampTimestamp(snippet.createdAt, nowMs)
+      : nowMs
   return {
-    kind: s.kind,
-    title: s.title,
-    content: s.content,
-    // 旧版客户端不送 note 时不得覆盖服务端已有备注：省略 ≠ 显式 null
-    ...(s.note !== undefined ? { note: s.note } : {}),
-    langId: s.langId,
-    pinned: s.pinned,
-    ...monotonicUsage(existing, s),
-    collectionId: s.collectionId,
-    updatedAt: new Date(s.updatedAt),
+    id: snippet.id,
+    ownerId,
+    kind: snippet.kind,
+    title: snippet.title,
+    titleAuto: snippet.titleAuto,
+    content: snippet.content,
+    note: snippet.note ?? null,
+    langId: snippet.langId,
+    pinned: snippet.pinned,
+    usageCount: snippet.usageCount,
+    lastUsedAt:
+      snippet.lastUsedAt === null ? null : new Date(clampTimestamp(snippet.lastUsedAt, nowMs)),
+    collectionId: snippet.collectionId,
+    createdAt: new Date(createdAt),
+    updatedAt: now,
+    syncedAt: now,
+    deletedAt: null,
   }
 }
 

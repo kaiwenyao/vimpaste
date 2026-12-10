@@ -26,11 +26,12 @@ export const SNIPPET_NOTE_MAX = 2000
 
 const noteSchema = z.string().max(SNIPPET_NOTE_MAX)
 
-export function makeSnippetPayloadSchema(maxContentChars: number) {
+function makeSnippetFieldsSchema(maxContentChars: number) {
   return z.object({
     id: z.string().uuid(),
     kind: z.enum(SNIPPET_KINDS),
     title: z.string().min(1).max(200),
+    titleAuto: z.boolean().default(false),
     content: z.string().min(1).max(maxContentChars),
     /** 省略 ≠ null：旧版客户端不带此字段时更新不得清空已有备注；null 才是显式删除 */
     note: noteSchema.nullable().optional(),
@@ -41,6 +42,22 @@ export function makeSnippetPayloadSchema(maxContentChars: number) {
     lastUsedAt: z.number().int().nullable().default(null),
     collectionId: z.number().int().positive().nullable().default(null),
     tags: z.array(tagSchema).max(20).default([]),
+  })
+}
+
+/** 直接创建：旧客户端的时间字段仍被接受但完全忽略，createdAt/updatedAt 由服务端生成。 */
+export function makeSnippetCreateSchema(maxContentChars: number) {
+  return makeSnippetFieldsSchema(maxContentChars).extend({
+    createdAt: z.number().int().optional(),
+    updatedAt: z.number().int().optional(),
+  })
+}
+
+export type SnippetCreate = z.output<ReturnType<typeof makeSnippetCreateSchema>>
+
+/** 旧 /sync 负载：保留 v2 的客户端时间戳语义，Phase 4 才下线。 */
+export function makeSnippetPayloadSchema(maxContentChars: number) {
+  return makeSnippetFieldsSchema(maxContentChars).extend({
     /** 客户端时间戳（epoch ms）：表达「另一台机器上离线改的」，服务端钳制后入库 */
     createdAt: z.number().int(),
     updatedAt: z.number().int(),
@@ -49,24 +66,39 @@ export function makeSnippetPayloadSchema(maxContentChars: number) {
 
 export type SnippetPayload = z.output<ReturnType<typeof makeSnippetPayloadSchema>>
 
-/** PATCH /snippets/:id：全部可选，updatedAt 必带用于乐观并发 */
+/** PATCH /snippets/:id：字段可选，baseUpdatedAt 必带且必须与当前服务端版本完全相等。 */
 export function makeSnippetPatchSchema(maxContentChars: number) {
   return z.object({
     title: z.string().min(1).max(200).optional(),
+    titleAuto: z.boolean().optional(),
     content: z.string().min(1).max(maxContentChars).optional(),
     note: noteSchema.nullable().optional(),
     langId: langIdSchema.optional(),
     kind: z.enum(SNIPPET_KINDS).optional(),
     pinned: z.boolean().optional(),
-    usageCount: z.number().int().min(0).max(10_000_000).optional(),
-    lastUsedAt: z.number().int().nullable().optional(),
     collectionId: z.number().int().positive().nullable().optional(),
     tags: z.array(tagSchema).max(20).optional(),
-    updatedAt: z.number().int(),
+    baseUpdatedAt: z.number().int(),
   })
 }
 
 export type SnippetPatch = z.output<ReturnType<typeof makeSnippetPatchSchema>>
+
+/** JSON 导入与旧数据迁移：只保留客户端 createdAt，updatedAt 一律由服务端生成。 */
+export function makeSnippetBatchSchema(maxContentChars: number) {
+  return z.object({
+    items: z
+      .array(
+        makeSnippetFieldsSchema(maxContentChars).extend({
+          createdAt: z.number().int().optional(),
+          updatedAt: z.number().int().optional(),
+        }),
+      )
+      .max(500),
+  })
+}
+
+export type SnippetBatch = z.output<ReturnType<typeof makeSnippetBatchSchema>>
 
 export const syncSchema = (maxContentChars: number) =>
   z.object({

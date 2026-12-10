@@ -4,9 +4,9 @@
 // - 单用户为主，但数据按多用户建模（所有业务表挂 ownerId），将来开放注册不用改表。
 // - Session 表只存 token 与 SESSION_SECRET 的 HMAC-SHA256：数据库单独泄露也
 //   拿不到可用凭据，且可单条吊销。
-// - Snippet 的 id 由客户端生成 UUID：离线新建的条目在同步前就有稳定 id，无需重映射。
-// - createdAt/updatedAt 由客户端提供（表达「三天前离线改的」），服务端只做合理性钳制；
-//   因此这里不用 @default(now()) / @updatedAt。
+// - Snippet 的 id 由客户端生成 UUID：新建时就有稳定 id，网络重试可以幂等返回。
+// - 直接 POST/PATCH 的 createdAt/updatedAt 由服务端生成；旧 /sync 仍保留客户端
+//   updatedAt 语义，batch 仅为导入保留原始 createdAt。
 // - deletedAt 是软删除墓碑：同步端据此在其它设备上删除，30 天后定时硬删。
 
 generator client {
@@ -69,6 +69,8 @@ model Snippet {
   id      String      @id @db.Uuid
   kind    SnippetKind
   title   String
+  /// 标题是否由正文首行自动生成；由服务端保存，刷新后仍能恢复对应 UI 状态
+  titleAuto Boolean @default(false)
   content String
   /// 备注：这个片段是做什么的（可选元信息，null 视为无备注）
   note    String?

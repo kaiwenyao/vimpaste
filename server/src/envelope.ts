@@ -16,7 +16,7 @@ export interface ResponseMeta {
 }
 
 export type ApiResponse<T> =
-  { ok: true; data: T; meta?: ResponseMeta } | { ok: false; error: ApiErrorBody }
+  { ok: true; data: T; meta?: ResponseMeta } | { ok: false; error: ApiErrorBody; data?: unknown }
 
 export function ok<T>(data: T, meta?: ResponseMeta): ApiResponse<T> {
   return meta ? { ok: true, data, meta } : { ok: true, data }
@@ -26,14 +26,16 @@ export function ok<T>(data: T, meta?: ResponseMeta): ApiResponse<T> {
 export class ApiError extends Error {
   readonly statusCode: number
   readonly code: string
+  readonly data?: unknown
 
-  constructor(statusCode: number, code: string, message: string) {
+  constructor(statusCode: number, code: string, message: string, data?: unknown) {
     super(message)
     this.statusCode = statusCode
     this.code = code
+    this.data = data
   }
 }
 
-export function fail(statusCode: number, code: string, message: string): ApiError {
-  return new ApiError(statusCode, code, message)
+export function fail(statusCode: number, code: string, message: string, data?: unknown): ApiError {
+  return new ApiError(statusCode, code, message, data)
 }

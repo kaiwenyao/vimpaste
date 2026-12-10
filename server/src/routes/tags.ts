@@ -2,10 +2,12 @@
  * 标签 find-or-create：同步与 CRUD 共用。
  * Tag 按 (name, ownerId) 唯一（借鉴 Linkwarden），多人标签名互不干扰。
  */
-import type { PrismaClient, Tag } from '@prisma/client'
+import type { Prisma, PrismaClient, Tag } from '@prisma/client'
+
+type DbClient = PrismaClient | Prisma.TransactionClient
 
 export async function connectTags(
-  prisma: PrismaClient,
+  prisma: DbClient,
   ownerId: number,
   names: string[],
   snippetId: string,
