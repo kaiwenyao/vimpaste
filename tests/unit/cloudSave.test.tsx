@@ -198,6 +198,38 @@ describe('409 冲突三个选项', () => {
     expect(update.mock.calls.at(-1)?.[1].baseUpdatedAt).toBe(200)
   })
 
+  it('另存为新片段遇到 401 时重新登录并自动重试', async () => {
+    const user = userEvent.setup()
+    const { transport } = await setupConflict(user)
+    vi.spyOn(cloudApi, 'login').mockResolvedValue(TEST_USER)
+    const create = vi.spyOn(transport, 'createSnippet')
+    transport.failNext = { status: 401, code: 'UNAUTHORIZED' }
+    await user.click(screen.getByRole('button', { name: '另存为新片段' }))
+    expect(await screen.findByRole('dialog', { name: '登录已过期' })).toBeInTheDocument()
+    await user.type(screen.getByLabelText('密码'), 'password-123')
+    await user.click(screen.getByRole('button', { name: '重新登录' }))
+    await vi.waitFor(() => expect(transport.rows).toHaveLength(2))
+    expect(transport.rows.some((row) => row.content === 'echo mine')).toBe(true)
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(create.mock.calls[0][0].id).toBe(create.mock.calls[1][0].id)
+  })
+
+  it('覆盖冲突遇到 401 时重新登录并自动重试同一个 PATCH', async () => {
+    const user = userEvent.setup()
+    const { transport } = await setupConflict(user)
+    vi.spyOn(cloudApi, 'login').mockResolvedValue(TEST_USER)
+    transport.failNext = { status: 401, code: 'UNAUTHORIZED' }
+    const update = vi.spyOn(transport, 'updateSnippet')
+    await user.click(screen.getByRole('button', { name: '用我的版本覆盖' }))
+    expect(await screen.findByRole('dialog', { name: '登录已过期' })).toBeInTheDocument()
+    await user.type(screen.getByLabelText('密码'), 'password-123')
+    await user.click(screen.getByRole('button', { name: '重新登录' }))
+    await vi.waitFor(() => expect(transport.rows[0].content).toBe('echo mine'))
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(update.mock.calls[0][1].baseUpdatedAt).toBe(200)
+    expect(update.mock.calls[1][1].baseUpdatedAt).toBe(200)
+  })
+
   it('放弃我的修改：载入服务端正文', async () => {
     const user = userEvent.setup()
     const { transport } = await setupConflict(user)

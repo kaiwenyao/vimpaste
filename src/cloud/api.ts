@@ -14,7 +14,7 @@ export interface ApiSnippet {
   id: string
   kind: 'command' | 'prompt'
   title: string
-  titleAuto: boolean
+  titleAuto: boolean | null
   content: string
   note: string | null
   langId: string

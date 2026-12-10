@@ -946,10 +946,11 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
   const handleConflictSaveAs = useCallback(() => {
     const current = conflict
     if (!current) return
+    const draft = { ...current.draft, id: createHistoryId() }
     setSaving(true)
     void (async () => {
       try {
-        const saved = await cloudLibrary.create({ ...current.draft, id: createHistoryId() })
+        const saved = await runWithReauth(() => cloudLibrary.create(draft))
         acceptSaved(saved, true, current.after)
         setConflict(null)
       } catch (error) {
@@ -959,7 +960,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
         setSaving(false)
       }
     })()
-  }, [acceptSaved, cloudLibrary, conflict, handleSaveFailure])
+  }, [acceptSaved, cloudLibrary, conflict, handleSaveFailure, runWithReauth])
 
   const handleConflictOverwrite = useCallback(() => {
     const current = conflict
@@ -967,7 +968,9 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
     setSaving(true)
     void (async () => {
       try {
-        const saved = await cloudLibrary.update(current.id, current.patch, current.server.updatedAt)
+        const saved = await runWithReauth(() =>
+          cloudLibrary.update(current.id, current.patch, current.server.updatedAt),
+        )
         acceptSaved(saved, false, current.after)
         setConflict(null)
       } catch (error) {
@@ -977,7 +980,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
         setSaving(false)
       }
     })()
-  }, [acceptSaved, cloudLibrary, conflict, handleSaveFailure])
+  }, [acceptSaved, cloudLibrary, conflict, handleSaveFailure, runWithReauth])
 
   const handleConflictDiscard = useCallback(() => {
     const current = conflict
@@ -2627,6 +2630,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
           userId={cloudUser.id}
           items={legacyItems}
           library={cloudLibrary}
+          runWithReauth={runWithReauth}
           onComplete={() => setLegacyItems([])}
           onClose={() => setLegacyItems([])}
         />

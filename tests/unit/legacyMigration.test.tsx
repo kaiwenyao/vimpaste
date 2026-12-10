@@ -76,6 +76,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+const directReauth = <T,>(operation: () => Promise<T>): Promise<T> => operation()
+
 describe('旧版本一次性迁移', () => {
   it('读出三组来源，排除已同步和墓碑，并清理无内容价值的状态', () => {
     const items = readLegacySnippets(USER_ID)
@@ -99,6 +101,7 @@ describe('旧版本一次性迁移', () => {
         userId={USER_ID}
         items={items}
         library={library}
+        runWithReauth={directReauth}
         onComplete={vi.fn()}
         onClose={onClose}
       />,
@@ -131,6 +134,7 @@ describe('旧版本一次性迁移', () => {
         userId={USER_ID}
         items={items}
         library={library}
+        runWithReauth={directReauth}
         onComplete={vi.fn()}
         onClose={vi.fn()}
       />,
@@ -141,6 +145,37 @@ describe('旧版本一次性迁移', () => {
     const remaining = readLegacySnippets(USER_ID)
     expect(remaining.map((item) => item.snippet.id)).toEqual(['local'])
     expect(JSON.parse(localStorage.getItem(KEYS.cache) ?? '[]')).toHaveLength(1)
+  })
+
+  it('迁移上传遇到 401 时通过统一重试器重试同一批数据', async () => {
+    const user = userEvent.setup()
+    const items = readLegacySnippets(USER_ID)
+    const { library, transport } = createTestSession()
+    transport.failNext = { status: 401, code: 'UNAUTHORIZED' }
+    const reauth = vi.fn()
+    const runWithReauth = async <T,>(operation: () => Promise<T>): Promise<T> => {
+      reauth()
+      try {
+        return await operation()
+      } catch (error) {
+        if ((error as { status?: number }).status === 401) return operation()
+        throw error
+      }
+    }
+    render(
+      <LegacyMigrationDialog
+        userId={USER_ID}
+        items={items}
+        library={library}
+        runWithReauth={runWithReauth}
+        onComplete={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: '上传勾选的 2 条' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('已上传 2 条')
+    expect(reauth).toHaveBeenCalledOnce()
+    expect(transport.rows).toHaveLength(2)
   })
 
   it('batch skipped 表示未上传：即使全选也保留该旧条目，绝不静默丢弃较新的本机修改', async () => {
@@ -159,6 +194,7 @@ describe('旧版本一次性迁移', () => {
         userId={USER_ID}
         items={items}
         library={library}
+        runWithReauth={directReauth}
         onComplete={onComplete}
         onClose={vi.fn()}
       />,
@@ -184,6 +220,7 @@ describe('旧版本一次性迁移', () => {
         userId={USER_ID}
         items={items}
         library={library}
+        runWithReauth={directReauth}
         onComplete={onComplete}
         onClose={vi.fn()}
       />,
@@ -212,6 +249,7 @@ describe('旧版本一次性迁移', () => {
         userId={USER_ID}
         items={items}
         library={library}
+        runWithReauth={directReauth}
         onComplete={onComplete}
         onClose={vi.fn()}
       />,

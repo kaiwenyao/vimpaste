@@ -41,7 +41,7 @@ export function apiToSnippet(api: ApiSnippet): Snippet {
     id: api.id,
     kind: api.kind,
     title: api.title,
-    titleAuto: api.titleAuto,
+    ...(api.titleAuto !== null ? { titleAuto: api.titleAuto } : {}),
     content: api.content,
     ...(api.note ? { note: api.note } : {}),
     langId: isLangId(api.langId) ? api.langId : 'plaintext',

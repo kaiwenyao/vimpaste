@@ -43,12 +43,14 @@ export function LegacyMigrationDialog({
   userId,
   items,
   library,
+  runWithReauth,
   onComplete,
   onClose,
 }: {
   userId: number
   items: LegacySnippet[]
   library: CloudLibrary
+  runWithReauth: <T>(operation: () => Promise<T>) => Promise<T>
   onComplete: () => void
   onClose: () => void
 }) {
@@ -81,7 +83,8 @@ export function LegacyMigrationDialog({
     setBusy(true)
     setMessage(null)
     try {
-      const report = await library.importMany(prepareLegacyUpload(chosen, library.current()))
+      const drafts = prepareLegacyUpload(chosen, library.current())
+      const report = await runWithReauth(() => library.importMany(drafts))
       const skipped = new Set(report.skipped)
       const uploadedIds = new Set(
         chosen.map((item) => item.snippet.id).filter((id) => !skipped.has(id)),

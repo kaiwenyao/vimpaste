@@ -58,6 +58,20 @@ describe('CloudLibrary', () => {
     expect(library.current()).toHaveLength(1)
   })
 
+  it('历史 titleAuto=NULL 不写入布尔值，isAutoTitle 会按首行推断', async () => {
+    const historical = makeApiSnippet({
+      id: 'historical',
+      title: 'echo historical',
+      content: 'echo historical',
+      titleAuto: null,
+    })
+    const { library } = createTestSession([historical])
+    const snippet = library.current()[0]
+    expect(snippet).not.toHaveProperty('titleAuto')
+    const { isAutoTitle } = await import('../../src/storage/snippets')
+    expect(isAutoTitle(snippet)).toBe(true)
+  })
+
   it('update 自动携带 baseUpdatedAt，409 不覆盖当前内存版本', async () => {
     const original = makeApiSnippet({ id: 'entry', title: '原标题', updatedAt: 100 })
     const transport = new MemoryTransport([original])
