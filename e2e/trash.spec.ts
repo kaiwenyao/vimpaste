@@ -1,12 +1,12 @@
 /**
- * 回收站端到端（未登录 / 本地路径）。
+ * 回收站端到端（Phase 2 登录态下的本机缓存路径）。
  *
  * 覆盖用户真正在意的三件事：
  *   1. 删除后条目不再立刻消失——它去回收站了，刷新页面还在；
  *   2. 能恢复（回到片段库）也能彻底删除（真的没了，而且要走确认框）；
  *   3. 保留期与到期清除是可见、可解释的（「剩余 N 天」+ 打开即清理过期墓碑）。
  */
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures'
 import {
   K3S,
   K3S_ROW,
@@ -48,7 +48,7 @@ async function saveAndDelete(page: Page) {
   await expect(page.getByText('片段库是空的')).toBeVisible()
 }
 
-test.describe('回收站（本地路径）', () => {
+test.describe('回收站（登录态本机缓存路径）', () => {
   test('删除进回收站：内容仍在本地存储里，刷新后回收站仍能看到并可恢复', async ({ page }) => {
     await saveAndDelete(page)
 
@@ -64,9 +64,9 @@ test.describe('回收站（本地路径）', () => {
     ).toBeVisible()
     await expect(trashList(page).getByText(/剩余 30 天/)).toBeVisible()
     await expect(page.getByText(/保留 30 天/)).toBeVisible()
-    // 匿名版没有服务器：本地墓碑一律 pending，但界面上不该出现「未同步」
-    await expect(page.getByText('未同步')).toHaveCount(0)
-    await expect(page.getByLabel('尚未同步到服务器')).toHaveCount(0)
+    // 登录态会明确标出尚未送达服务端的墓碑。
+    await expect(page.getByText('未同步')).toHaveCount(1)
+    await expect(page.getByLabel('尚未同步到服务器')).toHaveCount(1)
     // 每一行自带删除时间
     await expect(page.locator('.trash-row .row-meta').first()).toContainText('删除于 ')
 
@@ -143,7 +143,7 @@ test.describe('回收站（本地路径）', () => {
       .getByRole('button', { name: /^彻底删除「curl · get\.k3s\.io/ })
       .click()
     const purge = page.getByRole('dialog', { name: /^彻底删除「curl · get\.k3s\.io/ })
-    await expect(purge).toContainText('这条内容会立即从这台设备上删除，无法恢复。')
+    await expect(purge).toContainText('这条内容会立即从服务器和这台设备上删除，无法恢复。')
     await expect(purge.getByRole('button', { name: '取消' })).toBeFocused()
     expect(await readHistory(page)).toHaveLength(1)
     // 按 Esc：只关闭，不删

@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import App from './App'
+import { CloudGate } from './cloud/CloudGate'
 import { loadPrefs } from './storage/prefs'
 import { applyThemeColor, resolveTheme } from './theme/themes'
 import './styles/global.css'
@@ -22,6 +22,6 @@ if (!root) throw new Error('missing #root')
 
 createRoot(root).render(
   <StrictMode>
-    <App />
+    <CloudGate />
   </StrictMode>,
 )

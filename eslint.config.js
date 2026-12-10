@@ -8,7 +8,6 @@ export default tseslint.config(
   {
     ignores: [
       'dist/**',
-      'dist-cloud/**',
       'dev-dist/**',
       'coverage/**',
       'node_modules/**',

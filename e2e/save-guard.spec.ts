@@ -5,7 +5,7 @@
  *
  * 两个项目（desktop / mobile）都会跑：窄屏的保存按钮在底部动作条，命名框从上方弹出。
  */
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures'
 import {
   HISTORY_KEY,
   K3S,
@@ -115,7 +115,7 @@ test.describe('编辑已保存命令：填入 token 后保存会出现提醒', (
     // 过了确认才到命名框
     await expect(page.locator('.save-name-popover')).toBeVisible()
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('status')).toHaveText('已保存到本机')
+    await expect(page.getByRole('status')).toHaveText('已保存在本机 · 待同步')
   })
 })
 
@@ -149,7 +149,7 @@ test.describe('首次保存的命名流程', () => {
     await input.fill('重装 k3s')
     await page.keyboard.press('Enter')
 
-    await expect(page.getByRole('status')).toHaveText('已保存到本机')
+    await expect(page.getByRole('status')).toHaveText('已保存在本机 · 待同步')
     const history = await readHistory(page)
     expect(history).toHaveLength(1)
     expect(history[0].title).toBe('重装 k3s')
@@ -162,7 +162,7 @@ test.describe('首次保存的命名流程', () => {
     await saveButton(page).click()
     await page.keyboard.press('Escape')
 
-    await expect(page.getByRole('status')).toHaveText('已保存到本机')
+    await expect(page.getByRole('status')).toHaveText('已保存在本机 · 待同步')
     const history = await readHistory(page)
     expect(history[0].title).toBe(K3S_TITLE)
     expect(history[0].titleAuto).toBe(true)

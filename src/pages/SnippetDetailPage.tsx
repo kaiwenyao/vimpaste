@@ -34,7 +34,7 @@ export interface SnippetDetailPageProps {
    * 窄屏：独立页面，顶部是「返回片段列表」。
    */
   embedded?: boolean
-  /** 登录版：收藏夹列表（匿名构建为空数组，相关入口不出现） */
+  /** 当前账号的收藏夹列表；空数组时隐藏相关入口 */
   collections?: ApiCollection[]
   /** 登录版：已保存片段的去向（仅本机 / 待同步 / 已同步 / 同步失败） */
   syncLabel?: string | null

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { chromium } from '@playwright/test'
 
-const BASE = process.env.BASE ?? 'http://localhost:4173/vimpaste/'
+const BASE = process.env.BASE ?? 'http://localhost:4173/'
 
 const K3S = [
   "curl -sfL https://get.k3s.io | K3S_TOKEN='YOUR_TOKEN' sh -s - server \\",

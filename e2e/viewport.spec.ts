@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures'
 import {
   K3S,
   K3S_ROW,
@@ -7,6 +7,7 @@ import {
   copyButton,
   getDoc,
   isNarrow,
+  nav,
   openDetail,
   openLibrary,
   pageOverflow,
@@ -50,7 +51,11 @@ test.describe('视口与布局健壮性（桌面 + 移动）', () => {
     expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
     await expect(copyButton(page)).toBeVisible()
     await expect(page.getByRole('navigation', { name: '全局导航' })).toBeVisible()
-    await expect(page.locator('.statusbar .privacy')).toContainText('仅本机')
+    // 登录态没有匿名「仅本机」徽标；账号入口表明工作区已进入会话。
+    await expect(page.locator('.statusbar .privacy')).toHaveCount(0)
+    await expect(
+      nav(page).getByRole('button', { name: isNarrow(page) ? '更多' : '账号', exact: true }),
+    ).toBeVisible()
     // 占位符数量为零时导航收起
     await expect(placeholderNav(page)).toHaveCount(0)
     // 保存 / 复制在上下文栏（窄屏在底部动作条）里位置固定：同一行
@@ -208,6 +213,13 @@ test.describe('四种视口下的布局', () => {
     // 动作条在（被键盘占去后）可视区域之内
     expect((copy?.y ?? Infinity) + (copy?.height ?? 0)).toBeLessThanOrEqual(300)
     // 正文区仍可见
+    // 等异步会话入口产生的首帧布局完成，再读取 CodeMirror 的可视高度。
+    await expect
+      .poll(async () => {
+        const current = await editorBox(page)
+        return current.visibleHeight / current.lineHeight
+      })
+      .toBeGreaterThan(2)
     const box = await editorBox(page)
     expect(box.visibleHeight).toBeGreaterThan(box.lineHeight * 2)
     expect(await pageOverflow(page)).toBeLessThanOrEqual(1)

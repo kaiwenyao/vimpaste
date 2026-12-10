@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CodeMirrorEditor } from './components/CodeMirrorEditor'
 import { AppNav } from './components/AppNav'
 import type { AccountNavState } from './components/AppNav'
@@ -40,6 +40,7 @@ import type { EditorApi } from './editor/createEditor'
 import { isEditorMode, normalizeFontSize } from './editor/editorMode'
 import type { EditorMode } from './editor/editorMode'
 import { jumpToPlaceholder } from './editor/navigation'
+import { AccountDialog } from './cloud/ui/AccountDialog'
 import type { CloudSession } from './cloud/session'
 import type { SyncStatus } from './cloud/sync'
 import { cloudApi } from './cloud/api'
@@ -149,12 +150,6 @@ declare global {
   }
 }
 
-/** 云端对话框仅在 VITE_CLOUD_ENABLED=true 的构建里存在（define 替换后整支摇掉） */
-const AccountDialog =
-  import.meta.env.VITE_CLOUD_ENABLED === 'true'
-    ? lazy(() => import('./cloud/ui/AccountDialog').then((m) => ({ default: m.AccountDialog })))
-    : null
-
 /** 墓碑条目（云端软删除）不进 UI 列表 */
 function alive(list: Snippet[]): Snippet[] {
   return list.filter((s) => s.deletedAt == null)
@@ -201,9 +196,23 @@ function downloadText(text: string, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export default function App() {
-  /** 云端构建（VITE_CLOUD_ENABLED）：有账号、同步与「保存去向」这回事 */
-  const cloudBuild = import.meta.env.VITE_CLOUD_ENABLED === 'true'
+export interface WorkspaceProps {
+  /** 生产入口在登录/会话恢复完成后传入；直接渲染工作区的组件测试可省略。 */
+  initialSession?: CloudSession
+  /** CloudGate 持有 SyncEngine 的状态回调，工作区受控展示同一份状态。 */
+  syncStatus?: SyncStatus
+  onSyncStatus?: (status: SyncStatus) => void
+  onLoggedOut?: () => void
+  initialCollections?: ApiCollection[]
+}
+
+export function Workspace({
+  initialSession,
+  syncStatus: controlledSyncStatus,
+  onSyncStatus,
+  onLoggedOut,
+  initialCollections,
+}: WorkspaceProps) {
   const editorRef = useRef<EditorApi | null>(null)
   const [content, setContent] = useState('')
   const [langId, setLangId] = useState<LangId>('plaintext')
@@ -227,7 +236,7 @@ export default function App() {
   const [librarySort, setLibrarySort] = useState<LibrarySort>(() => loadPrefs().librarySort)
   const [hasVarMemory, setHasVarMemory] = useState<boolean>(() => hasRememberedVarValues())
   const [store, setStore] = useState<SnippetStore>(
-    () => new LocalSnippetStore(LOCAL_SNIPPET_STORAGE),
+    () => initialSession?.store ?? new LocalSnippetStore(LOCAL_SNIPPET_STORAGE),
   )
   const [library, setLibrary] = useState<Snippet[]>(() => alive(store.current()))
   /**
@@ -266,12 +275,16 @@ export default function App() {
   /** 保存前的疑似凭据确认（命中才弹） */
   const [riskRequest, setRiskRequest] = useState<RiskRequest | null>(null)
   const [clearConfirm, setClearConfirm] = useState(false)
-  // 云端（VITE_CLOUD_ENABLED）状态；匿名构建恒为 null / idle
-  const [cloudUser, setCloudUser] = useState<{ email: string } | null>(null)
-  const [cloudSession, setCloudSession] = useState<CloudSession | null>(null)
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>({ state: 'idle', lastSyncAt: null })
+  // 会话由 CloudGate 恢复；工作区只负责展示与操作已确定的片段库。
+  const [cloudUser, setCloudUser] = useState<{ email: string } | null>(initialSession?.user ?? null)
+  const [cloudSession, setCloudSession] = useState<CloudSession | null>(initialSession ?? null)
+  const [managedSyncStatus, setManagedSyncStatus] = useState<SyncStatus>(
+    () => initialSession?.engine.currentStatus() ?? { state: 'idle', lastSyncAt: null },
+  )
+  const syncStatus = controlledSyncStatus ?? managedSyncStatus
+  const setSyncStatus = onSyncStatus ?? setManagedSyncStatus
   const [accountOpen, setAccountOpen] = useState(false)
-  const [collections, setCollections] = useState<ApiCollection[]>([])
+  const [collections, setCollections] = useState<ApiCollection[]>(initialCollections ?? [])
   const [activeCollectionId, setActiveCollectionId] = useState<number | null>(null)
   /** 本地墓碑（未登录时的回收站内容；登录后是「还没送达服务端」的那些） */
   const [trashedLocal, setTrashedLocal] = useState<Snippet[]>(() =>
@@ -320,7 +333,7 @@ export default function App() {
   const newTagsRef = useRef('')
   const newCollectionRef = useRef<number | null | 'auto'>('auto')
   const storeRef = useRef(store)
-  const sessionRef = useRef<CloudSession | null>(null)
+  const sessionRef = useRef<CloudSession | null>(initialSession ?? null)
   const collectionsRef = useRef<ApiCollection[]>([])
   const rememberVarsRef = useRef(rememberVars)
   const unfilledStrategyRef = useRef(unfilledStrategy)
@@ -328,14 +341,6 @@ export default function App() {
   /** 从片段库跳回编辑器时是否自动聚焦（仅导航触发，刷新不聚焦） */
   const pendingFocusRef = useRef(false)
   const pendingSaveRef = useRef<SaveRequest | null>(null)
-  /**
-   * 云端会话恢复期间收到的保存请求。恢复完成前不知道用户登没登录，
-   * 也就不知道该不该问「仅本机 / 同步」——先挂起，恢复后按真正的登录状态重新走一遍。
-   */
-  const restorePendingRef = useRef(cloudBuild)
-  const deferredSaveRef = useRef<{ after: (() => void) | null } | null>(null)
-  const requestSaveRef = useRef<(after: (() => void) | null) => void>(() => {})
-
   const isDesktop = useIsDesktop()
   const isDesktopRef = useRef(isDesktop)
   useViewportHeight()
@@ -515,44 +520,24 @@ export default function App() {
     dismissNotice()
   }, [route.view, dismissNotice])
 
-  // 云端会话静默恢复（VITE_CLOUD_ENABLED 构建；匿名构建整段摇掉）
+  // 已恢复会话的收藏夹加载。引擎由会话创建与登出路径管理，避免 StrictMode 误停。
   useEffect(() => {
-    if (import.meta.env.VITE_CLOUD_ENABLED !== 'true') return
+    if (!initialSession) return
     let disposed = false
-    /** 恢复期间挂起的保存：这时登录状态已定，按它重新走一遍保存入口 */
-    const resumeDeferredSave = () => {
-      if (disposed) return
-      restorePendingRef.current = false
-      const deferred = deferredSaveRef.current
-      deferredSaveRef.current = null
-      if (deferred) requestSaveRef.current(deferred.after)
+    if (initialCollections === undefined) {
+      void cloudApi
+        .collections()
+        .then((items) => {
+          if (!disposed) setCollections(items)
+        })
+        .catch(() => {
+          /* 收藏夹加载失败不阻塞编辑，账号对话框中仍可重试 */
+        })
     }
-    void (async () => {
-      try {
-        const { restoreSession } = await import('./cloud/session')
-        const session = await restoreSession({ onStatus: setSyncStatus })
-        if (disposed || !session) return
-        sessionRef.current = session
-        setCloudSession(session)
-        setCloudUser(session.user)
-        setSyncStatus(session.engine.currentStatus())
-        // 挂起的保存紧接着就要用新片段库，不能等下一次提交。
-        bindStore(session.store)
-      } finally {
-        resumeDeferredSave()
-      }
-      const { cloudApi } = await import('./cloud/api')
-      try {
-        setCollections(await cloudApi.collections())
-      } catch {
-        /* 收藏夹加载失败不阻塞编辑，下次登录/同步时重试 */
-      }
-    })()
     return () => {
       disposed = true
-      sessionRef.current?.engine.stop()
     }
-  }, [bindStore])
+  }, [initialSession, initialCollections])
 
   // 语言自动检测：防抖；用户手动选择后本次内容不再自动覆盖；prompt 类型关闭识别（§8）
   useEffect(() => {
@@ -903,10 +888,6 @@ export default function App() {
         after?.()
         return
       }
-      if (restorePendingRef.current) {
-        deferredSaveRef.current = { after }
-        return
-      }
       // 命名框已经开着：Ctrl/Cmd+S 不再重开一次，交给框里的回车
       if (pendingSaveRef.current !== null) return
       const current = contentRef.current
@@ -934,11 +915,6 @@ export default function App() {
     pendingSaveRef.current = null
     setSaveRequest(null)
   }, [])
-
-  // 会话恢复是异步的：恢复完成时要用最新的保存入口处理挂起的那一次保存
-  useEffect(() => {
-    requestSaveRef.current = requestSave
-  }, [requestSave])
 
   /** 命名框确认：按输入框里的标题保存（回车 / 点保存 / Esc 都走这里） */
   const confirmSaveRequest = useCallback(
@@ -1592,14 +1568,12 @@ export default function App() {
   // 这些回调不再自己 catch + toast：收藏夹的写操作全部发生在对话框里，
   // 失败信息（如重名 409「同名收藏夹已存在」）要就地显示在对话框内，而不是飘一条 toast。
   const refreshCollections = useCallback(async () => {
-    if (import.meta.env.VITE_CLOUD_ENABLED !== 'true') return
     const { cloudApi } = await import('./cloud/api')
     setCollections(await cloudApi.collections())
   }, [])
 
   const handleCreateCollection = useCallback(
     async (name: string, color: string): Promise<ApiCollection | null> => {
-      if (import.meta.env.VITE_CLOUD_ENABLED !== 'true') return null
       const { cloudApi } = await import('./cloud/api')
       const created = await cloudApi.createCollection(name, color)
       await refreshCollections()
@@ -1610,7 +1584,6 @@ export default function App() {
 
   const handleUpdateCollection = useCallback(
     async (id: number, patch: CollectionPatch) => {
-      if (import.meta.env.VITE_CLOUD_ENABLED !== 'true') return
       const { cloudApi } = await import('./cloud/api')
       await cloudApi.updateCollection(id, patch)
       await refreshCollections()
@@ -1624,7 +1597,6 @@ export default function App() {
    */
   const handleMoveCollection = useCallback(
     async (id: number, dir: -1 | 1) => {
-      if (import.meta.env.VITE_CLOUD_ENABLED !== 'true') return
       const patches = planCollectionMove(collectionsRef.current, id, dir)
       if (patches.length === 0) return
       const { cloudApi } = await import('./cloud/api')
@@ -1638,7 +1610,6 @@ export default function App() {
 
   const handleDeleteCollection = useCallback(
     async (id: number) => {
-      if (import.meta.env.VITE_CLOUD_ENABLED !== 'true') return
       const { cloudApi } = await import('./cloud/api')
       await cloudApi.deleteCollection(id)
       await refreshCollections()
@@ -1660,11 +1631,10 @@ export default function App() {
       setServerTrash(null)
       setTrashError(null)
     },
-    [bindStore],
+    [bindStore, setSyncStatus],
   )
 
   const handleLogout = useCallback(async () => {
-    if (import.meta.env.VITE_CLOUD_ENABLED !== 'true') return
     const { localStoreAfterLogout } = await import('./cloud/session')
     const session = sessionRef.current
     sessionRef.current = null
@@ -1678,7 +1648,8 @@ export default function App() {
     setTrashError(null)
     bindStore(localStoreAfterLogout())
     if (session) await session.destroy()
-  }, [bindStore])
+    onLoggedOut?.()
+  }, [bindStore, onLoggedOut, setSyncStatus])
 
   const handleRetrySync = useCallback(() => {
     sessionRef.current?.engine.retryNow()
@@ -1922,27 +1893,24 @@ export default function App() {
   const trashRetentionDays = serverTrash?.retentionDays ?? TRASH_RETENTION_DAYS
 
   // 导航上的账号入口：全库同步情况收进它的菜单，不和「当前这一条」的保存状态混在一起
-  const accountNav = useMemo<AccountNavState | null>(
-    () =>
-      cloudBuild
-        ? {
-            loggedIn,
-            email: cloudUser?.email ?? null,
-            syncing: syncStatus.state === 'syncing',
-            syncSummary: loggedIn
-              ? syncStatus.state === 'paused'
-                ? '同步暂停，等待重试'
-                : syncStatus.state === 'syncing'
-                  ? '正在同步…'
-                  : syncStatus.lastSyncAt
-                    ? `上次同步 ${formatRelativeTime(syncStatus.lastSyncAt)}`
-                    : '还没同步过'
-              : '未登录，内容只留在这台设备',
-            onOpenAccount: () => setAccountOpen(true),
-            onRetrySync: handleRetrySync,
-          }
-        : null,
-    [cloudBuild, loggedIn, cloudUser, syncStatus, handleRetrySync],
+  const accountNav = useMemo<AccountNavState>(
+    () => ({
+      loggedIn,
+      email: cloudUser?.email ?? null,
+      syncing: syncStatus.state === 'syncing',
+      syncSummary: loggedIn
+        ? syncStatus.state === 'paused'
+          ? '同步暂停，等待重试'
+          : syncStatus.state === 'syncing'
+            ? '正在同步…'
+            : syncStatus.lastSyncAt
+              ? `上次同步 ${formatRelativeTime(syncStatus.lastSyncAt)}`
+              : '还没同步过'
+        : '登录后片段保存在你的服务器',
+      onOpenAccount: () => setAccountOpen(true),
+      onRetrySync: handleRetrySync,
+    }),
+    [loggedIn, cloudUser, syncStatus, handleRetrySync],
   )
 
   // —— 上下文栏里的身份与状态（编辑身份只在这里出现一次）——
@@ -2025,8 +1993,7 @@ export default function App() {
   const hasFillFields = fillFields.length > 0
   /** Prompt 的主任务是「填充并复制」；命令的主按钮仍是「复制全部」 */
   const promptFillPrimary = isPrompt && hasFillFields
-  // 导航上常驻的隐私说明：匿名版 / 未登录都说清楚「内容只在这台设备」
-  const navPrivacyLabel = cloudBuild && !loggedIn ? '未登录 · 仅本机' : PRIVACY_LOCAL
+  const navPrivacyLabel = loggedIn ? '已登录 · 片段同步到你的服务器' : '登录后片段保存在服务器'
 
   const editorPanel = (framed: boolean) =>
     activePanel === 'props' ? (
@@ -2652,7 +2619,7 @@ export default function App() {
         open={helpOpen}
         onClose={() => setHelpOpen(false)}
         editorMode={editorMode}
-        cloudMode={import.meta.env.VITE_CLOUD_ENABLED === 'true'}
+        cloudMode
         loggedIn={loggedIn}
         retentionDays={trashRetentionDays}
         touch={!isDesktop}
@@ -2769,20 +2736,20 @@ export default function App() {
         />
       )}
 
-      {AccountDialog && accountOpen && (
-        <Suspense fallback={null}>
-          <AccountDialog
-            open
-            onClose={() => setAccountOpen(false)}
-            session={cloudSession}
-            syncStatus={syncStatus}
-            onStatus={setSyncStatus}
-            onSessionReady={handleSessionReady}
-            onLogout={handleLogout}
-            onRetrySync={handleRetrySync}
-          />
-        </Suspense>
+      {accountOpen && (
+        <AccountDialog
+          open
+          onClose={() => setAccountOpen(false)}
+          session={cloudSession}
+          syncStatus={syncStatus}
+          onStatus={setSyncStatus}
+          onSessionReady={handleSessionReady}
+          onLogout={handleLogout}
+          onRetrySync={handleRetrySync}
+        />
       )}
     </div>
   )
 }
+
+export default Workspace

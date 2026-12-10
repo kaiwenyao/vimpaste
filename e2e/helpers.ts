@@ -38,19 +38,24 @@ export const SAVED_BTN = /当前内容已保存到片段库/
 export const SAVE_TOAST = /^已保存(到本机|对「.+」的修改)$/
 
 export async function getDoc(page: Page): Promise<string> {
+  await page.waitForFunction(() => window.__vimpaste !== undefined)
   return page.evaluate(() => window.__vimpaste?.getDoc() ?? '')
 }
 
 export async function setDoc(page: Page, text: string): Promise<void> {
+  // CloudGate 先异步恢复会话；等工作区编辑器接管后再写，避免可选链静默丢输入。
+  await page.waitForFunction(() => window.__vimpaste !== undefined)
   await page.evaluate((t) => window.__vimpaste?.setDoc(t), text)
 }
 
 /** 确定性地把光标放到指定偏移（Normal 模式） */
 export async function setSel(page: Page, pos: number): Promise<void> {
+  await page.waitForFunction(() => window.__vimpaste !== undefined)
   await page.evaluate((p) => window.__vimpaste?.setSel(p), pos)
 }
 
 export async function getSelection(page: Page) {
+  await page.waitForFunction(() => window.__vimpaste !== undefined)
   return page.evaluate(() => window.__vimpaste?.getSelection() ?? null)
 }
 
@@ -125,7 +130,13 @@ export async function finishSave(page: Page): Promise<void> {
   if (await risk.isVisible()) await risk.getByRole('button', { name: '仍然保存' }).click()
   const popover = page.locator('.save-name-popover')
   if (await popover.isVisible()) {
-    await popover.getByRole('textbox', { name: '片段标题' }).press('Enter')
+    const localOnly = popover.getByRole('radio', { name: /^仅本机/ })
+    if (await localOnly.isVisible()) {
+      await localOnly.check()
+      await popover.getByRole('button', { name: '仅保存在本机' }).click()
+    } else {
+      await popover.getByRole('textbox', { name: '片段标题' }).press('Enter')
+    }
     await expect(popover).toHaveCount(0)
   }
 }
@@ -320,7 +331,8 @@ export async function openTrash(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
 }
 
-export const HISTORY_KEY = 'vimpaste.history.v1'
+// Phase 2 普通用例仍在工作区的本机缓存里验证编辑器行为；生产入口始终已登录。
+export const HISTORY_KEY = 'vimpaste.snippets.v2.7'
 
 export function readHistory(page: Page): Promise<Record<string, unknown>[]> {
   return page.evaluate(

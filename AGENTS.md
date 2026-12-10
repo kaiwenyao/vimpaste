@@ -17,8 +17,7 @@ npm run lint
 npm run typecheck
 npm test -- --run
 npm run build
-npm run build:cloud
-npm run test:e2e          # 会先构建本地版与云端版
+npm run test:e2e          # 会先构建唯一的云端登录版产物
 cd server && npm run lint && npm run typecheck
 ```
 

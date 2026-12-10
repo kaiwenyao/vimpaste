@@ -30,8 +30,8 @@ self.addEventListener('install', () => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      // 同一 origin 可能还住着别的项目（GitHub Pages 的 kaiwenyao.github.io
-      // 是用户站点根），只清本应用 scope 下由 Workbox 生成的缓存，别碰别人的。
+      // 同一 origin 可能还住着其它项目：只清本应用 scope 下由 Workbox 生成的缓存，
+      // 不碰其它应用的缓存。
       // Workbox 的缓存名是 workbox-precache-v2-<registration.scope>。
       const scope = self.registration.scope
       await self.registration.unregister()

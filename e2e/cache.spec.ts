@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures'
 import { getDoc } from './helpers'
 
 /**
@@ -49,7 +49,7 @@ test.describe('不做离线缓存：每次加载都取最新版本', () => {
 
   test('退役脚本与 manifest 可访问且内容正确', async ({ page, request }) => {
     await page.goto('/')
-    // 用页面自己的 URL 拼绝对路径（base 在 Pages 子路径 /vimpaste/ 与 Docker 根路径 / 下都成立）
+    // 用页面自己的 URL 拼绝对路径（统一根路径构建）
     const base = page.url()
 
     const sw = await request.get(new URL('sw.js', base).href)

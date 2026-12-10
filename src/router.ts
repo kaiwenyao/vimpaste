@@ -1,6 +1,6 @@
 /**
  * 极简 hash 路由：#/（编辑器）、#/saved（片段库）、#/saved/:id（条目详情）、#/trash（回收站）。
- * 用 hash 而不是 History API：GitHub Pages 子路径部署无需服务端重写，
+ * 用 hash 而不是 History API：静态服务器无需为子路由配置重写，
  * 浏览器的前进/后退键天然可用。编辑器内容不写入路由，只表达视图位置。
  */
 import { useEffect, useState } from 'react'

@@ -34,7 +34,7 @@ services:
         condition: service_healthy
 
   web:
-    # 前端静态托管 + /api/ 同源反代（nginx.conf）；镜像默认 VITE_CLOUD_ENABLED=true
+    # 前端静态托管 + /api/ 同源反代（nginx.conf）
     build:
       context: .
       dockerfile: Dockerfile

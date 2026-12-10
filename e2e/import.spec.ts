@@ -4,7 +4,7 @@
  * 导入前先给出「新增几条 / 跳过几条重复」的预览，原始文件只在本地解析。
  */
 import { readFile } from 'node:fs/promises'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures'
 import {
   HISTORY_KEY,
   K3S,

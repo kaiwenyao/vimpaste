@@ -1,8 +1,9 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './fixtures'
 import {
   closePanel,
   copyRawTemplate,
   getDoc,
+  HISTORY_KEY,
   isNarrow,
   openDetail,
   openEditorView,
@@ -138,7 +139,7 @@ test.describe('Prompt 类型片段', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(FILLED)
     // 原文不动；没点保存就不入库
     expect(await getDoc(page)).toBe(PROMPT)
-    expect(await page.evaluate(() => localStorage.getItem('vimpaste.history.v1'))).toBeNull()
+    expect(await page.evaluate((key) => localStorage.getItem(key), HISTORY_KEY)).toBeNull()
   })
 
   test('变量记忆：默认不记；开启后只在复制成功时记住，关掉即清除', async ({ page }) => {

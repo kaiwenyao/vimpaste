@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 
 /** 桌面布局从 1024 px 起（docs/ui-ux-redesign.md「桌面布局」） */
 export const DESKTOP_QUERY = '(min-width: 1024px)'
@@ -34,7 +34,7 @@ export function useIsDesktop(): boolean {
  * 桌面上可视高度与窗口高度相同，这两个值不会产生任何影响。
  */
 export function useViewportHeight(): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     const vv = window.visualViewport
     if (!vv) return
     const apply = () => {
