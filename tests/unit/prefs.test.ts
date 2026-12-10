@@ -60,7 +60,6 @@ describe('prefs（非敏感偏好）', () => {
     expect(loadPrefs()).toEqual(DEFAULT_PREFS)
     expect(DEFAULT_PREFS.editorMode).toBe('vim')
     expect(DEFAULT_PREFS.fontSize).toBe(14)
-    expect(DEFAULT_PREFS.rememberVarValues).toBe(false)
     // null = 从没选过：桌面横向滚动、窄屏折行（见 effectiveLineWrap）
     expect(DEFAULT_PREFS.lineWrap).toBeNull()
     expect(DEFAULT_PREFS.unfilledStrategy).toBe('keep')
@@ -129,7 +128,6 @@ describe('prefs（非敏感偏好）', () => {
       fontSize: 18,
       hintDismissed: true,
       theme: 'light',
-      rememberVarValues: true,
       lineWrap: true,
       unfilledStrategy: 'blank',
       librarySort: 'used',
@@ -139,7 +137,6 @@ describe('prefs（非敏感偏好）', () => {
       fontSize: 18,
       hintDismissed: true,
       theme: 'light',
-      rememberVarValues: true,
       lineWrap: true,
       unfilledStrategy: 'blank',
       librarySort: 'used',
@@ -164,7 +161,6 @@ describe('prefs（非敏感偏好）', () => {
         vimEnabled: false,
         historyEnabled: false,
         historyPanelOpen: false,
-        rememberVarValues: 'yes',
         lineWrap: 'yes',
         unfilledStrategy: 'nope',
       }),
@@ -175,7 +171,6 @@ describe('prefs（非敏感偏好）', () => {
       fontSize: 20,
       hintDismissed: false,
       theme: 'system',
-      rememberVarValues: false,
       lineWrap: null,
       unfilledStrategy: 'keep',
       librarySort: 'updated',
@@ -207,7 +202,6 @@ describe('prefs（非敏感偏好）', () => {
       fontSize: 14,
       hintDismissed: false,
       theme: 'system',
-      rememberVarValues: false,
       lineWrap: null,
       unfilledStrategy: 'keep',
       librarySort: 'updated',
@@ -220,7 +214,6 @@ describe('prefs（非敏感偏好）', () => {
       fontSize: 14,
       hintDismissed: false,
       theme: 'contrast',
-      rememberVarValues: false,
       lineWrap: false,
       unfilledStrategy: 'keep',
       librarySort: 'updated',
@@ -232,7 +225,6 @@ describe('prefs（非敏感偏好）', () => {
         fontSize: 14,
         hintDismissed: false,
         theme: 'contrast',
-        rememberVarValues: false,
         lineWrap: false,
         unfilledStrategy: 'keep',
         librarySort: 'updated',

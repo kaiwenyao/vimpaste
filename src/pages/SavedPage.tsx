@@ -27,7 +27,6 @@ import {
   IconChevronLeft,
   IconClose,
   IconCopy,
-  IconLock,
   IconPin,
   IconSearch,
   IconTrash,
@@ -237,12 +236,6 @@ function LibraryRow({
               <span className="tag collection-tag" title={`收藏夹：${collection.name}`}>
                 <ColorDot color={collection.color} size={8} />
                 <span className="truncate">{collection.name}</span>
-              </span>
-            )}
-            {entry.localOnly === true && (
-              <span className="tag local-only" aria-label="仅本机，不同步">
-                <IconLock size={10} />
-                仅本机
               </span>
             )}
             {editing && <span className="tag accent">编辑中</span>}
@@ -826,11 +819,7 @@ export function SavedPage({
                 ))}
               </div>
             </div>
-            <p className="library-note">
-              {cloudMode
-                ? '已登录 · 同步到你的服务器 · 敏感内容可设为「仅本机」'
-                : '仅保存在这台设备 · 不上传'}
-            </p>
+            <p className="library-note">片段保存在你的服务器</p>
           </header>
 
           <section

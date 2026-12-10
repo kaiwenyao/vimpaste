@@ -672,7 +672,7 @@ h1.detail-title:focus {
   }
 }
 
-/* 属性与同步详情：默认折叠。打开后限高滚动，不把正文挤出预览区 */
+/* 属性：默认折叠。打开后限高滚动，不把正文挤出预览区 */
 .detail-props {
   flex: none;
   margin: var(--space-3) var(--space-6) var(--space-4);

@@ -7,7 +7,6 @@
  */
 import { expect, test } from './fixtures'
 import {
-  HISTORY_KEY,
   K3S,
   K3S_ROW,
   K3S_TITLE,
@@ -55,7 +54,7 @@ test.describe('编辑已保存命令：填入 token 后保存会出现提醒', (
 
     const dialog = page.getByRole('dialog', { name: '保存前确认' })
     await expect(dialog).toBeVisible()
-    await expect(dialog).toContainText('保存会把这些值写进片段库')
+    await expect(dialog).toContainText('保存会把这些值上传到你的服务器')
     await expect(dialog).toContainText('原占位符的位置被填进了值')
     await expect(dialog).toContainText('疑似密钥')
     // 危险动作不抢焦点
@@ -115,7 +114,7 @@ test.describe('编辑已保存命令：填入 token 后保存会出现提醒', (
     // 过了确认才到命名框
     await expect(page.locator('.save-name-popover')).toBeVisible()
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('status')).toHaveText('已保存在本机 · 待同步')
+    await expect(page.getByRole('status')).toHaveText('已保存')
   })
 })
 
@@ -142,14 +141,14 @@ test.describe('首次保存的命名流程', () => {
     // 取消：不保存，继续编辑
     await popover.getByRole('button', { name: '取消' }).click()
     await expect(popover).toHaveCount(0)
-    expect(await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)).toBeNull()
+    expect(await readHistory(page)).toHaveLength(0)
 
     // 再存一次：改成自定义标题后回车
     await saveButton(page).click()
     await input.fill('重装 k3s')
     await page.keyboard.press('Enter')
 
-    await expect(page.getByRole('status')).toHaveText('已保存在本机 · 待同步')
+    await expect(page.getByRole('status')).toHaveText('已保存')
     const history = await readHistory(page)
     expect(history).toHaveLength(1)
     expect(history[0].title).toBe('重装 k3s')
@@ -162,7 +161,7 @@ test.describe('首次保存的命名流程', () => {
     await saveButton(page).click()
     await page.keyboard.press('Escape')
 
-    await expect(page.getByRole('status')).toHaveText('已保存在本机 · 待同步')
+    await expect(page.getByRole('status')).toHaveText('已保存')
     const history = await readHistory(page)
     expect(history[0].title).toBe(K3S_TITLE)
     expect(history[0].titleAuto).toBe(true)

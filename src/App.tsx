@@ -3,6 +3,10 @@ import { CodeMirrorEditor } from './components/CodeMirrorEditor'
 import { AppNav } from './components/AppNav'
 import type { AccountNavState } from './components/AppNav'
 import { ConfirmDialog } from './components/ConfirmDialog'
+import { ReauthDialog } from './components/ReauthDialog'
+import { LegacyMigrationDialog } from './cloud/ui/LegacyMigrationDialog'
+import { readLegacySnippets, type LegacySnippet } from './cloud/legacyMigration'
+import { ConflictDialog } from './components/ConflictDialog'
 import { Dialog } from './components/Dialog'
 import { EmptyState } from './components/EmptyState'
 import { PropertiesPanel, VariablesPanel } from './components/EditorPanels'
@@ -41,14 +45,16 @@ import { isEditorMode, normalizeFontSize } from './editor/editorMode'
 import type { EditorMode } from './editor/editorMode'
 import { jumpToPlaceholder } from './editor/navigation'
 import { AccountDialog } from './cloud/ui/AccountDialog'
+import { startCloudSession } from './cloud/session'
 import type { CloudSession } from './cloud/session'
-import type { SyncStatus } from './cloud/sync'
+import { CloudApiError } from './cloud/api'
+import { apiToSnippet } from './cloud/library'
+import type { SnippetDraft, SnippetPatch } from './cloud/library'
 import { cloudApi } from './cloud/api'
-import type { ApiCollection, ApiSnippet, CollectionPatch } from './cloud/api'
+import type { ApiCollection, ApiSnippet, CloudUser, CollectionPatch } from './cloud/api'
 import { countByCollection, planCollectionMove } from './utils/collections'
-import type { Snippet, SnippetKind, SnippetSyncState } from './storage/snippets'
+import type { Snippet, SnippetKind } from './storage/snippets'
 import {
-  LOCAL_SNIPPET_STORAGE,
   MAX_TAG_CHARS,
   MAX_TAGS_PER_SNIPPET,
   SNIPPET_MAX_CHARS,
@@ -56,25 +62,17 @@ import {
   SNIPPET_TITLE_MAX_CHARS,
   TRASH_RETENTION_DAYS,
   isAutoTitle,
-  trashedSnippets,
 } from './storage/snippets'
-import { LocalSnippetStore } from './storage/SnippetStore'
-import type {
-  EvictionPreview,
-  SnippetStore,
-  UpsertFailure,
-  UpsertResult,
-} from './storage/SnippetStore'
 import { loadPrefs, savePrefs, effectiveLineWrap } from './storage/prefs'
 import type { LibrarySort } from './storage/prefs'
-import { createHistoryId } from './storage/history'
+import { createHistoryId } from './utils/id'
 import { suggestTitle } from './utils/suggestTitle'
 import { SAVED_PATH, TRASH_PATH, navigate, useHashRoute } from './router'
 import { SavedPage } from './pages/SavedPage'
 import type { SnippetKindFilter } from './pages/SavedPage'
 import { SnippetDetailPage } from './pages/SnippetDetailPage'
 import { TrashPage } from './pages/TrashPage'
-import { mergeTrashEntries } from './utils/trash'
+import { trashEntryFromServer } from './utils/trash'
 import {
   applyThemeColor,
   isThemePreference,
@@ -87,13 +85,6 @@ import { parseImportJson, planImport } from './utils/importSnippets'
 import { hasOpenDialog, hasOpenMenu, isTextEntry } from './utils/focus'
 import { isQuickAccessKey } from './utils/quickAccessKey'
 import { countWords, estimateTokens } from './utils/textStats'
-import {
-  clearVarValues,
-  hasRememberedVarValues,
-  lastVarValues,
-  rememberVarValues,
-} from './utils/varfill'
-import { formatRelativeTime } from './utils/time'
 import { useIsDesktop, useViewportHeight } from './hooks/useMediaQuery'
 
 const DETECT_DEBOUNCE_MS = 400
@@ -106,16 +97,14 @@ const COPY_FEEDBACK_MS = 3000
 const BASE_TITLE = 'VimPaste — 支持 Vim 的临时代码编辑器'
 /** 未保存标记：浏览器标签页上提示「这里还有没入库的内容」 */
 const DIRTY_MARK = '●'
-/** 匿名版 / 未登录时右下角的隐私说明 */
-const PRIVACY_LOCAL = '仅本机 · 不上传'
 const KIND_LABEL: Record<SnippetKind, string> = { command: '命令', prompt: 'Prompt' }
 /** Prompt 的语言只有这两种（其余语言对 Prompt 没有意义），在「属性」面板里选 */
 const PROMPT_LANGUAGE_IDS: LangId[] = ['plaintext', 'markdown']
 
 type EditorPanel = 'props' | 'vars'
 
-/** 编辑器当前这份内容的保存状态（只看这一条，不混入全库同步） */
-type EditorSaveState = 'empty' | 'unsaved' | 'saved' | 'too-long'
+/** 编辑器当前这份内容的保存状态 */
+type EditorSaveState = 'empty' | 'unsaved' | 'saved' | 'too-long' | 'saving'
 
 /** 新片段入库前的一次确认：命名框里同时选去向、说明会清退哪一条 */
 interface SaveRequest {
@@ -172,15 +161,12 @@ function sanitizeTags(raw: string[]): string[] {
   ].slice(0, MAX_TAGS_PER_SNIPPET)
 }
 
-/**
- * 已保存片段的去向说明。登录版里当前条目只可能是这四种之一：
- * 仅本机 / 待同步 / 已同步 / 同步失败（同步引擎停摆时还挂着待同步，就是失败了）。
- */
-function entrySyncLabel(entry: Snippet, syncPaused: boolean): string {
-  if (entry.localOnly) return '仅本机'
-  if (entry.syncState === 'synced') return '已同步'
-  if (entry.syncState === 'pending') return syncPaused ? '同步失败' : '待同步'
-  return '仅本机'
+interface ConflictState {
+  id: string
+  server: Snippet
+  draft: SnippetDraft
+  patch: SnippetPatch
+  after: (() => void) | null
 }
 
 /** 把一段文本当作文件下载到本地（保存失败时的兜底出路，不经过网络） */
@@ -197,22 +183,12 @@ function downloadText(text: string, filename: string): void {
 }
 
 export interface WorkspaceProps {
-  /** 生产入口在登录/会话恢复完成后传入；直接渲染工作区的组件测试可省略。 */
-  initialSession?: CloudSession
-  /** CloudGate 持有 SyncEngine 的状态回调，工作区受控展示同一份状态。 */
-  syncStatus?: SyncStatus
-  onSyncStatus?: (status: SyncStatus) => void
+  initialSession: CloudSession
   onLoggedOut?: () => void
   initialCollections?: ApiCollection[]
 }
 
-export function Workspace({
-  initialSession,
-  syncStatus: controlledSyncStatus,
-  onSyncStatus,
-  onLoggedOut,
-  initialCollections,
-}: WorkspaceProps) {
+export function Workspace({ initialSession, onLoggedOut, initialCollections }: WorkspaceProps) {
   const editorRef = useRef<EditorApi | null>(null)
   const [content, setContent] = useState('')
   const [langId, setLangId] = useState<LangId>('plaintext')
@@ -223,7 +199,6 @@ export function Workspace({
   const [fontSize, setFontSize] = useState<number>(() => loadPrefs().fontSize)
   const [hintDismissed, setHintDismissed] = useState(() => loadPrefs().hintDismissed)
   const [theme, setTheme] = useState<ThemePreference>(() => loadPrefs().theme)
-  const [rememberVars, setRememberVars] = useState<boolean>(() => loadPrefs().rememberVarValues)
   /** 「填充并复制」时未填变量的处理方式（非敏感偏好；不记任何填写的值） */
   const [unfilledStrategy, setUnfilledStrategy] = useState<UnfilledStrategy>(
     () => loadPrefs().unfilledStrategy,
@@ -234,11 +209,18 @@ export function Workspace({
    */
   const [lineWrapPref, setLineWrapPref] = useState<boolean | null>(() => loadPrefs().lineWrap)
   const [librarySort, setLibrarySort] = useState<LibrarySort>(() => loadPrefs().librarySort)
-  const [hasVarMemory, setHasVarMemory] = useState<boolean>(() => hasRememberedVarValues())
-  const [store, setStore] = useState<SnippetStore>(
-    () => initialSession?.store ?? new LocalSnippetStore(LOCAL_SNIPPET_STORAGE),
+  const [cloudSession, setCloudSession] = useState(initialSession)
+  const cloudLibrary = cloudSession.library
+  const cloudUser = cloudSession.user
+  const [legacyItems, setLegacyItems] = useState<LegacySnippet[]>(() =>
+    readLegacySnippets(cloudUser.id),
   )
-  const [library, setLibrary] = useState<Snippet[]>(() => alive(store.current()))
+  const [legacyUser, setLegacyUser] = useState(cloudUser.id)
+  if (legacyUser !== cloudUser.id) {
+    setLegacyUser(cloudUser.id)
+    setLegacyItems(readLegacySnippets(cloudUser.id))
+  }
+  const [library, setLibrary] = useState<Snippet[]>(() => alive(cloudLibrary.current()))
   /**
    * 当前正在编辑的片段 id；null = 编辑器里是「新片段」。
    * 不变量：只有显式动作会改它（清空编辑器 / 新建命令或 Prompt / 从片段库打开另一条 /
@@ -270,39 +252,22 @@ export function Workspace({
   /** 按需打开的面板：属性 / 填充变量 */
   const [panel, setPanel] = useState<EditorPanel | null>(null)
   const [saveRequest, setSaveRequest] = useState<SaveRequest | null>(null)
-  /** 保存去向对话框里选中的去向（登录版首次保存） */
-  const [saveLocalOnly, setSaveLocalOnly] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [online, setOnline] = useState(() => navigator.onLine !== false)
+  const [conflict, setConflict] = useState<ConflictState | null>(null)
+  const [reauthOpen, setReauthOpen] = useState(false)
   /** 保存前的疑似凭据确认（命中才弹） */
   const [riskRequest, setRiskRequest] = useState<RiskRequest | null>(null)
   const [clearConfirm, setClearConfirm] = useState(false)
-  // 会话由 CloudGate 恢复；工作区只负责展示与操作已确定的片段库。
-  const [cloudUser, setCloudUser] = useState<{ email: string } | null>(initialSession?.user ?? null)
-  const [cloudSession, setCloudSession] = useState<CloudSession | null>(initialSession ?? null)
-  const [managedSyncStatus, setManagedSyncStatus] = useState<SyncStatus>(
-    () => initialSession?.engine.currentStatus() ?? { state: 'idle', lastSyncAt: null },
-  )
-  const syncStatus = controlledSyncStatus ?? managedSyncStatus
-  const setSyncStatus = onSyncStatus ?? setManagedSyncStatus
   const [accountOpen, setAccountOpen] = useState(false)
   const [collections, setCollections] = useState<ApiCollection[]>(initialCollections ?? [])
   const [activeCollectionId, setActiveCollectionId] = useState<number | null>(null)
-  /** 本地墓碑（未登录时的回收站内容；登录后是「还没送达服务端」的那些） */
-  const [trashedLocal, setTrashedLocal] = useState<Snippet[]>(() =>
-    trashedSnippets(store.current()),
-  )
   /** 登录模式下服务端回收站（权威列表 + 服务端保留天数） */
   const [serverTrash, setServerTrash] = useState<{
     items: ApiSnippet[]
     retentionDays: number
   } | null>(null)
   const [trashError, setTrashError] = useState<string | null>(null)
-  /**
-   * 仍存活且标为「仅本机」的条目 id：服务端上它们只剩墓碑（其它设备的删除信号），
-   * 但本机没删它们，因此不进回收站。
-   */
-  const [localOnlyAliveIds, setLocalOnlyAliveIds] = useState<ReadonlySet<string>>(
-    () => new Set<string>(),
-  )
   const [varValues, setVarValues] = useState<Record<string, string>>({})
   /** 「从 JSON 导入」的预览状态：解析失败给原因，成功给「新增几条 / 跳过几条」 */
   const [importState, setImportState] = useState<ImportDialogState | null>(null)
@@ -321,6 +286,11 @@ export function Workspace({
   const saveAnchorRef = useRef<HTMLSpanElement | null>(null)
   const firstVarFieldRef = useRef<HTMLInputElement | null>(null)
   const stayRef = useRef<HTMLButtonElement | null>(null)
+  const reauthResolver = useRef<{
+    resolve: (user: CloudUser) => void
+    reject: (error: Error) => void
+  } | null>(null)
+  const reauthPromise = useRef<Promise<CloudUser> | null>(null)
 
   // 保存/守卫需要读取最新值，用 ref 镜像状态（回调里避免闭包过期）
   const libraryRef = useRef(library)
@@ -332,10 +302,8 @@ export function Workspace({
   const newNoteRef = useRef('')
   const newTagsRef = useRef('')
   const newCollectionRef = useRef<number | null | 'auto'>('auto')
-  const storeRef = useRef(store)
-  const sessionRef = useRef<CloudSession | null>(initialSession ?? null)
+  const draftIdRef = useRef<string | null>(null)
   const collectionsRef = useRef<ApiCollection[]>([])
-  const rememberVarsRef = useRef(rememberVars)
   const unfilledStrategyRef = useRef(unfilledStrategy)
   const varValuesRef = useRef(varValues)
   /** 从片段库跳回编辑器时是否自动聚焦（仅导航触发，刷新不聚焦） */
@@ -357,14 +325,8 @@ export function Workspace({
     editorKindRef.current = editorKind
   }, [editorKind])
   useEffect(() => {
-    sessionRef.current = cloudSession
-  }, [cloudSession])
-  useEffect(() => {
     collectionsRef.current = collections
   }, [collections])
-  useEffect(() => {
-    rememberVarsRef.current = rememberVars
-  }, [rememberVars])
   useEffect(() => {
     unfilledStrategyRef.current = unfilledStrategy
   }, [unfilledStrategy])
@@ -378,28 +340,20 @@ export function Workspace({
   const applySnippets = useCallback((list: Snippet[]) => {
     libraryRef.current = alive(list)
     setLibrary(libraryRef.current)
-    setTrashedLocal(trashedSnippets(list))
-    setLocalOnlyAliveIds(
-      new Set(list.filter((s) => s.localOnly === true && s.deletedAt == null).map((s) => s.id)),
-    )
   }, [])
 
-  // 打开应用 / 换绑 store 时进行本机的惰性清理，并订阅当前片段库的快照。
   useEffect(() => {
-    store.purgeExpired()
-    applySnippets(store.current())
-    return store.subscribe((list) => {
-      if (storeRef.current === store) applySnippets(list)
-    })
-  }, [store, applySnippets])
+    applySnippets(cloudLibrary.current())
+    return cloudLibrary.subscribe(applySnippets)
+  }, [cloudLibrary, applySnippets])
 
   /** 活动条目（编辑器里打开的那条） */
   const activeEntry = library.find((e) => e.id === activeEntryId) ?? null
   const isPrompt = editorKind === 'prompt'
-  const loggedIn = cloudUser !== null
 
   // —— 新片段的草稿元信息 ——（refs 供保存时读取，避免闭包过期）
   const resetNewMeta = useCallback(() => {
+    draftIdRef.current = null
     newTitleRef.current = ''
     newNoteRef.current = ''
     newTagsRef.current = ''
@@ -426,39 +380,19 @@ export function Workspace({
     setNewCollectionId(collectionId)
   }, [])
 
-  /** 片段身份属于原片段库。换库时保留编辑中的正文和属性，后续保存按新草稿处理。 */
-  const bindStore = useCallback(
-    (nextStore: SnippetStore) => {
-      if (activeEntryIdRef.current !== null) {
-        const previous = libraryRef.current.find((entry) => entry.id === activeEntryIdRef.current)
-        activeEntryIdRef.current = null
-        setActiveEntryId(null)
-        if (previous) {
-          handleNewTitleChange(previous.title)
-          handleNewNoteChange(previous.note ?? '')
-          handleNewTagsChange((previous.tags ?? []).join(', '))
-        }
-      }
-      newCollectionRef.current = 'auto'
-      setNewCollectionId('auto')
-      storeRef.current = nextStore
-      applySnippets(nextStore.current())
-      setStore(nextStore)
-    },
-    [applySnippets, handleNewTitleChange, handleNewNoteChange, handleNewTagsChange],
-  )
-
   // —— 手动保存模型 ——
   // 内容只有点「保存」（或 Ctrl/Cmd+S）才进片段库
   const overLimit = content.length > SNIPPET_MAX_CHARS
   const savedMatch = activeEntry !== null && activeEntry.content === content
-  const saveState: EditorSaveState = overLimit
-    ? 'too-long'
-    : content.trim() === ''
-      ? 'empty'
-      : savedMatch
-        ? 'saved'
-        : 'unsaved'
+  const saveState: EditorSaveState = saving
+    ? 'saving'
+    : overLimit
+      ? 'too-long'
+      : content.trim() === ''
+        ? 'empty'
+        : savedMatch
+          ? 'saved'
+          : 'unsaved'
   /** 有未保存的修改（空编辑器不算：已保存的片段不受影响，离开也不会丢东西） */
   const dirty = content.trim() !== '' && !savedMatch
   const computeDirty = useCallback((): boolean => {
@@ -468,7 +402,7 @@ export function Workspace({
     return !active || active.content !== text
   }, [])
   /** 有内容可保存（超过上限时也可点：点了会得到带出路的失败说明） */
-  const canSave = saveState === 'unsaved' || saveState === 'too-long'
+  const canSave = online && (saveState === 'unsaved' || saveState === 'too-long')
   /**
    * 「只是填了值」：编辑已保存片段时，改动只发生在原占位符的位置。
    * 这时正文多半是一次性可用的命令——提示可以复制后放弃修改，保存降为次要动作。
@@ -477,9 +411,6 @@ export function Workspace({
     activeEntry !== null &&
     saveState === 'unsaved' &&
     isOneOffFill(activeEntry.content, content, editorKind)
-  /** 同步引擎停摆（断网 / 服务端不可达）时还挂着待同步，对用户来说就是「同步失败」 */
-  const syncPaused = syncStatus.state === 'paused'
-  const entrySync = activeEntry && loggedIn ? entrySyncLabel(activeEntry, syncPaused) : null
 
   // —— 视图路由（#/ 编辑器 · #/saved 片段库 · #/saved/:id 详情 · #/trash 回收站）——
   const route = useHashRoute()
@@ -502,6 +433,84 @@ export function Workspace({
     window.clearTimeout(toastTimer.current)
     setNotice(null)
   }, [])
+
+  const requestReauth = useCallback((): Promise<CloudUser> => {
+    if (!reauthPromise.current) {
+      reauthPromise.current = new Promise<CloudUser>((resolve, reject) => {
+        reauthResolver.current = { resolve, reject }
+      })
+      setReauthOpen(true)
+    }
+    return reauthPromise.current
+  }, [])
+
+  const finishReauth = useCallback((user?: CloudUser, error?: Error) => {
+    const pending = reauthResolver.current
+    reauthResolver.current = null
+    reauthPromise.current = null
+    setReauthOpen(false)
+    if (user) pending?.resolve(user)
+    else pending?.reject(error ?? new Error('重新登录已取消，操作未重试'))
+  }, [])
+
+  const switchAccount = useCallback(
+    async (user: CloudUser) => {
+      const previous = libraryRef.current.find((entry) => entry.id === activeEntryIdRef.current)
+      if (previous) {
+        handleNewTitleChange(previous.title)
+        handleNewNoteChange(previous.note ?? '')
+        handleNewTagsChange((previous.tags ?? []).join(', '))
+      }
+      activeEntryIdRef.current = null
+      setActiveEntryId(null)
+      const nextSession = await startCloudSession(user)
+      setCloudSession(nextSession)
+      setCollections(await cloudApi.collections())
+      setActiveCollectionId(null)
+      setServerTrash(null)
+      setTrashError(null)
+    },
+    [handleNewNoteChange, handleNewTagsChange, handleNewTitleChange],
+  )
+
+  /** 401 时挂起调用方；同账号重试一次，换账号则保留正文为新草稿并放弃原操作。 */
+  const runWithReauth = useCallback(
+    async <T,>(operation: () => Promise<T>): Promise<T> => {
+      try {
+        return await operation()
+      } catch (error) {
+        if (!(error instanceof CloudApiError) || error.status !== 401) throw error
+        const user = await requestReauth()
+        if (user.id !== cloudUser.id) {
+          await switchAccount(user)
+          throw new CloudApiError(
+            401,
+            'ACCOUNT_SWITCHED',
+            '已切换账号；刚才的操作未重试，编辑器内容已保留为新草稿',
+          )
+        }
+        // 第二次请求不再次进入 401 包装；若仍失败会原样抛给调用方。
+        return operation()
+      }
+    },
+    [cloudUser.id, requestReauth, switchAccount],
+  )
+
+  useEffect(() => {
+    let lastLoad = Date.now()
+    const refresh = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastLoad < 60_000) return
+      lastLoad = Date.now()
+      void runWithReauth(() => cloudLibrary.load()).catch((error: unknown) => {
+        showNotice({
+          text: error instanceof Error ? error.message : '片段库刷新失败',
+          kind: 'err',
+        })
+      })
+    }
+    document.addEventListener('visibilitychange', refresh)
+    return () => document.removeEventListener('visibilitychange', refresh)
+  }, [cloudLibrary, runWithReauth, showNotice])
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), [])
   useEffect(() => () => window.clearTimeout(copyTimer.current), [])
@@ -571,7 +580,7 @@ export function Workspace({
     editorRef.current?.setEditorMode(editorMode)
   }, [editorMode])
 
-  // 持久化非敏感偏好（编辑内容只随片段功能保存在片段库存储键中）
+  // 持久化非敏感偏好；片段内容只通过 CloudLibrary 写入服务端。
   useEffect(() => {
     savePrefs({
       ...loadPrefs(),
@@ -579,21 +588,22 @@ export function Workspace({
       fontSize,
       hintDismissed,
       theme,
-      rememberVarValues: rememberVars,
       lineWrap: lineWrapPref,
       unfilledStrategy,
       librarySort,
     })
-  }, [
-    editorMode,
-    fontSize,
-    hintDismissed,
-    theme,
-    rememberVars,
-    lineWrapPref,
-    unfilledStrategy,
-    librarySort,
-  ])
+  }, [editorMode, fontSize, hintDismissed, theme, lineWrapPref, unfilledStrategy, librarySort])
+
+  // 离线只允许编辑与复制；恢复在线后保存立即可用。
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine !== false)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
+  }, [])
 
   // 「跟随系统」：系统明暗一变就实时切换（只在这个偏好下监听）
   const [systemThemeId, setSystemThemeId] = useState<ThemeId>(() => resolveTheme('system'))
@@ -628,7 +638,7 @@ export function Workspace({
 
   // 有未保存修改时离开页面（关闭/刷新/外链）浏览器弹原生确认；无修改时不打扰
   useEffect(() => {
-    if (!dirty) return
+    if (!dirty && !saving) return
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault()
       // 旧浏览器靠 returnValue 字符串判断是否弹窗，新规范只看 preventDefault
@@ -636,7 +646,7 @@ export function Workspace({
     }
     window.addEventListener('beforeunload', onBeforeUnload)
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [dirty])
+  }, [dirty, saving])
 
   // 字体大小：通过 CSS 变量即时生效
   useEffect(() => {
@@ -733,169 +743,174 @@ export function Workspace({
     if (isThemePreference(next)) setTheme(next)
   }, [])
 
-  /** 保存失败：草稿原地不动，给出带出路的说明；reveal 时回到编辑器让用户看见它 */
-  const handleSaveFailure = useCallback((reason: UpsertFailure, reveal: boolean) => {
-    setSaveFailure({ reason, chars: contentRef.current.length })
-    if (!reveal) return
-    pendingFocusRef.current = true
-    navigate('/')
+  const handleSaveFailure = useCallback((error: unknown, reveal: boolean) => {
+    const apiError = error instanceof CloudApiError ? error : null
+    const fatal =
+      apiError?.code === 'QUOTA_EXCEEDED' ||
+      apiError?.code === 'VALIDATION_FAILED' ||
+      apiError?.code === 'PAYLOAD_TOO_LARGE'
+    setSaveFailure({
+      reason: fatal ? 'fatal' : 'retry',
+      chars: contentRef.current.length,
+      message: error instanceof Error ? error.message : '请求未完成，请重试。',
+    })
+    if (reveal) {
+      pendingFocusRef.current = true
+      navigate('/')
+    }
   }, [])
 
-  /**
-   * 把编辑器当前内容写进片段库，返回实际落盘结果。
-   * - 编辑已有片段：更新这一条，保留它的标题 / 备注 / 标签 / 同步去向；
-   * - 新片段：按当前类型、草稿属性与选定去向独立创建一条（正文与别的片段相同也照样新建）。
-   * 失败时内存与磁盘都停在写入之前，这里只负责把结果带回去。
-   */
-  const persistDraft = useCallback(
-    (localOnly: boolean): UpsertResult => {
-      const text = contentRef.current
-      const now = Date.now()
-      const kind = editorKindRef.current
-      const session = sessionRef.current
-      const langForKind: LangId =
-        kind === 'prompt'
-          ? langIdRef.current === 'markdown'
-            ? 'markdown'
-            : 'plaintext'
-          : langIdRef.current
-      const prevId = activeEntryIdRef.current
-      const existing = prevId ? (libraryRef.current.find((e) => e.id === prevId) ?? null) : null
-      const storeNow = storeRef.current
-
-      if (existing) {
-        return storeNow.upsert({
-          ...existing,
-          content: text,
-          langId: langForKind,
-          kind,
-          updatedAt: now,
-          syncState: (existing.localOnly
-            ? 'local'
-            : session
-              ? 'pending'
-              : 'local') as SnippetSyncState,
-        })
+  const buildSaveAttempt = useCallback((): {
+    draft: SnippetDraft
+    patch: SnippetPatch
+    existing: Snippet | null
+  } => {
+    const text = contentRef.current
+    const kind = editorKindRef.current
+    const langForKind: LangId =
+      kind === 'prompt'
+        ? langIdRef.current === 'markdown'
+          ? 'markdown'
+          : 'plaintext'
+        : langIdRef.current
+    const previousId = activeEntryIdRef.current
+    const existing = previousId
+      ? (libraryRef.current.find((entry) => entry.id === previousId) ?? null)
+      : null
+    if (existing) {
+      return {
+        existing,
+        draft: { ...existing, content: text, langId: langForKind, kind },
+        patch: { content: text, langId: langForKind, kind },
       }
+    }
 
-      const draftTitle = newTitleRef.current.trim().slice(0, SNIPPET_TITLE_MAX_CHARS)
-      const draftNote = newNoteRef.current.trim().slice(0, SNIPPET_NOTE_MAX_CHARS)
-      const draftTags = sanitizeTags(newTagsRef.current.split(/[,，]/))
-      // 目标收藏夹：'auto' = 用户没碰过选择器，落 default 收藏夹（不存在则不入夹）
-      const draftCollectionId =
-        newCollectionRef.current === 'auto'
-          ? defaultCollectionId(collectionsRef.current)
-          : newCollectionRef.current
-      // 标题：用户没起过（或起的正是建议标题）就按建议标题入库，并记为自动生成
-      const suggested = suggestTitle(text, kind)
-      const titleAuto = draftTitle === '' || draftTitle === suggested
-      const result = storeNow.upsert({
-        id: createHistoryId(),
-        title: titleAuto ? suggested : draftTitle,
-        content: text,
-        ...(draftNote !== '' ? { note: draftNote } : {}),
-        ...(draftTags.length > 0 ? { tags: draftTags } : {}),
-        langId: langForKind,
-        collectionId: draftCollectionId,
-        createdAt: now,
-        updatedAt: now,
-        kind,
-        titleAuto,
-        // 「仅本机」从创建起就带上：同步队列看到 localOnly 根本不会入队，正文不会离开浏览器
-        localOnly,
-        syncState: session && !localOnly ? 'pending' : 'local',
+    const draftTitle = newTitleRef.current.trim().slice(0, SNIPPET_TITLE_MAX_CHARS)
+    const draftNote = newNoteRef.current.trim().slice(0, SNIPPET_NOTE_MAX_CHARS)
+    const draftTags = sanitizeTags(newTagsRef.current.split(/[,，]/))
+    const draftCollectionId =
+      newCollectionRef.current === 'auto'
+        ? defaultCollectionId(collectionsRef.current)
+        : newCollectionRef.current
+    const suggested = suggestTitle(text, kind)
+    const titleAuto = draftTitle === '' || draftTitle === suggested
+    const id = draftIdRef.current ?? createHistoryId()
+    draftIdRef.current = id
+    const draft: SnippetDraft = {
+      id,
+      title: titleAuto ? suggested : draftTitle,
+      titleAuto,
+      content: text,
+      ...(draftNote !== '' ? { note: draftNote } : {}),
+      ...(draftTags.length > 0 ? { tags: draftTags } : {}),
+      langId: langForKind,
+      collectionId: draftCollectionId,
+      kind,
+    }
+    return { draft, patch: { ...draft }, existing: null }
+  }, [])
+
+  const acceptSaved = useCallback(
+    (saved: Snippet, created: boolean, after: (() => void) | null) => {
+      activeEntryIdRef.current = saved.id
+      setActiveEntryId(saved.id)
+      if (created) resetNewMeta()
+      setSaveFailure(null)
+      const stillDirty = contentRef.current !== saved.content
+      showNotice({
+        text: stillDirty
+          ? '已保存服务端确认的版本；当前修改仍未保存'
+          : created
+            ? '已保存'
+            : `已保存对「${saved.title}」的修改`,
+        kind: 'ok',
       })
-      if (!result.ok) return result
-      activeEntryIdRef.current = result.snippet.id
-      setActiveEntryId(result.snippet.id)
-      resetNewMeta()
-      return result
+      if (!stillDirty) after?.()
     },
-    [resetNewMeta],
+    [resetNewMeta, showNotice],
   )
 
-  /** 保存成功后的播报：按去向说清楚「存在哪了」，片段库满了再说清退了谁 */
-  const announceSaved = useCallback(
-    (result: Extract<UpsertResult, { ok: true }>, created: boolean, localOnly: boolean) => {
-      const evicted = result.evicted[0]
-      if (!created) {
-        showNotice({ text: `已保存对「${result.snippet.title}」的修改`, kind: 'ok' })
+  /** 服务端确认后才接纳返回行；正文在失败或保存中继续编辑时始终保留。 */
+  const performSave = useCallback(
+    async (after: (() => void) | null): Promise<void> => {
+      if (saving) return
+      if (contentRef.current.length > SNIPPET_MAX_CHARS) {
+        setSaveFailure({ reason: 'too-long', chars: contentRef.current.length })
         return
       }
-      const where = sessionRef.current && !localOnly ? '已保存在本机 · 待同步' : '已保存到本机'
-      // 匿名本地路径的清退是移入回收站；登录版缓存仍是旧行为（直接丢弃）
-      const evictionNote =
-        evicted === undefined
-          ? ''
-          : sessionRef.current !== null
-            ? `，并移除了最早的「${evicted.title}」`
-            : `，并把最早的「${evicted.title}」移入回收站`
-      showNotice({ text: `${where}${evictionNote}`, kind: 'ok' })
-    },
-    [showNotice],
-  )
-
-  /** 真正执行保存；返回是否写成功。「保存并继续」的后续动作只在写成功之后才执行。 */
-  const performSave = useCallback(
-    ({ localOnly, after }: { localOnly: boolean; after: (() => void) | null }): boolean => {
-      const previousId = activeEntryIdRef.current
-      const result = persistDraft(localOnly)
-      if (!result.ok) {
-        handleSaveFailure(result.reason, after !== null)
-        return false
-      }
+      const attempt = buildSaveAttempt()
+      setSaving(true)
       setSaveFailure(null)
-      announceSaved(result, result.snippet.id !== previousId, localOnly)
-      after?.()
-      return true
+      try {
+        const operation = () => {
+          const existing = attempt.existing
+          return existing
+            ? cloudLibrary.update(existing.id, attempt.patch)
+            : cloudLibrary.create(attempt.draft)
+        }
+        const saved = await runWithReauth(operation)
+        acceptSaved(saved, attempt.existing === null, after)
+      } catch (error) {
+        if (
+          attempt.existing &&
+          error instanceof CloudApiError &&
+          error.code === 'UPDATE_CONFLICT'
+        ) {
+          const server = (error.data as { server?: Parameters<typeof apiToSnippet>[0] } | undefined)
+            ?.server
+          if (server) {
+            setConflict({
+              id: attempt.existing.id,
+              server: apiToSnippet(server),
+              draft: attempt.draft,
+              patch: attempt.patch,
+              after,
+            })
+            return
+          }
+        }
+        handleSaveFailure(error, after !== null)
+      } finally {
+        setSaving(false)
+      }
     },
-    [announceSaved, handleSaveFailure, persistDraft],
+    [acceptSaved, buildSaveAttempt, cloudLibrary, handleSaveFailure, runWithReauth, saving],
   )
 
-  /**
-   * 保存的第二步：已有片段直接写回；新片段先弹一次命名框
-   * （登录版的去向、片段库已满的清退说明都并在这一个框里，不连弹两次）。
-   */
   const proceedSave = useCallback(
     (after: (() => void) | null) => {
       if (libraryRef.current.some((entry) => entry.id === activeEntryIdRef.current)) {
-        performSave({ localOnly: false, after })
+        void performSave(after)
         return
       }
       const suggested = suggestTitle(contentRef.current, editorKindRef.current)
       const request: SaveRequest = {
         after,
         suggested,
-        // 属性面板里已经起过草稿标题：命名框预填它，Esc 才回到建议标题
         initial: newTitleRef.current.trim() || suggested,
       }
       pendingSaveRef.current = request
-      setSaveLocalOnly(false)
       setSaveRequest(request)
     },
     [performSave],
   )
 
-  /**
-   * 保存入口（按钮 / Ctrl+Cmd+S / 保存并继续）。
-   * 先在本机做一次疑似凭据检查：原占位符位置被填入了值，或正文里有疑似密钥时先确认；
-   * 确认后按「保存为模板 / 仍然保存」分别处理，再进入命名或写回。
-   * 空内容不弹任何东西（「保存并继续」照常继续）。
-   */
   const requestSave = useCallback(
     (after: (() => void) | null) => {
+      if (!online) {
+        showNotice({ text: '离线，无法保存；正文仍可编辑和复制', kind: 'err' })
+        return
+      }
       if (contentRef.current.trim() === '') {
         after?.()
         return
       }
-      // 命名框已经开着：Ctrl/Cmd+S 不再重开一次，交给框里的回车
-      if (pendingSaveRef.current !== null) return
+      if (saving || pendingSaveRef.current !== null) return
       const current = contentRef.current
       const kind = editorKindRef.current
       const saved =
         libraryRef.current.find((entry) => entry.id === activeEntryIdRef.current)?.content ?? null
       const filled = saved !== null && hasFilledPlaceholders(saved, current, kind)
-      // 只问新出现的：已保存版本里本来就有的那串，上次已经确认过
       const secret = hasNewSuspectedSecret(current, saved)
       if (filled || secret) {
         setRiskRequest({
@@ -908,7 +923,7 @@ export function Workspace({
       }
       proceedSave(after)
     },
-    [proceedSave],
+    [online, proceedSave, saving, showNotice],
   )
 
   const closeSaveRequest = useCallback(() => {
@@ -916,7 +931,6 @@ export function Workspace({
     setSaveRequest(null)
   }, [])
 
-  /** 命名框确认：按输入框里的标题保存（回车 / 点保存 / Esc 都走这里） */
   const confirmSaveRequest = useCallback(
     (title: string) => {
       const request = pendingSaveRef.current
@@ -924,10 +938,66 @@ export function Workspace({
       setSaveRequest(null)
       if (!request) return
       handleNewTitleChange(title)
-      performSave({ localOnly: saveLocalOnly, after: request.after })
+      void performSave(request.after)
     },
-    [handleNewTitleChange, performSave, saveLocalOnly],
+    [handleNewTitleChange, performSave],
   )
+
+  const handleConflictSaveAs = useCallback(() => {
+    const current = conflict
+    if (!current) return
+    const draft = { ...current.draft, id: createHistoryId() }
+    setSaving(true)
+    void (async () => {
+      try {
+        const saved = await runWithReauth(() => cloudLibrary.create(draft))
+        acceptSaved(saved, true, current.after)
+        setConflict(null)
+      } catch (error) {
+        handleSaveFailure(error, current.after !== null)
+        setConflict(null)
+      } finally {
+        setSaving(false)
+      }
+    })()
+  }, [acceptSaved, cloudLibrary, conflict, handleSaveFailure, runWithReauth])
+
+  const handleConflictOverwrite = useCallback(() => {
+    const current = conflict
+    if (!current) return
+    setSaving(true)
+    void (async () => {
+      try {
+        const saved = await runWithReauth(() =>
+          cloudLibrary.update(current.id, current.patch, current.server.updatedAt),
+        )
+        acceptSaved(saved, false, current.after)
+        setConflict(null)
+      } catch (error) {
+        handleSaveFailure(error, current.after !== null)
+        setConflict(null)
+      } finally {
+        setSaving(false)
+      }
+    })()
+  }, [acceptSaved, cloudLibrary, conflict, handleSaveFailure, runWithReauth])
+
+  const handleConflictDiscard = useCallback(() => {
+    const current = conflict
+    if (!current) return
+    activeEntryIdRef.current = current.server.id
+    setActiveEntryId(current.server.id)
+    contentRef.current = current.server.content
+    editorRef.current?.setDoc(current.server.content)
+    const kind = current.server.kind ?? 'command'
+    editorKindRef.current = kind
+    setEditorKind(kind)
+    setLangId(current.server.langId)
+    setSaveFailure(null)
+    setConflict(null)
+    showNotice({ text: '已载入服务端版本', kind: 'info' })
+    current.after?.()
+  }, [conflict, showNotice])
 
   /** 疑似凭据确认：仍然保存（照原样入库） */
   const confirmRiskSave = useCallback(() => {
@@ -1058,63 +1128,43 @@ export function Workspace({
     [guardUnsaved, loadEntryIntoEditor],
   )
 
-  /** 重新拉取服务端回收站（未登录时无事可做：本地回收站是同步读的） */
-  const refreshTrash = useCallback(() => {
-    if (cloudUser === null) return
-    void (async () => {
-      try {
-        const { cloudApi } = await import('./cloud/api')
-        const result = await cloudApi.trash()
-        setServerTrash(result)
-        setTrashError(null)
-      } catch {
-        // 拉不到就实话实说：不把空列表当成「回收站是空的」
-        setTrashError('回收站加载失败，请检查网络后重试')
-      }
-    })()
-  }, [cloudUser])
+  const refreshTrash = useCallback(async () => {
+    try {
+      const result = await runWithReauth(() => cloudLibrary.loadTrash())
+      setServerTrash(result)
+      setTrashError(null)
+    } catch {
+      setTrashError('回收站加载失败，请检查网络后重试')
+    }
+  }, [cloudLibrary, runWithReauth])
 
-  /** 恢复：云端先请服务端清墓碑（失败要看得见），未登录直接本地恢复 */
   const handleRestoreFromTrash = useCallback(
-    (id: string) => {
-      const session = sessionRef.current
-      if (session) {
-        void (async () => {
-          try {
-            await session.engine.restoreFromTrash(id)
-          } catch (error) {
-            showNotice({
-              text: error instanceof Error ? error.message : '恢复失败，请稍后重试',
-              kind: 'err',
-            })
-            return
-          }
-          refreshTrash()
-          showNotice({ text: '已恢复到片段库', kind: 'ok' })
-        })()
-        return
-      }
+    async (id: string) => {
       try {
-        storeRef.current.restore(id)
+        await runWithReauth(() => cloudLibrary.restore(id))
+        await refreshTrash()
+        showNotice({ text: '已恢复到片段库', kind: 'ok' })
       } catch (error) {
         showNotice({
           text: error instanceof Error ? error.message : '恢复失败，请稍后重试',
           kind: 'err',
         })
-        return
       }
-      showNotice({ text: '已恢复到片段库', kind: 'ok' })
     },
-    [refreshTrash, showNotice],
+    [cloudLibrary, refreshTrash, runWithReauth, showNotice],
   )
 
-  /** 删除进回收站（保留期内可恢复）；返回是否真的写入。写不进去时如实告知。 */
   const handleDeleteEntry = useCallback(
-    (id: string): boolean => {
-      const entry = libraryRef.current.find((e) => e.id === id)
-      // 云端模式：store 的写透钩子会把这次删除入队，由同步引擎在服务端写墓碑
-      if (!storeRef.current.trash(id)) {
-        showNotice({ text: '本机存储空间不足，没能移入回收站', kind: 'err', sticky: true })
+    async (id: string): Promise<boolean> => {
+      const entry = libraryRef.current.find((item) => item.id === id)
+      try {
+        await runWithReauth(() => cloudLibrary.trash([id]))
+      } catch (error) {
+        showNotice({
+          text: error instanceof Error ? error.message : '删除失败，请重试',
+          kind: 'err',
+          sticky: true,
+        })
         return false
       }
       if (activeEntryIdRef.current === id) {
@@ -1122,31 +1172,32 @@ export function Workspace({
         setActiveEntryId(null)
         resetNewMeta()
       }
+      void refreshTrash()
       if (entry) {
         showNotice({
           text: `已把「${entry.title}」移入回收站`,
           kind: 'info',
           keepOnNavigate: true,
           actions: [
-            { label: '撤销', onClick: () => handleRestoreFromTrash(id) },
+            { label: '撤销', onClick: () => void handleRestoreFromTrash(id) },
             { label: '查看回收站', onClick: () => navigate(TRASH_PATH) },
           ],
         })
       }
       return true
     },
-    [handleRestoreFromTrash, resetNewMeta, showNotice],
+    [cloudLibrary, handleRestoreFromTrash, refreshTrash, resetNewMeta, runWithReauth, showNotice],
   )
 
-  /** 详情页删除：删除后回到片段列表 */
   const handleDeleteFromDetail = useCallback(
     (id: string) => {
-      if (handleDeleteEntry(id)) navigate(SAVED_PATH)
+      void handleDeleteEntry(id).then((deleted) => {
+        if (deleted) navigate(SAVED_PATH)
+      })
     },
     [handleDeleteEntry],
   )
 
-  /** 清空片段库：只移入打开确认框时列入的条目。 */
   const handleClearHistory = useCallback(
     (confirmedIds: readonly string[]) => {
       const confirmed = new Set(confirmedIds)
@@ -1154,86 +1205,74 @@ export function Workspace({
         .filter((entry) => confirmed.has(entry.id))
         .map((entry) => entry.id)
       if (ids.length === 0) return
-      if (!storeRef.current.trashMany(ids)) {
-        showNotice({ text: '本机存储空间不足，片段库没有被清空', kind: 'err', sticky: true })
-        return
-      }
-      if (activeEntryIdRef.current !== null && ids.includes(activeEntryIdRef.current)) {
-        activeEntryIdRef.current = null
-        setActiveEntryId(null)
-        resetNewMeta()
-      }
-      showNotice({
-        text: `已把 ${ids.length} 条片段移入回收站`,
-        kind: 'info',
-        keepOnNavigate: true,
-        actions: [{ label: '查看回收站', onClick: () => navigate(TRASH_PATH) }],
-      })
-    },
-    [resetNewMeta, showNotice],
-  )
-
-  /** 彻底删除：不可恢复，云端要求服务端立即物理删除 */
-  const handlePurgeFromTrash = useCallback(
-    (id: string) => {
-      const session = sessionRef.current
       void (async () => {
-        if (session) {
-          try {
-            await session.engine.purgeFromTrash(id)
-          } catch (error) {
-            showNotice({
-              text: error instanceof Error ? error.message : '彻底删除失败，请稍后重试',
-              kind: 'err',
-            })
-            return
-          }
-        }
-        storeRef.current.purge(id)
-        refreshTrash()
-        showNotice({ text: '已彻底删除', kind: 'ok' })
-      })()
-    },
-    [refreshTrash, showNotice],
-  )
-
-  const handleEmptyTrash = useCallback(() => {
-    const session = sessionRef.current
-    void (async () => {
-      if (session) {
         try {
-          await session.engine.emptyTrashRemote()
+          await runWithReauth(() => cloudLibrary.trash(ids))
         } catch (error) {
           showNotice({
-            text: error instanceof Error ? error.message : '清空失败，请稍后重试',
+            text: error instanceof Error ? error.message : '清空失败，请重试',
             kind: 'err',
+            sticky: true,
           })
           return
         }
+        if (activeEntryIdRef.current !== null && ids.includes(activeEntryIdRef.current)) {
+          activeEntryIdRef.current = null
+          setActiveEntryId(null)
+          resetNewMeta()
+        }
+        void refreshTrash()
+        showNotice({
+          text: `已把 ${ids.length} 条片段移入回收站`,
+          kind: 'info',
+          keepOnNavigate: true,
+          actions: [{ label: '查看回收站', onClick: () => navigate(TRASH_PATH) }],
+        })
+      })()
+    },
+    [cloudLibrary, refreshTrash, resetNewMeta, runWithReauth, showNotice],
+  )
+
+  const handlePurgeFromTrash = useCallback(
+    (id: string) => {
+      void (async () => {
+        try {
+          await runWithReauth(() => cloudLibrary.purge(id))
+          await refreshTrash()
+          showNotice({ text: '已彻底删除', kind: 'ok' })
+        } catch (error) {
+          showNotice({
+            text: error instanceof Error ? error.message : '彻底删除失败，请稍后重试',
+            kind: 'err',
+          })
+        }
+      })()
+    },
+    [cloudLibrary, refreshTrash, runWithReauth, showNotice],
+  )
+
+  const handleEmptyTrash = useCallback(() => {
+    void (async () => {
+      try {
+        await runWithReauth(() => cloudLibrary.emptyTrash())
+        await refreshTrash()
+        showNotice({ text: '回收站已清空', kind: 'ok' })
+      } catch (error) {
+        showNotice({
+          text: error instanceof Error ? error.message : '清空失败，请稍后重试',
+          kind: 'err',
+        })
       }
-      storeRef.current.emptyTrash()
-      refreshTrash()
-      showNotice({ text: '回收站已清空', kind: 'ok' })
     })()
-  }, [refreshTrash, showNotice])
+  }, [cloudLibrary, refreshTrash, runWithReauth, showNotice])
 
-  // 进入回收站页面：登录模式下拉取服务端墓碑（本地模式直接读 store，不发请求）
   useEffect(() => {
-    if (route.view !== 'trash' || cloudUser === null) return
-    refreshTrash()
-  }, [route.view, cloudUser, refreshTrash])
+    if (route.view === 'trash') void (async () => await refreshTrash())()
+  }, [route.view, refreshTrash])
 
-  /**
-   * 登录 / 恢复会话后、以及每次同步完成后刷新服务端回收站。
-   * 不刷新的话角标会说谎：本地墓碑在服务端确认删除后会被同步引擎从缓存里清掉，
-   * 只算本地墓碑会让「回收站里有 2 条」显示成 0；另一台设备删的条目也不会出现。
-   * 同步失败（paused）时不拉，避免断网时白发请求。
-   */
   useEffect(() => {
-    if (cloudUser === null || syncStatus.state === 'syncing' || syncStatus.state === 'paused')
-      return
-    refreshTrash()
-  }, [cloudUser, syncStatus.state, refreshTrash])
+    void (async () => await refreshTrash())()
+  }, [refreshTrash])
 
   /** 新建命令 / 新建 Prompt：共用一个入口，清空正文并开始一条新片段（有未保存修改先确认） */
   const startNew = useCallback(
@@ -1338,172 +1377,150 @@ export function Workspace({
     pendingFocusRef.current = true
   }, [])
 
-  const handleTogglePin = useCallback((id: string) => {
-    const entry = libraryRef.current.find((e) => e.id === id)
-    if (!entry) return
-    storeRef.current.upsert({
-      ...entry,
-      pinned: !entry.pinned,
-      syncState: sessionRef.current && !entry.localOnly ? 'pending' : 'local',
-    })
-  }, [])
-
-  /** 先保存去向，再删除已同步的服务器副本。 */
-  const handleToggleLocalOnly = useCallback(
-    (id: string) => {
-      const entry = libraryRef.current.find((e) => e.id === id)
-      const session = sessionRef.current
-      if (!entry || !session) return
-      const localOnly = !entry.localOnly
-      const result = storeRef.current.upsert({
-        ...entry,
-        localOnly,
-        syncState: localOnly ? 'local' : 'pending',
-        updatedAt: Date.now(),
-      })
-      if (!result.ok) {
-        showNotice({ text: '未能更改保存去向，本机存储写入失败', kind: 'err', sticky: true })
-        return
-      }
-      if (localOnly && entry.syncState === 'synced') {
-        session.engine.enqueueDelete(entry.id)
-        void session.engine.flush()
+  const commitPatch = useCallback(
+    async (id: string, patch: SnippetPatch): Promise<Snippet | null> => {
+      try {
+        return await runWithReauth(() => cloudLibrary.update(id, patch))
+      } catch (error) {
+        showNotice({
+          text: error instanceof Error ? error.message : '修改失败，请重试',
+          kind: 'err',
+        })
+        return null
       }
     },
-    [showNotice],
+    [cloudLibrary, runWithReauth, showNotice],
   )
 
-  /** 编辑已有片段的标题（立即入库，与标签同策略）：留空 = 恢复自动标题（建议标题） */
-  const handleTitleChange = useCallback((id: string, rawTitle: string) => {
-    const entry = libraryRef.current.find((e) => e.id === id)
-    if (!entry) return
-    const trimmed = rawTitle.trim().slice(0, SNIPPET_TITLE_MAX_CHARS)
-    const suggested = suggestTitle(entry.content, entry.kind ?? 'command')
-    // 没填、或填的正是建议标题：仍算自动生成（列表里继续用次要色提示「点一下补个标题」）
-    const titleAuto = trimmed === '' || trimmed === suggested
-    const title = titleAuto ? suggested : trimmed
-    if (title === entry.title && titleAuto === isAutoTitle(entry)) return
-    storeRef.current.upsert({
-      ...entry,
-      title,
-      titleAuto,
-      syncState: (sessionRef.current && !entry.localOnly ? 'pending' : 'local') as SnippetSyncState,
-      updatedAt: Date.now(),
-    })
-  }, [])
+  const handleTogglePin = useCallback(
+    (id: string) => {
+      const entry = libraryRef.current.find((item) => item.id === id)
+      if (entry) void commitPatch(id, { pinned: !entry.pinned })
+    },
+    [commitPatch],
+  )
 
-  /** 编辑已有片段的备注（立即入库）：留空 = 清除备注 */
-  const handleNoteChange = useCallback((id: string, rawNote: string) => {
-    const entry = libraryRef.current.find((e) => e.id === id)
-    if (!entry) return
-    const note = rawNote.trim().slice(0, SNIPPET_NOTE_MAX_CHARS)
-    if (note === (entry.note ?? '')) return
-    const next: Snippet = {
-      ...entry,
-      syncState: (sessionRef.current && !entry.localOnly ? 'pending' : 'local') as SnippetSyncState,
-      updatedAt: Date.now(),
-    }
-    if (note === '') delete next.note
-    else next.note = note
-    storeRef.current.upsert(next)
-  }, [])
+  const handleTitleChange = useCallback(
+    (id: string, rawTitle: string) => {
+      const entry = libraryRef.current.find((item) => item.id === id)
+      if (!entry) return
+      const trimmed = rawTitle.trim().slice(0, SNIPPET_TITLE_MAX_CHARS)
+      const suggested = suggestTitle(entry.content, entry.kind ?? 'command')
+      const titleAuto = trimmed === '' || trimmed === suggested
+      const title = titleAuto ? suggested : trimmed
+      if (title === entry.title && titleAuto === isAutoTitle(entry)) return
+      void commitPatch(id, { title, titleAuto })
+    },
+    [commitPatch],
+  )
 
-  const handleTagsChange = useCallback((id: string, tags: string[]) => {
-    const entry = libraryRef.current.find((e) => e.id === id)
-    if (!entry) return
-    const sanitized = sanitizeTags(tags)
-    if (sanitized.join('\u0000') === (entry.tags ?? []).join('\u0000')) return
-    storeRef.current.upsert({
-      ...entry,
-      tags: sanitized,
-      syncState: (sessionRef.current && !entry.localOnly ? 'pending' : 'local') as SnippetSyncState,
-      updatedAt: Date.now(),
-    })
-  }, [])
+  const handleNoteChange = useCallback(
+    (id: string, rawNote: string) => {
+      const entry = libraryRef.current.find((item) => item.id === id)
+      if (!entry) return
+      const note = rawNote.trim().slice(0, SNIPPET_NOTE_MAX_CHARS)
+      if (note === (entry.note ?? '')) return
+      void commitPatch(id, { note: note === '' ? null : note })
+    },
+    [commitPatch],
+  )
 
-  const handleCollectionChange = useCallback((id: string, collectionId: number | null) => {
-    const entry = libraryRef.current.find((e) => e.id === id)
-    if (!entry) return
-    storeRef.current.upsert({
-      ...entry,
-      collectionId,
-      syncState: (sessionRef.current && !entry.localOnly ? 'pending' : 'local') as SnippetSyncState,
-      updatedAt: Date.now(),
-    })
-  }, [])
+  const handleTagsChange = useCallback(
+    (id: string, tags: string[]) => {
+      const entry = libraryRef.current.find((item) => item.id === id)
+      if (!entry) return
+      const sanitized = sanitizeTags(tags)
+      if (sanitized.join('\u0000') === (entry.tags ?? []).join('\u0000')) return
+      void commitPatch(id, { tags: sanitized })
+    },
+    [commitPatch],
+  )
 
-  /** 改已保存片段的类型（详情页 / 属性面板）。正在编辑的那条同时切换编辑器形态。 */
-  const handleKindChange = useCallback((id: string, kind: SnippetKind) => {
-    const entry = libraryRef.current.find((e) => e.id === id)
-    if (!entry || (entry.kind ?? 'command') === kind) return
-    const now = Date.now()
-    const syncState = (
-      sessionRef.current && !entry.localOnly ? 'pending' : 'local'
-    ) as SnippetSyncState
-    const editing = activeEntryIdRef.current === id
-
-    if (kind === 'prompt') {
-      const langId: LangId = entry.langId === 'markdown' ? 'markdown' : 'plaintext'
-      storeRef.current.upsert({ ...entry, kind, langId, syncState, updatedAt: now })
-      if (editing) {
-        editorKindRef.current = 'prompt'
-        setEditorKind('prompt')
-        langIdRef.current = langId
-        setLangId(langId)
-        setManualOverride(true)
+  const handleCollectionChange = useCallback(
+    (id: string, collectionId: number | null) => {
+      if (libraryRef.current.some((item) => item.id === id)) {
+        void commitPatch(id, { collectionId })
       }
-      return
-    }
+    },
+    [commitPatch],
+  )
 
-    storeRef.current.upsert({ ...entry, kind: 'command', syncState, updatedAt: now })
-    if (editing) {
-      editorKindRef.current = 'command'
-      setEditorKind('command')
-      setManualOverride(false)
-    }
-    void detectLanguage(entry.content).then((detected) => {
-      const latest = libraryRef.current.find((e) => e.id === id)
-      if (!latest || (latest.kind ?? 'command') !== 'command') return
-      if (activeEntryIdRef.current === id) {
-        langIdRef.current = detected
-        setLangId(detected)
-      }
-      if (latest.langId === detected) return
-      storeRef.current.upsert({
-        ...latest,
-        langId: detected,
-        syncState: (sessionRef.current && !latest.localOnly
-          ? 'pending'
-          : 'local') as SnippetSyncState,
-        updatedAt: Date.now(),
-      })
-    })
-  }, [])
+  /** 类型切换也等服务端确认；确认后再同步当前编辑器形态。 */
+  const handleKindChange = useCallback(
+    (id: string, kind: SnippetKind) => {
+      const entry = libraryRef.current.find((item) => item.id === id)
+      if (!entry || (entry.kind ?? 'command') === kind) return
+      const editing = activeEntryIdRef.current === id
+      void (async () => {
+        if (kind === 'prompt') {
+          const langId: LangId = entry.langId === 'markdown' ? 'markdown' : 'plaintext'
+          const updated = await commitPatch(id, { kind, langId })
+          if (!updated) return
+          if (editing) {
+            editorKindRef.current = 'prompt'
+            setEditorKind('prompt')
+            langIdRef.current = langId
+            setLangId(langId)
+            setManualOverride(true)
+          }
+          return
+        }
+        const updated = await commitPatch(id, { kind: 'command' })
+        if (!updated) return
+        if (editing) {
+          editorKindRef.current = 'command'
+          setEditorKind('command')
+          setManualOverride(false)
+        }
+        const detected = await detectLanguage(updated.content)
+        const latest = libraryRef.current.find((item) => item.id === id)
+        if (!latest || (latest.kind ?? 'command') !== 'command') return
+        if (activeEntryIdRef.current === id) {
+          langIdRef.current = detected
+          setLangId(detected)
+        }
+        if (latest.langId !== detected) await commitPatch(id, { langId: detected })
+      })()
+    },
+    [commitPatch],
+  )
 
-  /** 「导出全部为 JSON」：不做服务端备份之后用户手里唯一的兜底（§10 风险 5） */
+  /** 导出前重新读取服务端全量，确保文件包含最新版本。 */
   const handleExport = useCallback(() => {
-    const data = libraryRef.current.map((s) => ({
-      id: s.id,
-      kind: s.kind ?? 'command',
-      title: s.title,
-      content: s.content,
-      ...(s.note ? { note: s.note } : {}),
-      langId: s.langId,
-      pinned: s.pinned === true,
-      localOnly: s.localOnly === true,
-      tags: s.tags ?? [],
-      createdAt: new Date(s.createdAt).toISOString(),
-      updatedAt: new Date(s.updatedAt).toISOString(),
-    }))
-    downloadText(
-      JSON.stringify({ exportedAt: new Date().toISOString(), snippets: data }, null, 2),
-      `vimpaste-export-${new Date().toISOString().slice(0, 10)}.json`,
-    )
-    showNotice({ text: '已导出 JSON 文件', kind: 'ok' })
-  }, [showNotice])
+    void (async () => {
+      try {
+        await runWithReauth(() => cloudLibrary.load())
+        const data = cloudLibrary.current().map((snippet) => ({
+          id: snippet.id,
+          kind: snippet.kind ?? 'command',
+          title: snippet.title,
+          titleAuto: snippet.titleAuto === true,
+          content: snippet.content,
+          ...(snippet.note ? { note: snippet.note } : {}),
+          langId: snippet.langId,
+          pinned: snippet.pinned === true,
+          tags: snippet.tags ?? [],
+          usageCount: snippet.usageCount ?? 0,
+          lastUsedAt: snippet.lastUsedAt ?? null,
+          createdAt: new Date(snippet.createdAt).toISOString(),
+          updatedAt: new Date(snippet.updatedAt).toISOString(),
+        }))
+        downloadText(
+          JSON.stringify({ exportedAt: new Date().toISOString(), snippets: data }, null, 2),
+          `vimpaste-export-${new Date().toISOString().slice(0, 10)}.json`,
+        )
+        showNotice({ text: '已导出 JSON 文件', kind: 'ok' })
+      } catch (error) {
+        showNotice({
+          text: error instanceof Error ? error.message : '导出失败，请重试',
+          kind: 'err',
+        })
+      }
+    })()
+  }, [cloudLibrary, runWithReauth, showNotice])
 
   /**
-   * 「从 JSON 导入」：文件只在本机读入与解析，原始文件不上传。
+   * 「从 JSON 导入」：文件只在本机解析，确认后把条目上传服务器。
    * 导入前先给出预览（新增几条、跳过几条重复、超出上限会怎么处理），确认后才落库。
    */
   const handleImportFile = useCallback(async (file: File) => {
@@ -1519,13 +1536,15 @@ export function Workspace({
       setImportState({ status: 'error', fileName: file.name, error: parsed.error })
       return
     }
-    const plan = planImport(
-      storeRef.current.current(),
-      parsed.entries,
-      storeRef.current.maxEntries,
-      parsed.invalid,
-      storeRef.current.evictsToTrash,
-    )
+    if (parsed.entries.length > 500) {
+      setImportState({
+        status: 'error',
+        fileName: file.name,
+        error: '每次最多导入 500 条，请拆分文件后重试',
+      })
+      return
+    }
+    const plan = planImport(libraryRef.current, parsed.entries, parsed.invalid)
     setImportState({ status: 'ready', fileName: file.name, plan })
   }, [])
 
@@ -1533,62 +1552,52 @@ export function Workspace({
     const state = importState
     setImportState(null)
     if (state === null || state.status !== 'ready') return
-    const session = sessionRef.current
-    // 去向沿用默认：登录版进同步队列（localOnly 为 false、syncState 为 pending），匿名版只落本机
-    const incoming = state.plan.added.map((entry) => ({
-      ...entry,
-      localOnly: false,
-      syncState: (session ? 'pending' : 'local') as SnippetSyncState,
-    }))
-    const result = storeRef.current.importMany(incoming)
-    if (!result.ok) {
-      showNotice({
-        text:
-          result.reason === 'full'
-            ? '片段库已满且没有可清退的条目（置顶不会被清退），没有导入'
-            : '本机存储空间不足，没有导入',
-        kind: 'err',
-        sticky: true,
-      })
-      return
-    }
-    showNotice({
-      text: `已导入 ${result.added.length} 条`,
-      kind: 'ok',
-      note:
-        result.evicted.length === 0
-          ? undefined
-          : storeRef.current.evictsToTrash
-            ? `${result.evicted.length} 条最久未更新的内容移入回收站`
-            : `${result.evicted.length} 条最久未更新的内容移出了本机缓存`,
-    })
-  }, [importState, showNotice])
+    void (async () => {
+      try {
+        const result = await runWithReauth(() => cloudLibrary.importMany(state.plan.added))
+        showNotice({
+          text: `已导入 ${result.created.length} 条`,
+          kind: 'ok',
+          note:
+            result.skipped.length + state.plan.duplicates + state.plan.invalid > 0
+              ? `跳过 ${result.skipped.length + state.plan.duplicates + state.plan.invalid} 条`
+              : undefined,
+        })
+      } catch (error) {
+        showNotice({
+          text: error instanceof Error ? `${error.message}；整批未导入` : '整批未导入',
+          kind: 'err',
+          sticky: true,
+        })
+      }
+    })()
+  }, [cloudLibrary, importState, runWithReauth, showNotice])
 
   // —— 收藏夹管理（云端模式；运行时动态 import 云模块）——
   // 这些回调不再自己 catch + toast：收藏夹的写操作全部发生在对话框里，
   // 失败信息（如重名 409「同名收藏夹已存在」）要就地显示在对话框内，而不是飘一条 toast。
   const refreshCollections = useCallback(async () => {
     const { cloudApi } = await import('./cloud/api')
-    setCollections(await cloudApi.collections())
-  }, [])
+    setCollections(await runWithReauth(() => cloudApi.collections()))
+  }, [runWithReauth])
 
   const handleCreateCollection = useCallback(
     async (name: string, color: string): Promise<ApiCollection | null> => {
       const { cloudApi } = await import('./cloud/api')
-      const created = await cloudApi.createCollection(name, color)
+      const created = await runWithReauth(() => cloudApi.createCollection(name, color))
       await refreshCollections()
       return created
     },
-    [refreshCollections],
+    [refreshCollections, runWithReauth],
   )
 
   const handleUpdateCollection = useCallback(
     async (id: number, patch: CollectionPatch) => {
       const { cloudApi } = await import('./cloud/api')
-      await cloudApi.updateCollection(id, patch)
+      await runWithReauth(() => cloudApi.updateCollection(id, patch))
       await refreshCollections()
     },
-    [refreshCollections],
+    [refreshCollections, runWithReauth],
   )
 
   /**
@@ -1601,85 +1610,41 @@ export function Workspace({
       if (patches.length === 0) return
       const { cloudApi } = await import('./cloud/api')
       for (const patch of patches) {
-        await cloudApi.updateCollection(patch.id, { order: patch.order })
+        await runWithReauth(() => cloudApi.updateCollection(patch.id, { order: patch.order }))
       }
       await refreshCollections()
     },
-    [refreshCollections],
+    [refreshCollections, runWithReauth],
   )
 
   const handleDeleteCollection = useCallback(
     async (id: number) => {
       const { cloudApi } = await import('./cloud/api')
-      await cloudApi.deleteCollection(id)
+      await runWithReauth(() => cloudApi.deleteCollection(id))
       await refreshCollections()
       setActiveCollectionId((prev) => (prev === id ? null : prev))
     },
-    [refreshCollections],
-  )
-
-  // —— 云端会话接线（对话框回调）——
-  const handleSessionReady = useCallback(
-    (session: CloudSession, nextCollections: ApiCollection[]) => {
-      sessionRef.current = session
-      setCloudSession(session)
-      setCloudUser(session.user)
-      setSyncStatus(session.engine.currentStatus())
-      bindStore(session.store)
-      setCollections(nextCollections)
-      // 换账号登录：上一个账号的回收站绝不能留在界面上
-      setServerTrash(null)
-      setTrashError(null)
-    },
-    [bindStore, setSyncStatus],
+    [refreshCollections, runWithReauth],
   )
 
   const handleLogout = useCallback(async () => {
-    const { localStoreAfterLogout } = await import('./cloud/session')
-    const session = sessionRef.current
-    sessionRef.current = null
-    setCloudSession(null)
-    setCloudUser(null)
-    setCollections([])
-    setActiveCollectionId(null)
-    setSyncStatus({ state: 'idle', lastSyncAt: null })
-    // 服务端回收站列表属于上一个账号，登出即清掉
+    await cloudSession.destroy()
     setServerTrash(null)
     setTrashError(null)
-    bindStore(localStoreAfterLogout())
-    if (session) await session.destroy()
     onLoggedOut?.()
-  }, [bindStore, onLoggedOut, setSyncStatus])
-
-  const handleRetrySync = useCallback(() => {
-    sessionRef.current?.engine.retryNow()
-  }, [])
+  }, [cloudSession, onLoggedOut])
 
   // 反馈条上的「重试」要再调一次复制本身：回调不该在定义里引用自己，用 ref 转发
   const copyAllRef = useRef<() => void>(() => {})
   const copyEntryRef = useRef<(entry: Snippet) => void>(() => {})
 
-  /** 全选正文并把焦点交给编辑器：剪贴板不可用时的手动复制路径 */
-  /**
-   * 记录一次使用：先本地 +1（UI 立即反映），登录版再 fire-and-forget 通知服务端。
-   * 只有已同步的条目才调 /usage（待推送的条目服务端还没有，404 没有意义）；
-   * 失败不提示——下一次复制会再试，本地计数已经保留。
-   */
-  const recordUse = useCallback((id: string) => {
-    const entry = storeRef.current.current().find((s) => s.id === id)
-    if (!entry || entry.deletedAt != null) return
-    storeRef.current.recordUse(id)
-    if (
-      sessionRef.current &&
-      entry.syncState === 'synced' &&
-      entry.localOnly !== true &&
-      typeof cloudApi.recordUsage === 'function'
-    ) {
-      void cloudApi.recordUsage(id).catch(() => {
-        /* 使用记录是尽力而为：本地计数已增量，下一次复制再同步 */
-      })
-    }
-  }, [])
+  /** 复制成功后尽力记录一次使用；计数响应回来才刷新内存。 */
+  const recordUse = useCallback(
+    (id: string) => {
+      if (libraryRef.current.some((entry) => entry.id === id)) cloudLibrary.recordUse(id)
+    },
+    [cloudLibrary],
+  )
 
   const selectAllForManualCopy = useCallback(() => {
     const view = editorRef.current?.view
@@ -1753,7 +1718,7 @@ export function Workspace({
    * 填充并复制：只影响复制出去的内容，模板原文不动。
    * 命令与 Prompt 共用：已填的字段全部替换，未填的字段按偏好里的策略处理。
    * 失败时已填的值原样保留（它们在表单状态里），并提供重试与可选中的结果文本；
-   * 变量记忆只在复制成功、且用户打开了「记住填写的值」时才写入本机。
+   * 变量值只用于本次内存中的替换与复制，不做浏览器持久化。
    */
   const handleFillAndCopy = useCallback(async () => {
     const text = contentRef.current
@@ -1766,10 +1731,6 @@ export function Workspace({
     if (channel === 'failed') {
       setFillCopy({ state: 'err', text: filled })
       return
-    }
-    if (rememberVarsRef.current) {
-      rememberVarValues(activeEntryIdRef.current ?? '', values)
-      setHasVarMemory(true)
     }
     setFillCopy({ state: 'ok' })
     window.setTimeout(
@@ -1805,25 +1766,11 @@ export function Workspace({
     editorRef.current?.setFocusedField(key)
   }, [])
 
-  const handleRememberChange = useCallback((remember: boolean) => {
-    setRememberVars(remember)
-    // 关掉即忘掉：记住的值只在这台设备上，关掉开关就不该再留着
-    if (!remember) {
-      clearVarValues()
-      setHasVarMemory(false)
-    }
-  }, [])
-
-  // 活动条目切换时恢复该条目各字段上次填写值（仅本地记忆，默认关闭）。
-  // 渲染期重置模式：只跟随 entry.id（内容变化不重置，避免清掉正在输入的值）
+  // 变量值只存在当前编辑会话的内存中，切换片段即清空。
   const [varEntryId, setVarEntryId] = useState<string | null>(activeEntry?.id ?? null)
   if (varEntryId !== (activeEntry?.id ?? null)) {
     setVarEntryId(activeEntry?.id ?? null)
-    const entry = activeEntry
-    const keys = entry
-      ? collectFillFields(entry.content, entry.kind ?? 'command').map((f) => f.key)
-      : []
-    setVarValues(lastVarValues(entry?.id ?? '', keys))
+    setVarValues({})
   }
 
   /** 空态里的「粘贴内容」：读剪贴板放进正文；读不到就把焦点交回正文，让用户用系统粘贴 */
@@ -1876,41 +1823,19 @@ export function Workspace({
   // 收藏夹计数按全集算（不随当前筛选变化）：面板上的数字必须是「里面有多少条」
   const collectionCounts = useMemo(() => countByCollection(library), [library])
 
-  /**
-   * 回收站列表：未登录时全部来自本地墓碑；登录时以服务端墓碑为准，
-   * 再并上本地还没送达服务端的那些（离线删的条目服务端根本不知道）。
-   */
   const trashEntries = useMemo(
     () =>
-      mergeTrashEntries(
-        trashedLocal,
-        cloudUser !== null ? (serverTrash?.items ?? null) : null,
-        localOnlyAliveIds,
-      ),
-    [trashedLocal, serverTrash, cloudUser, localOnlyAliveIds],
+      (serverTrash?.items ?? [])
+        .map(trashEntryFromServer)
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null),
+    [serverTrash],
   )
   // 保留天数取服务端配置（自托管可改 TOMBSTONE_RETENTION_DAYS），未登录用同一个默认值
   const trashRetentionDays = serverTrash?.retentionDays ?? TRASH_RETENTION_DAYS
 
-  // 导航上的账号入口：全库同步情况收进它的菜单，不和「当前这一条」的保存状态混在一起
   const accountNav = useMemo<AccountNavState>(
-    () => ({
-      loggedIn,
-      email: cloudUser?.email ?? null,
-      syncing: syncStatus.state === 'syncing',
-      syncSummary: loggedIn
-        ? syncStatus.state === 'paused'
-          ? '同步暂停，等待重试'
-          : syncStatus.state === 'syncing'
-            ? '正在同步…'
-            : syncStatus.lastSyncAt
-              ? `上次同步 ${formatRelativeTime(syncStatus.lastSyncAt)}`
-              : '还没同步过'
-        : '登录后片段保存在你的服务器',
-      onOpenAccount: () => setAccountOpen(true),
-      onRetrySync: handleRetrySync,
-    }),
-    [loggedIn, cloudUser, syncStatus, handleRetrySync],
+    () => ({ email: cloudUser.email, onOpenAccount: () => setAccountOpen(true) }),
+    [cloudUser.email],
   )
 
   // —— 上下文栏里的身份与状态（编辑身份只在这里出现一次）——
@@ -1928,40 +1853,56 @@ export function Workspace({
         title: `内容超过单条上限 ${SNIPPET_MAX_CHARS.toLocaleString('en-US')} 字符，无法保存到片段库`,
       }
     }
+    if (saveState === 'saving') return { text: '保存中…', tone: 'pending' }
     if (saveState === 'empty') {
       return editingExisting
         ? { text: '内容已清空', tone: 'draft', title: '编辑器是空的；已保存的片段不受影响' }
         : null
+    }
+    if (!online) return { text: '离线 · 无法保存', tone: 'danger' }
+    if (saveFailure && saveState === 'unsaved') {
+      return {
+        text: saveFailure.reason === 'retry' ? '保存失败 · 可重试' : '保存失败',
+        tone: 'danger',
+      }
     }
     if (saveState === 'unsaved') {
       return editingExisting
         ? { text: '有未保存的修改', tone: 'dirty' }
         : { text: '未保存', tone: 'dirty' }
     }
-    return loggedIn && entrySync
-      ? {
-          text: `已保存 · ${entrySync}`,
-          tone: entrySync === '同步失败' ? 'danger' : entrySync === '已同步' ? 'clean' : 'pending',
-        }
-      : { text: '已保存', tone: 'clean' }
+    return { text: '已保存', tone: 'clean' }
   })()
 
-  // 已保存时可见文字仍是「保存」并禁用：状态由上下文栏说，按钮不再用文案表达状态
-  const saveLabel = saveState === 'saved' ? '保存' : editingExisting ? '保存修改' : '保存到片段库'
+  const saveLabel =
+    saveState === 'saving'
+      ? '保存中…'
+      : saveState === 'saved'
+        ? '保存'
+        : editingExisting
+          ? '保存修改'
+          : '保存到片段库'
   const saveActionName = editingExisting ? `保存修改到「${activeEntry.title}」` : '保存到片段库'
-  // 无障碍名称与可见文案同源；已保存态说明「已入库」，超限态说明「存不了」
   const saveAccessibleName =
-    saveState === 'saved'
-      ? '当前内容已保存到片段库'
-      : saveState === 'too-long'
-        ? `${saveActionName}（内容超过单条上限，无法保存）`
-        : saveActionName
+    saveState === 'saving'
+      ? '正在保存到服务器'
+      : !online
+        ? '离线，无法保存'
+        : saveState === 'saved'
+          ? '当前内容已保存到片段库'
+          : saveState === 'too-long'
+            ? `${saveActionName}（内容超过单条上限，无法保存）`
+            : saveActionName
   const saveTip =
-    saveState === 'saved'
-      ? '当前内容已保存到片段库（无修改时不可点）'
-      : saveState === 'too-long'
-        ? '内容超过单条上限，无法保存到片段库；可以先复制或下载'
-        : `${saveActionName}（Ctrl/Cmd+S）`
+    saveState === 'saving'
+      ? '等待服务端确认'
+      : !online
+        ? '离线，无法保存；正文仍可编辑和复制'
+        : saveState === 'saved'
+          ? '当前内容已保存到片段库（无修改时不可点）'
+          : saveState === 'too-long'
+            ? '内容超过单条上限，无法保存到片段库；可以先复制或下载'
+            : `${saveActionName}（Ctrl/Cmd+S）`
   const copyLabel =
     copyFeedback === 'ok' ? '已复制' : copyFeedback === 'err' ? '复制失败，重试' : '复制全部'
   /** 正文为空：主按钮退成中性的描边禁用态，不再是半透明的青色块 */
@@ -1974,26 +1915,12 @@ export function Workspace({
           ? 'failed'
           : 'primary'
 
-  const privacyLabel = loggedIn ? null : PRIVACY_LOCAL
-  // 新片段才会遇到清退；编辑已有条目只是写回这一条，不占新名额
-  const evictionPreview: EvictionPreview = editingExisting
-    ? { kind: 'room' }
-    : store.evictionPreview()
-  /** 匿名本地路径：清退进回收站（30 天内可恢复）；登录版缓存仍是旧行为（直接丢弃） */
-  const evictToTrash = store.evictsToTrash
-  const evictionNote =
-    evictionPreview.kind === 'room'
-      ? null
-      : evictionPreview.kind === 'blocked'
-        ? `片段库已满（上限 ${store.maxEntries} 条），而且每一条都已置顶，没有可以腾出位置的条目：请先取消置顶，或删除一条。`
-        : evictToTrash
-          ? `片段库已满（上限 ${store.maxEntries} 条）：保存后会把最久未更新的「${evictionPreview.entry.title}」移入回收站，${TRASH_RETENTION_DAYS} 天内可恢复。`
-          : `片段库已满（上限 ${store.maxEntries} 条）：保存后会移除最早的「${evictionPreview.entry.title}」，无法恢复。`
+  const evictionNote = null
   /** 有可填字段（命令占位符或 Prompt 变量）：「填充变量」入口与主按钮才出现 */
   const hasFillFields = fillFields.length > 0
   /** Prompt 的主任务是「填充并复制」；命令的主按钮仍是「复制全部」 */
   const promptFillPrimary = isPrompt && hasFillFields
-  const navPrivacyLabel = loggedIn ? '已登录 · 片段同步到你的服务器' : '登录后片段保存在服务器'
+  const navPrivacyLabel = '已登录 · 片段保存在你的服务器'
 
   const editorPanel = (framed: boolean) =>
     activePanel === 'props' ? (
@@ -2021,7 +1948,7 @@ export function Workspace({
             ? (tags) => handleTagsChange(activeEntry.id, tags.split(/[,，]/))
             : undefined
         }
-        collections={loggedIn ? collections : []}
+        collections={collections}
         collectionId={
           editingExisting
             ? (activeEntry.collectionId ?? null)
@@ -2060,13 +1987,6 @@ export function Workspace({
         onUnfilledStrategyChange={setUnfilledStrategy}
         onFieldFocus={handleVarFieldFocus}
         focusRequest={varFocus}
-        remember={rememberVars}
-        onRememberChange={handleRememberChange}
-        hasMemory={hasVarMemory}
-        onClearMemory={() => {
-          clearVarValues()
-          setHasVarMemory(false)
-        }}
         onClose={closePanel}
         firstFieldRef={firstVarFieldRef}
       />
@@ -2219,13 +2139,6 @@ export function Workspace({
                     <SaveNamePopover
                       suggestedTitle={saveRequest.suggested}
                       initialTitle={saveRequest.initial}
-                      loggedIn={loggedIn}
-                      localOnly={saveLocalOnly}
-                      onLocalOnlyChange={setSaveLocalOnly}
-                      evictionNote={evictionNote}
-                      blocked={evictionPreview.kind === 'blocked'}
-                      willEvict={evictionPreview.kind === 'evict'}
-                      evictsToTrash={evictToTrash}
                       onSave={confirmSaveRequest}
                       onCancel={closeSaveRequest}
                       placement="below"
@@ -2388,11 +2301,7 @@ export function Workspace({
                     clearedEntryTitle={activeEntry?.title ?? null}
                     onRestoreSaved={restoreSavedContent}
                     onDetachEntry={detachEntry}
-                    privacyLabel={
-                      loggedIn
-                        ? '已登录：保存时可以选择只留本机，或同步到你的服务器'
-                        : '内容只在这台设备上处理，不上传'
-                    }
+                    privacyLabel="编辑在浏览器中完成；保存会直接写入你的服务器"
                   />
                 )}
                 <CodeMirrorEditor
@@ -2433,7 +2342,7 @@ export function Workspace({
             words={countWords(content)}
             tokensEstimate={estimateTokens(content.length)}
             onEditorModeChange={handleEditorModeChange}
-            privacyLabel={privacyLabel}
+            connectionLabel={!online ? '离线' : saving ? '保存中…' : '已连接 · 云端保存'}
           />
 
           {/* 窄屏：固定底部的一行动作条，贴合安全区。位置不随内容变化 */}
@@ -2454,20 +2363,19 @@ export function Workspace({
                   title={saveTip}
                 >
                   <span aria-hidden="true">
-                    {saveState === 'saved' ? '保存' : editingExisting ? '保存修改' : '保存'}
+                    {saveState === 'saving'
+                      ? '保存中…'
+                      : saveState === 'saved'
+                        ? '保存'
+                        : editingExisting
+                          ? '保存修改'
+                          : '保存'}
                   </span>
                 </button>
                 {saveRequest !== null && (
                   <SaveNamePopover
                     suggestedTitle={saveRequest.suggested}
                     initialTitle={saveRequest.initial}
-                    loggedIn={loggedIn}
-                    localOnly={saveLocalOnly}
-                    onLocalOnlyChange={setSaveLocalOnly}
-                    evictionNote={evictionNote}
-                    blocked={evictionPreview.kind === 'blocked'}
-                    willEvict={evictionPreview.kind === 'evict'}
-                    evictsToTrash={evictToTrash}
                     onSave={confirmSaveRequest}
                     onCancel={closeSaveRequest}
                     placement="above"
@@ -2533,12 +2441,8 @@ export function Workspace({
                 entry={entry}
                 embedded={embedded}
                 collections={collections}
-                syncLabel={loggedIn ? entrySyncLabel(entry, syncPaused) : null}
                 retentionDays={trashRetentionDays}
                 lineWrap={lineWrap}
-                rememberVars={rememberVars}
-                onRememberChange={handleRememberChange}
-                onVarMemoryChange={() => setHasVarMemory(hasRememberedVarValues())}
                 unfilledStrategy={unfilledStrategy}
                 onUnfilledStrategyChange={setUnfilledStrategy}
                 onBack={() => navigate(SAVED_PATH)}
@@ -2546,10 +2450,9 @@ export function Workspace({
                 onCopy={(snippet) => void handleCopyEntry(snippet)}
                 onUsed={recordUse}
                 onTogglePin={handleTogglePin}
-                onToggleLocalOnly={loggedIn ? handleToggleLocalOnly : undefined}
                 onDelete={handleDeleteFromDetail}
-                onMoveEntry={loggedIn ? handleCollectionChange : undefined}
-                onCreateCollection={loggedIn ? handleCreateCollection : undefined}
+                onMoveEntry={handleCollectionChange}
+                onCreateCollection={handleCreateCollection}
                 onKindChange={handleKindChange}
                 autoTitle={isAutoTitle(entry)}
                 onTitleChange={handleTitleChange}
@@ -2562,7 +2465,7 @@ export function Workspace({
             onKindFilterChange={setKindFilter}
             sort={librarySort}
             onSortChange={setLibrarySort}
-            cloudMode={loggedIn}
+            cloudMode
             collections={collections}
             activeCollectionId={activeCollectionId}
             onSelectCollection={setActiveCollectionId}
@@ -2585,11 +2488,10 @@ export function Workspace({
           <TrashPage
             entries={trashEntries}
             retentionDays={trashRetentionDays}
-            loadError={cloudUser !== null ? trashError : null}
-            cloudMode={cloudUser !== null}
+            loadError={trashError}
             isDesktop={isDesktop}
             lineWrap={lineWrap}
-            onRefresh={cloudUser !== null ? refreshTrash : undefined}
+            onRefresh={refreshTrash}
             onBack={() => navigate(SAVED_PATH)}
             onRestore={handleRestoreFromTrash}
             onPurge={handlePurgeFromTrash}
@@ -2619,13 +2521,11 @@ export function Workspace({
         open={helpOpen}
         onClose={() => setHelpOpen(false)}
         editorMode={editorMode}
-        cloudMode
-        loggedIn={loggedIn}
         retentionDays={trashRetentionDays}
         touch={!isDesktop}
       />
 
-      {/* 「从 JSON 导入」：文件只在本机读取与解析，原始文件不上传 */}
+      {/* 「从 JSON 导入」：文件在本机解析，确认后条目上传服务器 */}
       <input
         ref={importInputRef}
         type="file"
@@ -2642,9 +2542,6 @@ export function Workspace({
       {importState !== null && (
         <ImportDialog
           state={importState}
-          maxEntries={store.maxEntries}
-          retentionDays={trashRetentionDays}
-          evictsToTrash={store.evictsToTrash}
           onConfirm={confirmImport}
           onClose={() => setImportState(null)}
         />
@@ -2668,13 +2565,6 @@ export function Workspace({
           key={fillEntry.id}
           entry={fillEntry}
           variant={isDesktop ? 'center' : 'sheet'}
-          remember={rememberVars}
-          onRememberChange={handleRememberChange}
-          hasMemory={hasVarMemory}
-          onClearMemory={() => {
-            clearVarValues()
-            setHasVarMemory(false)
-          }}
           unfilledStrategy={unfilledStrategy}
           onUnfilledStrategyChange={setUnfilledStrategy}
           onClose={() => setFillEntry(null)}
@@ -2683,7 +2573,6 @@ export function Workspace({
             showNotice({ text: '已复制填充后的内容', kind: 'ok', note: `${text.length} 字符` })
           }}
           onCopyTemplate={() => void handleCopyEntry(fillEntry)}
-          onRemembered={() => setHasVarMemory(true)}
         />
       )}
 
@@ -2729,10 +2618,40 @@ export function Workspace({
           filled={riskRequest.filled}
           secret={riskRequest.secret}
           canRestore={riskRequest.canRestore}
-          loggedIn={loggedIn}
           onRestoreTemplate={confirmRiskAsTemplate}
           onSaveAnyway={confirmRiskSave}
           onCancel={closeRiskRequest}
+        />
+      )}
+
+      {legacyItems.length > 0 && (
+        <LegacyMigrationDialog
+          key={cloudUser.id}
+          userId={cloudUser.id}
+          items={legacyItems}
+          library={cloudLibrary}
+          runWithReauth={runWithReauth}
+          onComplete={() => setLegacyItems([])}
+          onClose={() => setLegacyItems([])}
+        />
+      )}
+
+      {reauthOpen && (
+        <ReauthDialog
+          email={cloudUser.email}
+          onAuthenticated={(user) => finishReauth(user)}
+          onClose={() => finishReauth()}
+        />
+      )}
+
+      {conflict && (
+        <ConflictDialog
+          server={conflict.server}
+          busy={saving}
+          onSaveAsNew={handleConflictSaveAs}
+          onOverwrite={handleConflictOverwrite}
+          onDiscard={handleConflictDiscard}
+          onClose={() => setConflict(null)}
         />
       )}
 
@@ -2741,11 +2660,7 @@ export function Workspace({
           open
           onClose={() => setAccountOpen(false)}
           session={cloudSession}
-          syncStatus={syncStatus}
-          onStatus={setSyncStatus}
-          onSessionReady={handleSessionReady}
           onLogout={handleLogout}
-          onRetrySync={handleRetrySync}
         />
       )}
     </div>

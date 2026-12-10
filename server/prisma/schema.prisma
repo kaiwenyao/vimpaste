@@ -45,15 +45,15 @@ model Session {
 }
 
 model Collection {
-  id        Int      @id @default(autoincrement())
+  id        Int       @id @default(autoincrement())
   name      String
-  color     String   @default("#c96442")
-  order     Int      @default(0)
+  color     String    @default("#c96442")
+  order     Int       @default(0)
   ownerId   Int
-  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  owner     User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   snippets  Snippet[]
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
 
   @@unique([name, ownerId])
   @@index([ownerId])
@@ -66,16 +66,16 @@ enum SnippetKind {
 
 model Snippet {
   /// 客户端生成的 UUID：离线新建的条目在同步前就有稳定 id，不需要 id 重映射
-  id      String      @id @db.Uuid
-  kind    SnippetKind
-  title   String
-  /// 标题是否由正文首行自动生成；由服务端保存，刷新后仍能恢复对应 UI 状态
-  titleAuto Boolean @default(false)
-  content String
+  id        String      @id @db.Uuid
+  kind      SnippetKind
+  title     String
+  /// 标题是否由正文首行自动生成；null 表示历史行，由前端按首行推断
+  titleAuto Boolean?    @default(false)
+  content   String
   /// 备注：这个片段是做什么的（可选元信息，null 视为无备注）
-  note    String?
+  note      String?
   /// 仅 command 有意义；取值由前端 isLangId() 白名单校验后写入
-  langId  String      @default("plaintext")
+  langId    String      @default("plaintext")
 
   pinned     Boolean   @default(false)
   usageCount Int       @default(0)

@@ -1,7 +1,7 @@
 {
   "name": "VimPaste — 支持 Vim 的临时代码编辑器",
   "short_name": "VimPaste",
-  "description": "为 AI 生成命令准备的、支持 Vim 的临时代码编辑器。所有内容仅在浏览器本地处理。",
+  "description": "支持 Vim 的云端命令与 Prompt 片段库，片段保存在你的自托管服务器。",
   "lang": "zh-CN",
   "start_url": "./",
   "scope": "./",

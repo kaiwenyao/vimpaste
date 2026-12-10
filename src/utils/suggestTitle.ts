@@ -9,7 +9,14 @@
  * 认不出来时退回「第一行」（deriveTitle），保证永远有一个可读的标题。
  */
 import type { SnippetKind } from '../storage/snippets'
-import { deriveTitle } from '../storage/history'
+
+/** 第一条非空行压缩为标题；供旧数据自动标题推断与导入兜底。 */
+export function deriveTitle(content: string): string {
+  const firstLine = content.split('\n').find((line) => line.trim() !== '') ?? ''
+  const collapsed = firstLine.trim().replace(/\s+/g, ' ')
+  if (!collapsed) return '（空）'
+  return collapsed.length > 48 ? `${collapsed.slice(0, 48)}…` : collapsed
+}
 
 /** Prompt 建议标题的最大长度（含省略号） */
 export const SUGGESTED_TITLE_MAX_CHARS = 40

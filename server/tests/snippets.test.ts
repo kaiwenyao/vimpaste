@@ -114,6 +114,25 @@ describe.skipIf(!dbUp)('Snippet API', () => {
     expect(res.json().data.updatedAt).toBeGreaterThan(baseUpdatedAt)
   })
 
+  it('历史 titleAuto=NULL 原样返回，交由前端按首行推断', async () => {
+    await createAs(alice.cookie, {
+      title: 'echo historical',
+      content: 'echo historical',
+      titleAuto: false,
+    })
+    await ctx.prisma.snippet.update({
+      where: { id: uuid(1) },
+      data: { titleAuto: null },
+    })
+    const list = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/snippets',
+      headers: { cookie: alice.cookie },
+    })
+    expect(list.statusCode).toBe(200)
+    expect(list.json().data[0].titleAuto).toBeNull()
+  })
+
   it('PATCH 的 baseUpdatedAt 不论较早或较晚，只要不相等就返回 409 和服务端版本', async () => {
     const created = await createAs(alice.cookie)
     const server = created.json().data

@@ -8,8 +8,6 @@ export interface SaveRiskDialogProps {
   secret: boolean
   /** 有已保存版本可以对照：才提供「保存为模板（还原占位符）」 */
   canRestore: boolean
-  /** 登录版：保存后还会同步到服务器 */
-  loggedIn: boolean
   onRestoreTemplate: () => void
   onSaveAnyway: () => void
   onCancel: () => void
@@ -25,7 +23,6 @@ export function SaveRiskDialog({
   filled,
   secret,
   canRestore,
-  loggedIn,
   onRestoreTemplate,
   onSaveAnyway,
   onCancel,
@@ -33,7 +30,7 @@ export function SaveRiskDialog({
   const cancelRef = useRef<HTMLButtonElement | null>(null)
   return (
     <Dialog open onClose={onCancel} title="保存前确认" initialFocusRef={cancelRef}>
-      <p className="confirm-text">保存会把这些值写进片段库{loggedIn ? '，并同步到服务器' : ''}。</p>
+      <p className="confirm-text">保存会把这些值上传到你的服务器。</p>
       <ul className="risk-list">
         {filled && <li>原占位符的位置被填进了值</li>}
         {secret && <li>正文里有疑似密钥（API Key / Token / 长串凭据）</li>}

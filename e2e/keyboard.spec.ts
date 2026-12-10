@@ -3,8 +3,8 @@ import {
   clearEditor,
   closeSettings,
   getDoc,
-  HISTORY_KEY,
   nav,
+  readHistory,
   openLibrary,
   openSettings,
   row,
@@ -93,7 +93,7 @@ test.describe('键盘操作：片段库 / 全局帮助 / 快速取用', () => {
       'ssh user@10.0.0.1 -p 2222',
     )
     // 模板原文没有被改写
-    const history = await page.evaluate((key) => localStorage.getItem(key) ?? '', HISTORY_KEY)
+    const history = JSON.stringify(await readHistory(page))
     expect(history).toContain('<HOST>')
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
@@ -190,7 +190,7 @@ test.describe('键盘操作：片段库 / 全局帮助 / 快速取用', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       'ssh user@10.0.0.1 -p 2222',
     )
-    const history = await page.evaluate((key) => localStorage.getItem(key) ?? '', HISTORY_KEY)
+    const history = JSON.stringify(await readHistory(page))
     expect(history).toContain('<HOST>')
     expect(history).not.toContain('10.0.0.1')
   })

@@ -26,6 +26,7 @@ declare global {
 }
 
 import { expect, type Locator, type Page } from '@playwright/test'
+import { e2eSnippet, serverFor } from './fixtures'
 
 /**
  * 保存按钮的无障碍名称随去向变化：新片段 =「保存到片段库」，编辑中 =「保存修改到「<标题>」」，
@@ -34,8 +35,8 @@ import { expect, type Locator, type Page } from '@playwright/test'
  */
 export const SAVE_BTN = /^保存(到片段库|修改)/
 export const SAVED_BTN = /当前内容已保存到片段库/
-/** 保存后的播报也跟去向走：新片段「已保存到本机」，编辑中「已保存对「标题」的修改」 */
-export const SAVE_TOAST = /^已保存(到本机|对「.+」的修改)$/
+/** 保存后的播报：新片段「已保存」，编辑中「已保存对「标题」的修改」 */
+export const SAVE_TOAST = /^已保存($|对「.+」的修改$)/
 
 export async function getDoc(page: Page): Promise<string> {
   await page.waitForFunction(() => window.__vimpaste !== undefined)
@@ -130,13 +131,7 @@ export async function finishSave(page: Page): Promise<void> {
   if (await risk.isVisible()) await risk.getByRole('button', { name: '仍然保存' }).click()
   const popover = page.locator('.save-name-popover')
   if (await popover.isVisible()) {
-    const localOnly = popover.getByRole('radio', { name: /^仅本机/ })
-    if (await localOnly.isVisible()) {
-      await localOnly.check()
-      await popover.getByRole('button', { name: '仅保存在本机' }).click()
-    } else {
-      await popover.getByRole('textbox', { name: '片段标题' }).press('Enter')
-    }
+    await popover.getByRole('textbox', { name: '片段标题' }).press('Enter')
     await expect(popover).toHaveCount(0)
   }
 }
@@ -331,13 +326,13 @@ export async function openTrash(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
 }
 
-// Phase 2 普通用例仍在工作区的本机缓存里验证编辑器行为；生产入口始终已登录。
-export const HISTORY_KEY = 'vimpaste.snippets.v2.7'
-
 export function readHistory(page: Page): Promise<Record<string, unknown>[]> {
-  return page.evaluate(
-    (k) => JSON.parse(localStorage.getItem(k) ?? '[]') as Record<string, unknown>[],
-    HISTORY_KEY,
+  return Promise.resolve(serverFor(page).rows as unknown as Record<string, unknown>[])
+}
+
+export function seedHistory(page: Page, entries: Record<string, unknown>[]): void {
+  serverFor(page).rows = entries.map((entry) =>
+    e2eSnippet(entry as Parameters<typeof e2eSnippet>[0]),
   )
 }
 

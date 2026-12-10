@@ -6,16 +6,9 @@ import { IconHelp, IconMenu, IconSettings, IconShield, IconUser } from './icons'
 /** 片段库、详情、回收站都算「片段库」这一页 */
 export type AppView = 'editor' | 'library'
 
-/** 账号入口的状态：全库同步情况放进这里，不与「当前片段」的保存状态混在一起 */
 export interface AccountNavState {
-  loggedIn: boolean
-  /** 完整邮箱只在账号菜单里展开；导航按钮上不放账号名 */
-  email: string | null
-  /** 一行同步说明（上次同步时间 / 同步中 / 同步暂停） */
-  syncSummary: string
-  syncing: boolean
+  email: string
   onOpenAccount: () => void
-  onRetrySync: () => void
 }
 
 export interface AppNavProps {
@@ -32,9 +25,8 @@ export interface AppNavProps {
   onOpenHelp: () => void
   theme: ThemePreference
   onThemeChange: (theme: ThemePreference) => void
-  /** null = 匿名构建（没有账号这回事） */
-  account: AccountNavState | null
-  /** 匿名 / 未登录时的隐私说明：窄屏菜单底部常驻 */
+  account: AccountNavState
+  /** 云端保存说明：窄屏菜单底部常驻 */
   privacyLabel: string
 }
 
@@ -125,42 +117,30 @@ export function AppNav({
             <IconHelp size={16} />
             <span aria-hidden="true">帮助</span>
           </button>
-          {account && (
-            <Menu
-              label="账号"
-              triggerClassName="btn ghost nav-account"
-              trigger={
-                <>
-                  <IconUser size={15} />
-                  <span aria-hidden="true">{account.loggedIn ? '账号' : '登录'}</span>
-                </>
-              }
-              triggerTitle={account.loggedIn ? '账号与同步' : '登录以同步片段库'}
-              entries={
-                account.loggedIn
-                  ? [
-                      {
-                        type: 'info',
-                        // 完整邮箱与全库同步情况只在这个菜单里展开
-                        content: (
-                          <>
-                            <strong className="menu-info-title">{account.email}</strong>
-                            <span className="menu-info-line">{account.syncSummary}</span>
-                          </>
-                        ),
-                      },
-                      { type: 'separator' },
-                      {
-                        type: 'item',
-                        label: account.syncing ? '同步中…' : '立即同步',
-                        onSelect: account.onRetrySync,
-                      },
-                      { type: 'item', label: '账号设置', onSelect: account.onOpenAccount },
-                    ]
-                  : [{ type: 'item', label: '登录或注册', onSelect: account.onOpenAccount }]
-              }
-            />
-          )}
+          <Menu
+            label="账号"
+            triggerClassName="btn ghost nav-account"
+            trigger={
+              <>
+                <IconUser size={15} />
+                <span aria-hidden="true">账号</span>
+              </>
+            }
+            triggerTitle="账号"
+            entries={[
+              {
+                type: 'info',
+                content: (
+                  <>
+                    <strong className="menu-info-title">{account.email}</strong>
+                    <span className="menu-info-line">片段保存在你的服务器</span>
+                  </>
+                ),
+              },
+              { type: 'separator' },
+              { type: 'item', label: '账号设置', onSelect: account.onOpenAccount },
+            ]}
+          />
         </>
       ) : (
         <Menu
@@ -182,22 +162,8 @@ export function AppNav({
             { type: 'item', label: '编辑器设置', onSelect: onOpenSettings },
             // 触屏上没有键盘可「快捷键」，入口叫「使用帮助」，内容先讲触屏流程
             { type: 'item', label: '使用帮助', onSelect: onOpenHelp },
-            ...(account
-              ? [
-                  { type: 'separator' as const },
-                  account.loggedIn
-                    ? {
-                        type: 'item' as const,
-                        label: '账号与同步',
-                        onSelect: account.onOpenAccount,
-                      }
-                    : {
-                        type: 'item' as const,
-                        label: '登录或注册',
-                        onSelect: account.onOpenAccount,
-                      },
-                ]
-              : []),
+            { type: 'separator' as const },
+            { type: 'item' as const, label: '账号', onSelect: account.onOpenAccount },
             { type: 'separator' },
             // 页脚样式：小字 + 盾牌图标，不可聚焦，看起来不像一个可以点的菜单项
             {

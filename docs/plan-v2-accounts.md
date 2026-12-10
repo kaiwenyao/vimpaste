@@ -1,6 +1,10 @@
 # VimPaste v2 开发计划：账号、云端持久化与「命令 / Prompt」双类型库
 
-> 状态：已实施（Phase 0–8 随 v2 PR 落地）。本文档是 v2 的唯一计划来源，v1 方案见 [PROJECT_PLAN.md](../PROJECT_PLAN.md)。
+> 状态：已实施（Phase 0–8 随 v2 PR 落地）。本文档是 v2 的历史计划来源，v1 方案见 [PROJECT_PLAN.md](../PROJECT_PLAN.md)。
+>
+> **v3 替代说明**：本文的本地优先、后台同步、匿名版、「仅本机」、同步队列与冲突副本设计已由
+> [plan-v3-cloud-only.md](plan-v3-cloud-only.md) Phase 1–3 取代。账号、收藏夹 / 标签和部署拓扑仍有参考价值；
+> 当前浏览器只保存界面偏好，片段直接读写服务端。
 >
 > 实施说明（与原方案的差异，均为兼容性取舍）：
 >

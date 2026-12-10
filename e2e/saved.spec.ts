@@ -1,6 +1,5 @@
 import { expect, test, type Page } from './fixtures'
 import {
-  HISTORY_KEY,
   K3S,
   K3S_REPLACED,
   K3S_ROW,
@@ -80,7 +79,7 @@ test.describe('手动保存与片段库', () => {
 
     // 没有任何自动保存：编辑内容不落盘
     await page.waitForTimeout(1500)
-    expect(await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)).toBeNull()
+    expect(await readHistory(page)).toHaveLength(0)
     // 状态只在上下文栏显示一处：状态栏不再重复「本机草稿」
     await expect(contextBar(page)).toContainText('未保存')
     await expect(statusBar(page)).not.toContainText('本机草稿')
@@ -89,7 +88,7 @@ test.describe('手动保存与片段库', () => {
     await saveViaToolbar(page)
     await expect(contextBar(page)).toContainText('已保存')
     await expect(statusBar(page)).not.toContainText('已保存')
-    expect(await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)).toContain('YOUR_TOKEN')
+    expect(JSON.stringify(await readHistory(page))).toContain('YOUR_TOKEN')
 
     // 刷新：编辑器从空白开始，片段保留在库中
     await page.reload()
@@ -110,7 +109,7 @@ test.describe('手动保存与片段库', () => {
     await setDoc(page, K3S)
     await copyButton(page).click()
     await expect(page.getByRole('status')).toHaveText('已复制全部内容')
-    expect(await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)).toBeNull()
+    expect(await readHistory(page)).toHaveLength(0)
   })
 
   test('Ctrl/Cmd+S 手动保存（类型已选定时不再弹类型选择）', async ({ page }) => {
@@ -121,9 +120,9 @@ test.describe('手动保存与片段库', () => {
     // 命名框不是阻塞式弹窗：回车即保存
     await expect(page.locator('.save-name-popover')).toBeVisible()
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('status')).toHaveText('已保存在本机 · 待同步')
+    await expect(page.getByRole('status')).toHaveText('已保存')
     await expect(page.getByRole('dialog')).toHaveCount(0)
-    expect(await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)).toContain('YOUR_TOKEN')
+    expect(JSON.stringify(await readHistory(page))).toContain('YOUR_TOKEN')
   })
 
   test('详情展示完整信息：类型 / 语言 / 统计 / 全文，行号不进正文也不进选区', async ({ page }) => {
@@ -145,7 +144,7 @@ test.describe('手动保存与片段库', () => {
     const props = detail.locator('.detail-props')
     await expect(props).toContainText('Shell / Bash')
     await expect(props).toContainText(String(K3S.length))
-    await expect(props).toContainText('属性与同步详情')
+    await expect(props).toContainText('属性')
 
     // 全文逐字保留；每个逻辑行一个 .cm-line，行号 1..5 在 gutter 里且 aria-hidden
     expect(await detailText(page)).toBe(K3S)
@@ -222,7 +221,7 @@ test.describe('手动保存与片段库', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(K3S_REPLACED)
     // 片段原文没被改写：预览正文、片段库存储都还是 YOUR_TOKEN
     expect(await detailText(page)).toBe(K3S)
-    const stored = await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)
+    const stored = JSON.stringify(await readHistory(page))
     expect(stored).toContain('YOUR_TOKEN')
     expect(stored).not.toContain('MY_TOKEN')
     // 也没有多出一条片段（窄屏当前在详情页，直接看存储）
@@ -376,10 +375,8 @@ test.describe('手动保存与片段库', () => {
     // 初始焦点在「继续编辑」：回车不会丢东西
     await expect(dialog.getByRole('button', { name: '继续编辑' })).toBeFocused()
     await dialog.getByRole('button', { name: '保存并继续' }).click()
-    expect(await getDoc(page)).toBe(K3S)
-    expect(await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)).toContain(
-      '--restart=always',
-    )
+    await expect.poll(() => getDoc(page)).toBe(K3S)
+    expect(JSON.stringify(await readHistory(page))).toContain('--restart=always')
 
     // 再次制造未保存修改：「继续编辑」原地不动
     const DISCARDED = K3S.replace('YOUR_TOKEN', 'DISCARDED')
@@ -398,9 +395,7 @@ test.describe('手动保存与片段库', () => {
     await dockerDetail.getByRole('button', { name: '在编辑器中打开' }).click()
     await dialog.getByRole('button', { name: '放弃修改' }).click()
     expect(await getDoc(page)).toBe(DOCKER_CHANGED)
-    expect(await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)).not.toContain(
-      'DISCARDED',
-    )
+    expect(JSON.stringify(await readHistory(page))).not.toContain('DISCARDED')
   })
 
   test('片段库支持搜索；删除单条可撤销；清空片段库走确认框', async ({ page }) => {
@@ -728,7 +723,7 @@ test.describe('片段标题与备注；编辑身份在上下文栏显示一次',
     await setDoc(page, K3S)
     await saveViaToolbar(page)
     // 保存后的提示只属于编辑器这一页
-    await expect(page.getByRole('status')).toHaveText(/^已保存到本机/)
+    await expect(page.getByRole('status')).toHaveText(/^已保存$/)
 
     await openLibrary(page)
     // 切到片段库：「已保存到本机」不该跟着过来
