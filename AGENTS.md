@@ -27,4 +27,5 @@ cd server && npm run lint && npm run typecheck
 
 - 颜色、字号、间距、圆角、动效都走 `src/styles/tokens.css` 的令牌；三套主题共用同一套骨架。
 - 对比度由 `tests/unit/themeContrast.test.ts` 守护：正文/说明/注释 ≥ 4.5∶1，可操作边界/焦点 ≥ 3∶1。
-- 不引入 UI 框架、远程字体、Service Worker 或第三方 polyfill；不改变「内容只在本机处理」的隐私承诺。
+- 不引入 UI 框架、远程字体、Service Worker 或第三方 polyfill。
+- 片段内容只写服务端；浏览器只存 `vimpaste.prefs.v1` 白名单内的界面偏好，不引入第三方上报。

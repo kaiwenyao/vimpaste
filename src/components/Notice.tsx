@@ -65,9 +65,9 @@ export function Notice({ notice, onDismiss }: { notice: NoticeState; onDismiss: 
 }
 
 export interface SaveFailure {
-  reason: 'too-long' | 'storage' | 'empty' | 'full'
-  /** 保存失败那一刻的字符数（用于解释超限） */
+  reason: 'too-long' | 'empty' | 'retry' | 'fatal'
   chars: number
+  message?: string
 }
 
 export const SNIPPET_LIMIT_LABEL = '100,000'
@@ -93,15 +93,13 @@ export function SaveAlert({
   return (
     <div className="editor-alert" role="alert">
       <div className="editor-alert-text">
-        <strong>没能保存到片段库</strong>
+        <strong>保存失败 · 内容还在编辑器里</strong>
         <span>
           {failure.reason === 'too-long'
             ? `内容 ${failure.chars.toLocaleString('en-US')} 字符，超过单条上限 ${SNIPPET_LIMIT_LABEL} 字符。`
             : failure.reason === 'empty'
               ? '编辑器是空的，没有可保存的内容。'
-              : failure.reason === 'full'
-                ? '片段库已满，而且每一条都已置顶，没有可以腾出位置的条目。请先取消置顶，或删除一条。'
-                : '本机浏览器存储写入失败（通常是空间已满或被禁用）。'}
+              : (failure.message ?? '请求未完成，请重试。')}
         </span>
         <span className="editor-alert-note">内容还在编辑器里，没有丢。</span>
       </div>
@@ -112,7 +110,7 @@ export function SaveAlert({
         <button type="button" className="btn outline sm" onClick={onDownload}>
           下载为文件
         </button>
-        {failure.reason === 'storage' && (
+        {failure.reason === 'retry' && (
           <button type="button" className="btn primary sm" onClick={onRetry}>
             重试保存
           </button>

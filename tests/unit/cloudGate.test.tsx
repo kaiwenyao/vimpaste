@@ -1,5 +1,4 @@
-/** 唯一入口：会话恢复前/未登录只显示登录页，登录与旧数据合并完成后才挂载工作区。 */
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -11,54 +10,41 @@ const mocks = vi.hoisted(() => ({
   collections: vi.fn(),
 }))
 
-vi.mock('../../src/cloud/session', () => ({
-  restoreSession: (...args: unknown[]) => mocks.restore(...args),
-  startCloudSession: (...args: unknown[]) => mocks.start(...args),
-  localStoreAfterLogout: vi.fn(),
-}))
+vi.mock('../../src/cloud/session', async (importOriginal) => {
+  const actual = (await importOriginal()) as Record<string, unknown>
+  return {
+    ...actual,
+    restoreSession: (...args: unknown[]) => mocks.restore(...args),
+    startCloudSession: (...args: unknown[]) => mocks.start(...args),
+  }
+})
 
-vi.mock('../../src/cloud/api', () => ({
-  cloudApi: {
-    login: (...args: unknown[]) => mocks.login(...args),
-    register: (...args: unknown[]) => mocks.register(...args),
-    collections: (...args: unknown[]) => mocks.collections(...args),
-  },
-}))
+vi.mock('../../src/cloud/api', async (importOriginal) => {
+  const actual = (await importOriginal()) as Record<string, unknown> & {
+    cloudApi: Record<string, unknown>
+  }
+  return {
+    ...actual,
+    cloudApi: {
+      ...actual.cloudApi,
+      login: mocks.login,
+      register: mocks.register,
+      collections: mocks.collections,
+      logout: vi.fn(async () => {}),
+    },
+  }
+})
 
 import { CloudGate } from '../../src/cloud/CloudGate'
 import type { CloudSession } from '../../src/cloud/session'
-import { LocalSnippetStore } from '../../src/storage/SnippetStore'
-import { LOCAL_SNIPPET_STORAGE, type Snippet } from '../../src/storage/snippets'
-
-const USER = { id: 7, email: 'ops@example.com', name: null }
-
-function fakeSession(localUnsynced: Snippet[] = []) {
-  const store = new LocalSnippetStore(LOCAL_SNIPPET_STORAGE)
-  return {
-    user: USER,
-    store,
-    localUnsynced,
-    mergeLocal: vi.fn(),
-    keepLocal: vi.fn(),
-    engine: {
-      currentStatus: () => ({ state: 'idle' as const, lastSyncAt: null }),
-      stop: vi.fn(),
-      retryNow: vi.fn(),
-    },
-    destroy: vi.fn(async () => {}),
-  }
-}
-
-function asSession(session: ReturnType<typeof fakeSession>): CloudSession {
-  return session as unknown as CloudSession
-}
+import { createTestSession, TEST_USER } from './cloudTestUtils'
 
 beforeEach(() => {
   localStorage.clear()
   window.location.hash = ''
   mocks.restore.mockResolvedValue(null)
-  mocks.login.mockResolvedValue(USER)
-  mocks.register.mockResolvedValue(USER)
+  mocks.login.mockResolvedValue(TEST_USER)
+  mocks.register.mockResolvedValue(TEST_USER)
   mocks.collections.mockResolvedValue([])
 })
 
@@ -78,65 +64,44 @@ describe('CloudGate', () => {
     expect(screen.getByLabelText('密码')).toHaveAttribute('autocomplete', 'current-password')
     expect(screen.queryByRole('navigation', { name: '全局导航' })).not.toBeInTheDocument()
     expect(document.querySelector('.cm-content')).toBeNull()
-    expect(screen.queryByRole('button', { name: '关闭' })).not.toBeInTheDocument()
   })
 
-  it('恢复期间不挂载编辑器；恢复成功后进入该账号的工作区', async () => {
+  it('恢复期间不挂载编辑器；恢复成功后进入该账号工作区', async () => {
     let settle: ((session: CloudSession | null) => void) | null = null
     mocks.restore.mockReturnValue(
       new Promise((resolve) => {
         settle = resolve
       }),
     )
-    const session = fakeSession()
+    const { session } = createTestSession()
     render(<CloudGate />)
     expect(screen.getByRole('status')).toHaveTextContent('正在检查登录状态')
     expect(document.querySelector('.cm-content')).toBeNull()
-
-    await act(async () => settle?.(asSession(session)))
+    await act(async () => settle?.(session))
     expect(await screen.findByRole('navigation', { name: '全局导航' })).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: '登录 VimPaste' })).not.toBeInTheDocument()
   })
 
-  it('登录成功后建立会话并进入工作区', async () => {
+  it('登录成功后建立纯内存会话并进入工作区', async () => {
     const user = userEvent.setup()
-    const session = fakeSession()
-    mocks.start.mockResolvedValue(asSession(session))
+    const { session } = createTestSession()
+    mocks.start.mockResolvedValue(session)
     render(<CloudGate />)
-    await user.type(await screen.findByRole('textbox', { name: '邮箱' }), USER.email)
+    await user.type(await screen.findByRole('textbox', { name: '邮箱' }), TEST_USER.email)
     await user.type(screen.getByLabelText('密码'), 'password-123')
     await user.click(screen.getByRole('button', { name: /^登录$/ }))
-
     expect(await screen.findByRole('navigation', { name: '全局导航' })).toBeInTheDocument()
-    expect(mocks.login).toHaveBeenCalledWith(USER.email, 'password-123')
-    expect(mocks.start).toHaveBeenCalledOnce()
+    expect(mocks.start).toHaveBeenCalledWith(TEST_USER)
   })
 
-  it('有匿名片段时先完成合并选择，不会提前显示工作区', async () => {
+  it('退出登录后回到登录门，不保留工作区', async () => {
     const user = userEvent.setup()
-    const now = Date.now()
-    const local: Snippet = {
-      id: 'local-only-id',
-      title: '匿名片段',
-      content: 'echo local',
-      langId: 'plaintext',
-      createdAt: now,
-      updatedAt: now,
-    }
-    const session = fakeSession([local])
-    mocks.start.mockResolvedValue(asSession(session))
+    const { session } = createTestSession()
+    mocks.restore.mockResolvedValue(session)
     render(<CloudGate />)
-    await user.type(await screen.findByRole('textbox', { name: '邮箱' }), USER.email)
-    await user.type(screen.getByLabelText('密码'), 'password-123')
-    await user.click(screen.getByRole('button', { name: /^登录$/ }))
-
-    expect(await screen.findByRole('heading', { name: '本机片段尚未合并' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: /^账号$/ }))
+    await user.click(screen.getByRole('menuitem', { name: '账号设置' }))
+    await user.click(screen.getByRole('button', { name: '退出登录' }))
+    expect(await screen.findByRole('heading', { name: '登录 VimPaste' })).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: '全局导航' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '暂不合并' }))
-    await waitFor(() =>
-      expect(screen.getByRole('navigation', { name: '全局导航' })).toBeInTheDocument(),
-    )
-    expect(session.keepLocal).toHaveBeenCalledOnce()
-    expect(session.mergeLocal).not.toHaveBeenCalled()
   })
 })

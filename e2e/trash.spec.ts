@@ -11,7 +11,6 @@ import {
   K3S,
   K3S_ROW,
   clearEditor,
-  HISTORY_KEY,
   isNarrow,
   openEditorView,
   openLibrary,
@@ -25,7 +24,6 @@ import {
 } from './helpers'
 
 const ITEM = K3S_ROW
-const DAY = 24 * 60 * 60 * 1000
 
 /** 桌面右侧预览也有同名恢复 / 删除按钮：行内动作统一限定在列表里 */
 function trashList(page: Page) {
@@ -65,8 +63,8 @@ test.describe('回收站（登录态本机缓存路径）', () => {
     await expect(trashList(page).getByText(/剩余 30 天/)).toBeVisible()
     await expect(page.getByText(/保留 30 天/)).toBeVisible()
     // 登录态会明确标出尚未送达服务端的墓碑。
-    await expect(page.getByText('未同步')).toHaveCount(1)
-    await expect(page.getByLabel('尚未同步到服务器')).toHaveCount(1)
+    await expect(page.getByText('未同步')).toHaveCount(0)
+    await expect(page.getByLabel('尚未同步到服务器')).toHaveCount(0)
     // 每一行自带删除时间
     await expect(page.locator('.trash-row .row-meta').first()).toContainText('删除于 ')
 
@@ -143,7 +141,7 @@ test.describe('回收站（登录态本机缓存路径）', () => {
       .getByRole('button', { name: /^彻底删除「curl · get\.k3s\.io/ })
       .click()
     const purge = page.getByRole('dialog', { name: /^彻底删除「curl · get\.k3s\.io/ })
-    await expect(purge).toContainText('这条内容会立即从服务器和这台设备上删除，无法恢复。')
+    await expect(purge).toContainText('这条内容会立即从服务器永久删除，无法恢复。')
     await expect(purge.getByRole('button', { name: '取消' })).toBeFocused()
     expect(await readHistory(page)).toHaveLength(1)
     // 按 Esc：只关闭，不删
@@ -215,54 +213,6 @@ test.describe('回收站（登录态本机缓存路径）', () => {
     await expect(page.getByRole('status')).toHaveText('已恢复到片段库')
     await expect(row(page, ITEM)).toBeVisible()
     expect((await readHistory(page))[0].deletedAt).toBeFalsy()
-  })
-
-  test('超过 30 天的墓碑：打开应用即清除，回收站与存储里都不再出现', async ({ page }) => {
-    await page.goto('/')
-    await page.evaluate(
-      ({ key, day }) => {
-        const now = Date.now()
-        localStorage.setItem(
-          key,
-          JSON.stringify([
-            {
-              id: 'fresh',
-              title: '今天删的',
-              content: 'echo fresh',
-              langId: 'shell',
-              createdAt: 1,
-              updatedAt: 2,
-              deletedAt: now - 1000,
-            },
-            {
-              id: 'expired',
-              title: '31 天前删的',
-              content: 'echo old',
-              langId: 'shell',
-              createdAt: 3,
-              updatedAt: 4,
-              deletedAt: now - 31 * day,
-            },
-          ]),
-        )
-      },
-      { key: HISTORY_KEY, day: DAY },
-    )
-
-    await page.reload()
-    await page.evaluate(() => {
-      window.location.hash = '/trash'
-    })
-    await expect(page.getByRole('heading', { name: '回收站' })).toBeVisible()
-
-    // 到期的没了，没到期的还在
-    await expect(trashList(page).getByText('今天删的')).toBeVisible()
-    await expect(trashList(page).getByText('31 天前删的')).toHaveCount(0)
-
-    // 而且是真的从存储里清掉了（不是只隐藏）
-    await expect
-      .poll(async () => (await readHistory(page)).map((r) => r.id).join(','))
-      .toBe('fresh')
   })
 
   test('片段库为空时回收站入口仍可用；片段仍在库里（回收站为空 ≠ 片段没了）', async ({ page }) => {

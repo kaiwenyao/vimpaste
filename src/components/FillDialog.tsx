@@ -6,18 +6,12 @@ import type { Snippet } from '../storage/snippets'
 import { copyText } from '../utils/clipboard'
 import { fillContent, fillFields } from '../utils/fill'
 import type { UnfilledStrategy } from '../detection/variables'
-import { lastVarValues, rememberVarValues } from '../utils/varfill'
 
 export interface SnippetFillDialogProps {
   /** 要填充的已保存片段：只读它的正文，绝不改写 */
   entry: Snippet
   /** 桌面是居中弹窗，窄屏是贴底面板（软键盘出现时仍能继续填） */
   variant?: 'center' | 'sheet'
-  /** 是否在这台设备记住填写的值（偏好，默认关闭） */
-  remember: boolean
-  onRememberChange: (remember: boolean) => void
-  hasMemory: boolean
-  onClearMemory: () => void
   /** 未填字段的处理方式（与编辑器共用同一份偏好） */
   unfilledStrategy?: UnfilledStrategy
   onUnfilledStrategyChange?: (strategy: UnfilledStrategy) => void
@@ -26,8 +20,6 @@ export interface SnippetFillDialogProps {
   onCopied: (text: string) => void
   /** 复制原模板（不替换任何占位符） */
   onCopyTemplate: () => void
-  /** 记住的值写进本机之后：调用方刷新「清除记住的值」入口 */
-  onRemembered?: () => void
 }
 
 /**
@@ -39,25 +31,15 @@ export interface SnippetFillDialogProps {
 export function SnippetFillDialog({
   entry,
   variant = 'center',
-  remember,
-  onRememberChange,
-  hasMemory,
-  onClearMemory,
   unfilledStrategy,
   onUnfilledStrategyChange,
   onClose,
   onCopied,
   onCopyTemplate,
-  onRemembered,
 }: SnippetFillDialogProps) {
   const kind = entry.kind ?? 'command'
   const fields = useMemo(() => fillFields(kind, entry.content), [kind, entry.content])
-  const [values, setValues] = useState<Record<string, string>>(() =>
-    lastVarValues(
-      entry.id,
-      fields.map((f) => f.key),
-    ),
-  )
+  const [values, setValues] = useState<Record<string, string>>({})
   const [fillState, setFillState] = useState<FillCopyState>({ state: 'idle' })
   const [localStrategy, setLocalStrategy] = useState<UnfilledStrategy>('keep')
   const activeStrategy = unfilledStrategy ?? localStrategy
@@ -71,10 +53,6 @@ export function SnippetFillDialog({
       // 剪贴板没写进去：已填的值原样留着，给出可重试与可手动复制的替换结果
       setFillState({ state: 'err', text: filled })
       return
-    }
-    if (remember) {
-      rememberVarValues(entry.id, values)
-      onRemembered?.()
     }
     setFillState({ state: 'ok' })
     onCopied(filled)
@@ -103,10 +81,6 @@ export function SnippetFillDialog({
         onCopyTemplate={onCopyTemplate}
         unfilledStrategy={activeStrategy}
         onUnfilledStrategyChange={changeStrategy}
-        remember={remember}
-        onRememberChange={onRememberChange}
-        hasMemory={hasMemory}
-        onClearMemory={onClearMemory}
         onClose={onClose}
         firstFieldRef={firstFieldRef}
       />

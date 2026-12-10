@@ -8,6 +8,9 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import { HelpDialog } from '../../src/components/HelpDialog'
+import { createTestSession, makeApiSnippet, type MemoryTransport } from './cloudTestUtils'
+import { sanitizeSnippet } from '../../src/storage/snippets'
+import { deriveTitle } from '../../src/utils/suggestTitle'
 
 const K3S = [
   "curl -sfL https://get.k3s.io | K3S_TOKEN='YOUR_TOKEN' sh -s - server \\",
@@ -30,8 +33,41 @@ function getDoc(): string {
   return window.__vimpaste?.getDoc() ?? ''
 }
 
+let activeTransport: MemoryTransport | null = null
+
 function stored<T = Record<string, unknown>>(): T[] {
+  if (activeTransport) return activeTransport.snippets() as T[]
   return JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]') as T[]
+}
+
+function renderApp() {
+  const raw = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]') as unknown[]
+  const seed = raw
+    .map(sanitizeSnippet)
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+    .map((entry) =>
+      makeApiSnippet({
+        id: entry.id,
+        kind: entry.kind ?? 'command',
+        title: entry.title,
+        titleAuto: entry.titleAuto ?? entry.title === deriveTitle(entry.content),
+        content: entry.content,
+        note: entry.note ?? null,
+        langId: entry.langId,
+        pinned: entry.pinned === true,
+        usageCount: entry.usageCount ?? 0,
+        lastUsedAt: entry.lastUsedAt ?? null,
+        collectionId: entry.collectionId ?? null,
+        tags: entry.tags ?? [],
+        createdAt: entry.createdAt,
+        updatedAt: entry.updatedAt,
+        deletedAt: entry.deletedAt ?? null,
+      }),
+    )
+  const context = createTestSession(seed)
+  activeTransport = context.transport
+  localStorage.removeItem(HISTORY_KEY)
+  return render(<App initialSession={context.session} initialCollections={[]} />)
 }
 
 /**
@@ -124,11 +160,15 @@ async function startPrompt(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('menuitem', { name: '新建 Prompt' }))
 }
 
-/** 让所有写入都失败：模拟浏览器存储已满 / 被禁用 */
-function breakStorage() {
-  return vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-    throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
-  })
+function mockClipboard() {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  return writeText
+}
+
+async function openVars(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: '填充变量' }))
+  return within(document.querySelector('.side-panel') as HTMLElement)
 }
 
 /** 让 Clipboard API 与降级复制都失败 */
@@ -141,6 +181,7 @@ function breakClipboard() {
 }
 
 beforeEach(() => {
+  activeTransport = null
   localStorage.clear()
   window.location.hash = ''
   delete document.documentElement.dataset.theme
@@ -149,19 +190,20 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  activeTransport = null
   vi.restoreAllMocks()
 })
 
 describe('App 基础渲染与可访问性', () => {
   it('渲染品牌、全局导航、隐私状态与可访问名称', () => {
-    render(<App />)
+    renderApp()
     expect(screen.getByRole('button', { name: 'VimPaste' })).toBeInTheDocument()
     expect(screen.getByRole('navigation', { name: '全局导航' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '编辑器' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('button', { name: /^片段库/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '设置' })).toBeInTheDocument()
-    // 匿名版：内容只在这台设备上
-    expect(document.querySelector('.statusbar .privacy')).toHaveTextContent('仅本机 · 不上传')
+    // 状态栏显示云端连接状态，不再显示匿名隐私徽标
+    expect(document.querySelector('.statusbar .privacy')).toHaveTextContent('已连接 · 云端保存')
     // 手动保存模型：编辑器为空时保存与复制都不可用
     expect(screen.getByRole('button', { name: '复制' })).toBeDisabled()
     expect(saveBtn()).toBeDisabled()
@@ -179,7 +221,7 @@ describe('App 基础渲染与可访问性', () => {
   })
 
   it('第一次输入后编辑条出现；空态的主按钮是中性描边禁用态', async () => {
-    render(<App />)
+    renderApp()
     const copy = screen.getByRole('button', { name: '复制' })
     expect(copy).toBeDisabled()
     expect(copy).toHaveClass('outline')
@@ -191,18 +233,18 @@ describe('App 基础渲染与可访问性', () => {
   })
 
   it('空白编辑器显示空态：粘贴入口、新建 Prompt 与隐私说明', () => {
-    render(<App />)
+    renderApp()
     expect(screen.getByRole('heading', { name: '粘贴或输入命令' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '粘贴内容' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '新建 Prompt' })).toBeInTheDocument()
-    expect(screen.getByText('内容只在这台设备上处理，不上传')).toBeInTheDocument()
+    expect(screen.getByText('编辑在浏览器中完成；保存会直接写入你的服务器')).toBeInTheDocument()
     expect(screen.getByText(/也可以直接按/)).toHaveTextContent('Ctrl/Cmd+V')
     expect(document.querySelector('.context-bar')).toHaveTextContent('新建命令')
   })
 
   it('空态在 Vim Normal 下写明键位，并可一键切到普通编辑器（焦点回到正文）', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     const line = screen.getByText(/Vim 键位 · 按/)
     expect(line).toHaveTextContent('按 i 开始输入')
     // Vim 的 p 粘贴的是内部寄存器，不是系统剪贴板：不能教用户按 p 粘贴
@@ -219,7 +261,7 @@ describe('App 基础渲染与可访问性', () => {
 
   it('状态栏的模式徽标是按钮：点开就是三种键位的单选菜单', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     await user.click(screen.getByRole('button', { name: '编辑器模式：NORMAL' }))
     const menu = screen.getByRole('menu', { name: '编辑器键位' })
     expect(within(menu).getByRole('menuitemradio', { name: 'Vim' })).toBeChecked()
@@ -230,7 +272,7 @@ describe('App 基础渲染与可访问性', () => {
 
   it('切换颜色主题：同步 html[data-theme] 并持久化（偏好不含编辑内容）', async () => {
     const user = userEvent.setup()
-    const { unmount } = render(<App />)
+    const { unmount } = renderApp()
     let dialog = await openSettings(user)
     const systemRadio = within(dialog).getByRole('radio', { name: '跟随系统' })
     // 没选过主题：默认「跟随系统」（测试环境里系统是深色）
@@ -247,7 +289,7 @@ describe('App 基础渲染与可访问性', () => {
 
     // "刷新"：重挂载后主题保留
     unmount()
-    render(<App />)
+    renderApp()
     dialog = await openSettings(user)
     expect(within(dialog).getByRole('radio', { name: '雾灰浅色' })).toBeChecked()
     expect(document.documentElement.dataset.theme).toBe('light')
@@ -268,7 +310,7 @@ describe('App 基础渲染与可访问性', () => {
       dispatchEvent: vi.fn(),
     })) as unknown as typeof window.matchMedia
     try {
-      render(<App />)
+      renderApp()
       expect(document.documentElement.dataset.theme).toBe('light')
     } finally {
       window.matchMedia = original
@@ -297,7 +339,7 @@ describe('App 基础渲染与可访问性', () => {
       dispatchEvent: vi.fn(),
     })) as unknown as typeof window.matchMedia
     try {
-      render(<App />)
+      renderApp()
       expect(document.documentElement.dataset.theme).toBe('dark')
 
       // 系统切到浅色：无需重开应用，界面立刻跟着变
@@ -325,7 +367,7 @@ describe('App 基础渲染与可访问性', () => {
 describe('设置面板', () => {
   it('可打开、有对话框语义，含外观与键位两组；关闭后焦点回到「设置」', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     const dialog = await openSettings(user)
     expect(within(dialog).getByRole('radio', { name: '跟随系统' })).toBeChecked()
     expect(within(dialog).getByRole('slider', { name: '字体大小' })).toHaveValue('14')
@@ -343,7 +385,7 @@ describe('设置面板', () => {
 
   it('切换键位模式：即时生效并持久化（偏好不含编辑内容）', async () => {
     const user = userEvent.setup()
-    const { unmount } = render(<App />)
+    const { unmount } = renderApp()
     let dialog = await openSettings(user)
     await user.click(within(dialog).getByRole('radio', { name: /普通编辑器/ }))
     expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').editorMode).toBe('standard')
@@ -355,7 +397,7 @@ describe('设置面板', () => {
     unmount()
 
     // "刷新"：重挂载后键位模式保留（状态栏不再显示 Vim 模式徽章）
-    render(<App />)
+    renderApp()
     expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').editorMode).toBe('standard')
     expect(screen.getByLabelText('编辑器模式：—')).toBeInTheDocument()
 
@@ -367,7 +409,7 @@ describe('设置面板', () => {
 
   it('调整字体大小：CSS 变量即时生效并持久化，越界值被钳制', async () => {
     const user = userEvent.setup()
-    const { unmount } = render(<App />)
+    const { unmount } = renderApp()
     let dialog = await openSettings(user)
     fireEvent.change(within(dialog).getByRole('slider', { name: '字体大小' }), {
       target: { value: '18' },
@@ -378,7 +420,7 @@ describe('设置面板', () => {
     expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').fontSize).toBe(18)
 
     unmount()
-    render(<App />)
+    renderApp()
     expect(document.documentElement.style.getPropertyValue('--editor-font-size')).toBe('18px')
 
     // 越界值被钳制到允许范围
@@ -393,7 +435,7 @@ describe('设置面板', () => {
 
   it('长行折行：编辑条上的开关，开了之后持久化', async () => {
     const user = userEvent.setup()
-    const { unmount } = render(<App />)
+    const { unmount } = renderApp()
     // 编辑条在正文为空时隐藏：先写点内容
     setDoc(K3S)
     const wrap = await waitFor(() => screen.getByRole('button', { name: '折行' }))
@@ -403,7 +445,7 @@ describe('设置面板', () => {
     expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').lineWrap).toBe(true)
 
     unmount()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     expect(await waitFor(() => screen.getByRole('button', { name: '折行' }))).toHaveAttribute(
       'aria-pressed',
@@ -415,26 +457,26 @@ describe('设置面板', () => {
 describe('首次提示与帮助面板', () => {
   it('首次使用提示显示核心流程且可关闭（持久化）', async () => {
     const user = userEvent.setup()
-    const { unmount } = render(<App />)
+    const { unmount } = renderApp()
     expect(screen.getByText(/粘贴命令 →/)).toHaveTextContent(']v')
     expect(screen.getByText(']v')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '关闭提示' }))
     unmount()
-    render(<App />)
+    renderApp()
     expect(screen.queryByText(/粘贴命令 →/)).not.toBeInTheDocument()
     expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').hintDismissed).toBe(true)
   })
 
   it('非 Vim 键位不提示 ]v，改成按钮的说法', async () => {
     localStorage.setItem(PREFS_KEY, JSON.stringify({ editorMode: 'standard' }))
-    render(<App />)
+    renderApp()
     expect(screen.queryByText(']v')).not.toBeInTheDocument()
     expect(screen.getByText(/用「下一个占位符」定位变量/)).toBeInTheDocument()
   })
 
   it('帮助面板从设置进入：优先当前键位与复制保存，可关闭', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     const settings = await openSettings(user)
     await user.click(within(settings).getByRole('button', { name: '快捷键帮助' }))
     const dialog = screen.getByRole('dialog', { name: '快捷键与使用帮助' })
@@ -452,31 +494,20 @@ describe('首次提示与帮助面板', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('匿名构建的帮助面板不提收藏夹，隐私说明写明无后端', () => {
+  it('帮助面板说明收藏夹、服务端保存与浏览器偏好边界', () => {
     render(<HelpDialog open onClose={() => {}} editorMode="vim" />)
-    expect(screen.queryByText(/收藏夹/)).not.toBeInTheDocument()
-    expect(screen.getByText(/无后端、无账号、无统计/)).toBeInTheDocument()
-  })
-
-  it('登录版帮助面板说明收藏夹管理；隐私说明按登录状态切换', () => {
-    render(<HelpDialog open onClose={() => {}} editorMode="vim" cloudMode loggedIn />)
     expect(screen.getByText('收藏夹', { selector: 'summary' })).toBeInTheDocument()
     expect(screen.getByText(/把条目移动到收藏夹/)).toBeInTheDocument()
     expect(screen.getByText(/default 是系统收藏夹/)).toBeInTheDocument()
-    expect(screen.getByText(/标为「仅本机」的片段/)).toBeInTheDocument()
-  })
-
-  it('登录版未登录时：隐私说明说清「登录后才上传」', () => {
-    render(<HelpDialog open onClose={() => {}} editorMode="vim" cloudMode loggedIn={false} />)
-    expect(screen.getByText(/未登录时与本地版一样/)).toBeInTheDocument()
-    expect(screen.queryByText(/收藏夹（自托管登录版）/)).not.toBeInTheDocument()
+    expect(screen.getByText(/浏览器不持久化片段内容/)).toBeInTheDocument()
+    expect(screen.queryByText(/标为「仅本机」的片段/)).not.toBeInTheDocument()
   })
 })
 
 describe('编辑内容与占位符', () => {
   it('写入 K3s 命令后出现占位符导航与计数，且可点击', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await waitFor(() => {
       expect(screen.getByRole('group', { name: '占位符导航' })).toHaveTextContent('1 个待替换')
@@ -494,7 +525,7 @@ describe('编辑内容与占位符', () => {
   })
 
   it('语言自动检测为 Shell（防抖后）；编辑条标出自动识别', async () => {
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await waitFor(() => {
       expect(screen.getByRole('combobox', { name: '语言' })).toHaveValue('shell')
@@ -504,7 +535,7 @@ describe('编辑内容与占位符', () => {
 
   it('手动选择语言后自动检测不再覆盖，可一键恢复自动识别', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     const select = await waitFor(() => screen.getByRole('combobox', { name: '语言' }))
     await user.selectOptions(select, 'json')
@@ -519,7 +550,7 @@ describe('编辑内容与占位符', () => {
 
   it('清空编辑器：非空时先确认，确认后清空并开始新片段', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await user.click(screen.getByRole('button', { name: '新建' }))
     await user.click(screen.getByRole('menuitem', { name: '清空编辑器' }))
@@ -536,7 +567,7 @@ describe('编辑内容与占位符', () => {
 
   it('清空编辑器：本来就是空的就直接清，不弹确认框', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     await user.click(screen.getByRole('button', { name: '新建' }))
     await user.click(screen.getByRole('menuitem', { name: '清空编辑器' }))
     expect(screen.queryByRole('dialog', { name: '清空编辑器？' })).not.toBeInTheDocument()
@@ -545,7 +576,7 @@ describe('编辑内容与占位符', () => {
 
   it('清空确认框：Esc（cancel 事件）只关闭，内容原封不动', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await waitFor(() => expect(saveBtn()).toBeEnabled())
     await user.click(screen.getByRole('button', { name: '新建' }))
@@ -569,7 +600,7 @@ describe('复制与隐私', () => {
   it('复制内容与编辑器逐字一致；按钮与播报由同一个结果驱动', async () => {
     const user = userEvent.setup()
     const writeText = mockClipboard()
-    render(<App />)
+    renderApp()
     const replaced = K3S.replace('YOUR_TOKEN', 'MY_TOKEN')
     setDoc(replaced)
     const copyBtn = screen.getByRole('button', { name: '复制' })
@@ -588,7 +619,7 @@ describe('复制与隐私', () => {
   it('命令里还有占位符时照样复制原文，并就地说明还剩几处', async () => {
     const user = userEvent.setup()
     const writeText = mockClipboard()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await waitFor(() => expect(screen.getByRole('button', { name: '复制' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: '复制' }))
@@ -599,7 +630,7 @@ describe('复制与隐私', () => {
   it('继续编辑后，「已复制」立即复位', async () => {
     const user = userEvent.setup()
     mockClipboard()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await waitFor(() => expect(screen.getByRole('button', { name: '复制' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: '复制' }))
@@ -613,7 +644,7 @@ describe('复制与隐私', () => {
   it('剪贴板不可用：不说「已复制」，保留重试与手动复制的出路', async () => {
     const user = userEvent.setup()
     breakClipboard()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await waitFor(() => expect(screen.getByRole('button', { name: '复制' })).toBeEnabled())
 
@@ -639,7 +670,7 @@ describe('复制与隐私', () => {
   it('剪贴板不可用时，「全选正文」把焦点与选区交给编辑器供手动复制', async () => {
     const user = userEvent.setup()
     breakClipboard()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await waitFor(() => expect(screen.getByRole('button', { name: '复制' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: '复制' }))
@@ -653,7 +684,7 @@ describe('复制与隐私', () => {
 
   it('编辑内容不进入偏好存储；刷新后编辑器为空、键位偏好保留', async () => {
     const user = userEvent.setup()
-    const { unmount } = render(<App />)
+    const { unmount } = renderApp()
     setDoc(K3S)
     // 修改一个偏好（切换到普通编辑器模式）
     const dialog = await openSettings(user)
@@ -664,7 +695,7 @@ describe('复制与隐私', () => {
     unmount()
 
     // "刷新"：重新挂载全新实例，编辑器从空白开始
-    render(<App />)
+    renderApp()
     expect(getDoc()).toBe('')
     expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').editorMode).toBe('standard')
   })
@@ -673,7 +704,7 @@ describe('复制与隐私', () => {
 describe('手动保存（唯一的入库入口）', () => {
   it('无自动保存：编辑不落盘；点「保存」写入；上下文栏在 未保存/已保存 间切换', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     // 不再有任何防抖自动保存：编辑后存储保持为空
     await new Promise((r) => setTimeout(r, 1900))
@@ -683,7 +714,7 @@ describe('手动保存（唯一的入库入口）', () => {
     expect(saveBtn()).toBeEnabled()
 
     await clickSave(user)
-    expect(await screen.findByRole('status')).toHaveTextContent('已保存到本机')
+    expect(await screen.findByRole('status')).toHaveTextContent('已保存')
     expect(stored()[0].content).toBe(K3S)
     expect(document.querySelector('.context-bar')).toHaveTextContent('已保存')
     expect(document.querySelector('.context-bar')).not.toHaveTextContent('未保存')
@@ -700,7 +731,7 @@ describe('手动保存（唯一的入库入口）', () => {
       configurable: true,
       value: { writeText: vi.fn().mockResolvedValue(undefined) },
     })
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await waitFor(() => expect(screen.getByRole('button', { name: '复制' })).toBeEnabled())
     await user.click(screen.getByRole('button', { name: '复制' }))
@@ -710,7 +741,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('Ctrl/Cmd+S 保存；无修改时按键不重复写入', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await waitFor(() => expect(saveBtn()).toBeEnabled())
     fireEvent.keyDown(window, { key: 's', ctrlKey: true })
@@ -727,11 +758,11 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('类型已经选定时直接保存：Prompt 形态下保存的就是 Prompt', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     await startPrompt(user)
     setDoc(PROMPT)
     await clickSave(user)
-    expect(await screen.findByRole('status')).toHaveTextContent('已保存到本机')
+    expect(await screen.findByRole('status')).toHaveTextContent('已保存')
     expect(stored<{ kind: string; langId: string }>()[0]).toMatchObject({
       kind: 'prompt',
       langId: 'markdown',
@@ -741,7 +772,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('草稿阶段切换类型保留正文，保存按切换后的类型入库', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(PROMPT)
     await waitFor(() => expect(saveBtn()).toBeEnabled())
     const props = await openProps(user)
@@ -753,7 +784,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('已保存片段可在属性面板改类型；再保存修改时不再询问', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
     expect(stored<{ kind: string }>()[0].kind).toBe('command')
@@ -780,7 +811,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('持续保存更新当前条目；清空后保存另一段内容产生新条目', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
     setDoc(K3S.replace('YOUR_TOKEN', 'MY_TOKEN'))
@@ -799,7 +830,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('编辑已有片段时粘贴新内容：保存写回原条目，不产生副本', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
     // 真实粘贴（DOM paste 事件）+ 内容整体替换：粘贴不得改变正在编辑的条目
@@ -822,7 +853,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('多条目时，粘贴后保存写回当前打开的条目，不影响其它条目', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     const DOCKER = 'docker run -d -p 80:80 nginx'
     // 条目 A：K3S
     setDoc(K3S)
@@ -852,7 +883,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('已保存片段的正文删到空再重输：保存的仍是这一条（身份只被明确的动作改变）', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
     const title = stored<{ title: string }>()[0].title
@@ -883,7 +914,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('正文清空后：「恢复已保存的内容」放回原文，「改为新建片段」解除关联', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
 
@@ -903,7 +934,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('与最近一条内容相同：清空后再保存会独立创建新条目', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
     await clearEditor(user)
@@ -914,7 +945,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('同一段正文按选定的类型分别保存：命令与 Prompt 各一条', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     const BODY = '检查 {{target}} 的磁盘占用并给出清理建议'
     setDoc(BODY)
     await clickSave(user)
@@ -929,7 +960,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('有未保存修改时打开另一条先确认：「保存并继续」先入库再载入', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     // 先入库两条
     setDoc(K3S)
     await clickSave(user)
@@ -957,7 +988,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('确认对话框选「放弃修改」：丢弃修改并继续；「继续编辑」原地不动', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
     const CHANGED = K3S.replace('YOUR_TOKEN', 'CHANGED_TOKEN')
@@ -987,7 +1018,7 @@ describe('手动保存（唯一的入库入口）', () => {
 
   it('没有未保存修改时打开另一条不弹确认', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
     await openLibrary(user)
@@ -1001,7 +1032,7 @@ describe('手动保存（唯一的入库入口）', () => {
 describe('保存结果以实际落盘为准', () => {
   it('超过单条上限：保存被拒并说明原因，内容留在编辑器里', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     const huge = 'a'.repeat(100_001)
     setDoc(huge)
     await waitFor(() =>
@@ -1013,7 +1044,7 @@ describe('保存结果以实际落盘为准', () => {
     await clickSave(user)
 
     const alert = screen.getByRole('alert')
-    expect(alert).toHaveTextContent('没能保存到片段库')
+    expect(alert).toHaveTextContent('保存失败 · 内容还在编辑器里')
     expect(alert).toHaveTextContent('100,001 字符，超过单条上限 100,000 字符')
     expect(alert).toHaveTextContent('内容还在编辑器里，没有丢')
     expect(alert).toHaveTextContent('复制内容')
@@ -1027,26 +1058,24 @@ describe('保存结果以实际落盘为准', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })
 
-  it('本机存储写入失败：不显示成功、不丢草稿，「重试保存」可用', async () => {
+  it('服务端 500：不显示成功、不丢草稿，「重试保存」可用', async () => {
     const user = userEvent.setup()
-    const broken = breakStorage()
-    render(<App />)
+    renderApp()
+    activeTransport!.failNext = { status: 500, message: '服务器暂不可用' }
     setDoc(K3S)
     await clickSave(user)
 
-    const alert = screen.getByRole('alert')
-    expect(alert).toHaveTextContent('没能保存到片段库')
-    expect(alert).toHaveTextContent('本机浏览器存储写入失败')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('保存失败 · 内容还在编辑器里')
+    expect(alert).toHaveTextContent('服务器暂不可用')
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
-    // 保存按钮仍是「保存到片段库」：这份内容还没有入库
     expect(saveBtn()).toHaveTextContent('保存到片段库')
     expect(getDoc()).toBe(K3S)
+    expect(stored()).toHaveLength(0)
 
-    // 存储恢复后重试：这次真的写进去了
-    broken.mockRestore()
     await user.click(within(alert).getByRole('button', { name: '重试保存' }))
     await finishSave(user)
-    expect(await screen.findByRole('status')).toHaveTextContent('已保存到本机')
+    expect(await screen.findByRole('status')).toHaveTextContent('已保存')
     expect(stored()[0].content).toBe(K3S)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
@@ -1058,8 +1087,8 @@ describe('保存结果以实际落盘为准', () => {
       configurable: true,
       value: { writeText },
     })
-    breakStorage()
-    render(<App />)
+    renderApp()
+    activeTransport!.failNext = { status: 500 }
     setDoc(K3S)
     await clickSave(user)
     await user.click(within(screen.getByRole('alert')).getByRole('button', { name: '复制内容' }))
@@ -1068,7 +1097,7 @@ describe('保存结果以实际落盘为准', () => {
 
   it('「保存并继续」要等写入成功才导航：写失败留在编辑器里处理', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     // 先入库一条，再在编辑器里准备另一段未保存的内容
     setDoc(K3S)
     await clickSave(user)
@@ -1077,8 +1106,8 @@ describe('保存结果以实际落盘为准', () => {
     setDoc(DRAFT)
     await waitFor(() => expect(saveBtn()).toBeEnabled())
 
-    // 存储坏掉后从片段库打开已保存的那条
-    const broken = breakStorage()
+    // 服务端失败后从片段库打开已保存的那条
+    activeTransport!.failNext = { status: 500 }
     await openLibrary(user)
     await user.click(screen.getByRole('button', { name: /^curl · get\.k3s\.io/ }))
     await user.click(screen.getByRole('button', { name: '在编辑器中打开' }))
@@ -1090,137 +1119,25 @@ describe('保存结果以实际落盘为准', () => {
     await finishSave(user)
 
     // 写失败：回到编辑器、草稿原样保留、失败说明可见；没有载入另一条
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('没能保存到片段库'))
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('保存失败 · 内容还在编辑器里'),
+    )
     expect(getDoc()).toBe(DRAFT)
     expect(screen.queryByRole('heading', { name: '片段库' })).not.toBeInTheDocument()
     expect(stored()).toHaveLength(1)
 
-    // 存储恢复后重试成功：草稿入库，不会悄悄跳走
-    broken.mockRestore()
+    // 服务端恢复后重试成功：草稿入库，不会悄悄跳走
     await user.click(within(screen.getByRole('alert')).getByRole('button', { name: '重试保存' }))
     await finishSave(user)
-    expect(await screen.findByRole('status')).toHaveTextContent('已保存到本机')
+    expect(await screen.findByRole('status')).toHaveTextContent('已保存')
     expect(stored()).toHaveLength(2)
     expect(getDoc()).toBe(DRAFT)
   })
 
-  it('片段库已满：命名框里就说明会清退哪一条，确认后才写入', async () => {
-    const user = userEvent.setup()
-    const now = Date.now()
-    localStorage.setItem(
-      HISTORY_KEY,
-      JSON.stringify(
-        Array.from({ length: 30 }, (_, i) => ({
-          id: `a${i}`,
-          title: `在用 ${i}`,
-          content: `content-${i}`,
-          langId: 'plaintext',
-          createdAt: now,
-          // i 越大越旧：最久未更新的是「在用 29」
-          updatedAt: now - i * 1000,
-          // 最旧的那条置顶：它不参与清退，候选顺延到「在用 28」
-          pinned: i === 29,
-        })),
-      ),
-    )
-    render(<App />)
-    setDoc('echo new one')
-    await waitFor(() => expect(saveBtn()).toBeEnabled())
-    // 属性面板提前说明会清退谁（置顶的「在用 29」不在候选里）
-    const props = await openProps(user)
-    expect(props.getByText(/片段库已满/)).toHaveTextContent('在用 28')
-
-    // 清退说明并进同一个命名框，不再连弹两次
-    await user.click(saveBtn())
-    const popover = document.querySelector('.save-name-popover') as HTMLElement
-    expect(popover).toHaveTextContent(
-      '片段库已满（上限 30 条）：保存后会把最久未更新的「在用 28」移入回收站，30 天内可恢复。',
-    )
-    // 不确认就不动任何东西
-    await user.click(within(popover).getByRole('button', { name: '取消' }))
-    expect(stored()).toHaveLength(30)
-    expect(stored().some((e) => e.title === '在用 28')).toBe(true)
-
-    await user.click(saveBtn())
-    await user.click(
-      within(document.querySelector('.save-name-popover') as HTMLElement).getByRole('button', {
-        name: '移入回收站并保存',
-      }),
-    )
-    const list = stored<{ title: string; deletedAt?: number | null }>()
-    // 在用条目仍是 30 条；被清退的那条带着墓碑留在存储里，没有被抹掉
-    expect(list.filter((e) => e.deletedAt == null)).toHaveLength(30)
-    expect(list).toHaveLength(31)
-    expect(list.find((e) => e.title === '在用 28')?.deletedAt).toEqual(expect.any(Number))
-    // 置顶的最旧条目安然无恙
-    expect(list.find((e) => e.title === '在用 29')?.deletedAt).toBeNull()
-    expect(list.some((e) => e.title.startsWith('echo new one') && e.deletedAt == null)).toBe(true)
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      '已保存到本机，并把最早的「在用 28」移入回收站',
-    )
-
-    // 回收站里看得到它（匿名版不标「未同步」）
-    await openLibrary(user)
-    await user.click(screen.getByRole('button', { name: /^回收站（1 条）/ }))
-    expect(await screen.findByRole('heading', { name: '回收站' })).toBeInTheDocument()
-    const trashList = screen.getByRole('region', { name: '回收站列表' })
-    expect(within(trashList).getByRole('button', { name: '恢复「在用 28」' })).toBeInTheDocument()
-    expect(screen.queryByLabelText('尚未同步到服务器')).not.toBeInTheDocument()
-  })
-
-  it('片段库已满且全部置顶：不清退，命名框说明原因并只留「取消」', async () => {
-    const user = userEvent.setup()
-    const now = Date.now()
-    localStorage.setItem(
-      HISTORY_KEY,
-      JSON.stringify(
-        Array.from({ length: 30 }, (_, i) => ({
-          id: `a${i}`,
-          title: `在用 ${i}`,
-          content: `content-${i}`,
-          langId: 'plaintext',
-          createdAt: now,
-          updatedAt: now - i * 1000,
-          pinned: true,
-        })),
-      ),
-    )
-    render(<App />)
-    setDoc('echo new one')
-    await waitFor(() => expect(saveBtn()).toBeEnabled())
-
-    await user.click(saveBtn())
-    const popover = document.querySelector('.save-name-popover') as HTMLElement
-    expect(popover).toHaveTextContent('每一条都已置顶')
-    expect(popover).toHaveTextContent('请先取消置顶，或删除一条')
-    // 没有可清退的条目：命名框里没有「保存」按钮，只有取消
-    expect(within(popover).queryByRole('button', { name: /并保存/ })).not.toBeInTheDocument()
-    expect(within(popover).getByRole('button', { name: '取消' })).toHaveFocus()
-
-    await user.click(within(popover).getByRole('button', { name: '取消' }))
-    // 一条都没动：没有新条目落盘，也没有条目被清退
-    const list = stored<{ title: string; deletedAt?: number | null }>()
-    expect(list).toHaveLength(30)
-    expect(list.every((e) => e.deletedAt == null)).toBe(true)
-  })
-})
-
-describe('Prompt 变量：填充并复制', () => {
-  function mockClipboard() {
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
-    return writeText
-  }
-
-  async function openVars(user: ReturnType<typeof userEvent.setup>) {
-    await user.click(await screen.findByRole('button', { name: '填充变量' }))
-    return within(document.querySelector('.side-panel') as HTMLElement)
-  }
-
   it('替换变量后复制，模板原文不变；没填完也能复制（默认保留原占位符）', async () => {
     const user = userEvent.setup()
     const writeText = mockClipboard()
-    render(<App />)
+    renderApp()
     await startPrompt(user)
     setDoc(PROMPT)
     const panel = await openVars(user)
@@ -1245,7 +1162,7 @@ describe('Prompt 变量：填充并复制', () => {
   it('部分填写：就地选择「留空」，选择记进偏好，原文仍不变', async () => {
     const user = userEvent.setup()
     const writeText = mockClipboard()
-    render(<App />)
+    renderApp()
     await startPrompt(user)
     setDoc(PROMPT)
     const panel = await openVars(user)
@@ -1265,7 +1182,7 @@ describe('Prompt 变量：填充并复制', () => {
   it('桌面上下文栏的主按钮是「填充并复制 · x/y」：没填完时打开面板并聚焦第一个未填字段', async () => {
     const user = userEvent.setup()
     mockClipboard()
-    render(<App />)
+    renderApp()
     await startPrompt(user)
     setDoc(PROMPT)
     const primary = await screen.findByRole('button', { name: /^填充并复制（已填写/ })
@@ -1288,7 +1205,7 @@ describe('Prompt 变量：填充并复制', () => {
   it('全部填完时主按钮直接复制，不再打开面板', async () => {
     const user = userEvent.setup()
     const writeText = mockClipboard()
-    render(<App />)
+    renderApp()
     await startPrompt(user)
     setDoc(PROMPT)
     const panel = await openVars(user)
@@ -1304,7 +1221,7 @@ describe('Prompt 变量：填充并复制', () => {
   it('复制失败：已填的值都还在，提供重试与可手动复制的结果', async () => {
     const user = userEvent.setup()
     breakClipboard()
-    render(<App />)
+    renderApp()
     await startPrompt(user)
     setDoc(PROMPT)
     const panel = await openVars(user)
@@ -1328,44 +1245,10 @@ describe('Prompt 变量：填充并复制', () => {
     expect(panel.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('变量记忆默认关闭：不开就不会把填写的值写进本机存储', async () => {
-    const user = userEvent.setup()
-    mockClipboard()
-    render(<App />)
-    await startPrompt(user)
-    setDoc(PROMPT)
-    const panel = await openVars(user)
-    expect(panel.getByRole('switch', { name: '在这台设备记住填写的值' })).not.toBeChecked()
-    await user.type(panel.getByRole('textbox', { name: '变量 语言 的值' }), 'Go')
-    await user.type(panel.getByRole('textbox', { name: '变量 读者 的值' }), '新人')
-    await user.click(panel.getByRole('button', { name: '填充并复制' }))
-    await screen.findByRole('status')
-    expect(localStorage.getItem(VARFILL_KEY)).toBeNull()
-  })
-
-  it('打开变量记忆后：复制成功才记住，关掉即清除', async () => {
-    const user = userEvent.setup()
-    mockClipboard()
-    render(<App />)
-    await startPrompt(user)
-    setDoc(PROMPT)
-    const panel = await openVars(user)
-    await user.click(panel.getByRole('switch', { name: '在这台设备记住填写的值' }))
-    await user.type(panel.getByRole('textbox', { name: '变量 语言 的值' }), 'Go')
-    await user.type(panel.getByRole('textbox', { name: '变量 读者 的值' }), '新人')
-    await user.click(panel.getByRole('button', { name: '填充并复制' }))
-    await screen.findByRole('status')
-    expect(localStorage.getItem(VARFILL_KEY)).toContain('Go')
-
-    // 关掉开关：记住的值随即清掉
-    await user.click(panel.getByRole('switch', { name: '在这台设备记住填写的值' }))
-    expect(localStorage.getItem(VARFILL_KEY)).toBeNull()
-  })
-
   it('复制原模板：不替换变量，复制的是正文本身', async () => {
     const user = userEvent.setup()
     const writeText = mockClipboard()
-    render(<App />)
+    renderApp()
     await startPrompt(user)
     setDoc(PROMPT)
     const panel = await openVars(user)
@@ -1391,7 +1274,7 @@ describe('命令占位符：填充并复制（原文不动）', () => {
   it('相同占位符合并成一个字段：填一次，所有出现位置一起替换；正文与保存状态都不变', async () => {
     const user = userEvent.setup()
     const writeText = mockClipboard()
-    render(<App />)
+    renderApp()
     setDoc(CMD)
 
     // 命令的主按钮仍是「复制全部」；编辑条上出现「填充变量」开关
@@ -1415,27 +1298,9 @@ describe('命令占位符：填充并复制（原文不动）', () => {
     expect(saveBtn()).toBeEnabled()
   })
 
-  it('命令也遵守「记住填写的值」：默认不落盘，打开后才写本机', async () => {
-    const user = userEvent.setup()
-    mockClipboard()
-    render(<App />)
-    setDoc(CMD)
-    await user.click(await screen.findByRole('button', { name: '填充变量' }))
-    const panel = within(document.querySelector('.side-panel') as HTMLElement)
-    await user.type(panel.getByRole('textbox', { name: '变量 YOUR_TOKEN 的值' }), 'abc123')
-    await user.click(panel.getByRole('button', { name: '填充并复制' }))
-    await screen.findByRole('status')
-    expect(localStorage.getItem(VARFILL_KEY)).toBeNull()
-
-    await user.click(panel.getByRole('switch', { name: '在这台设备记住填写的值' }))
-    await user.click(panel.getByRole('button', { name: '填充并复制' }))
-    await screen.findByRole('status')
-    expect(localStorage.getItem(VARFILL_KEY)).toContain('abc123')
-  })
-
   it('聚焦字段时正文里它的全部出现位置一起高亮', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(CMD)
     await user.click(await screen.findByRole('button', { name: '填充变量' }))
     const panel = within(document.querySelector('.side-panel') as HTMLElement)
@@ -1450,7 +1315,7 @@ describe('命令占位符：填充并复制（原文不动）', () => {
 describe('片段标题、备注与标签；编辑身份在上下文栏显示一次', () => {
   it('新片段的标题 / 备注 / 标签草稿随保存入库；保存后面板显示已入库的值', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     let props = await openProps(user)
     await user.type(props.getByRole('textbox', { name: '片段标题' }), '重装 k3s')
@@ -1476,7 +1341,7 @@ describe('片段标题、备注与标签；编辑身份在上下文栏显示一�
 
   it('编辑已有片段：标题失焦即入库，保存修改内容后自定义标题不被覆盖', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
     const autoTitle = stored<{ title: string }>()[0].title
@@ -1499,7 +1364,7 @@ describe('片段标题、备注与标签；编辑身份在上下文栏显示一�
 
   it('编辑已有片段：备注失焦即入库，清空备注即删除', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
 
@@ -1517,7 +1382,7 @@ describe('片段标题、备注与标签；编辑身份在上下文栏显示一�
 
   it('内容与最近一条相同但草稿标题不同：创建新条目而不覆盖旧条目', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
     await clearEditor(user)
@@ -1541,7 +1406,7 @@ describe('片段标题、备注与标签；编辑身份在上下文栏显示一�
 
   it('标题留空提交时恢复自动标题（取内容首行）', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
     const autoTitle = stored<{ title: string }>()[0].title
@@ -1559,7 +1424,7 @@ describe('片段标题、备注与标签；编辑身份在上下文栏显示一�
 
   it('属性面板按需出现，关闭后焦点回到入口', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     const toggle = await waitFor(() => screen.getByRole('button', { name: '属性' }))
     expect(document.querySelector('.side-panel')).toBeNull()
@@ -1581,7 +1446,7 @@ describe('片段库与预览', () => {
       configurable: true,
       value: { writeText },
     })
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     // 等语言识别完成再保存：预览里的语言才断言得到 Shell
     await waitFor(
@@ -1622,7 +1487,7 @@ describe('片段库与预览', () => {
 
   it('片段库空态给出回编辑器的入口；切到片段库再回来编辑器内容不丢', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await openLibrary(user)
     expect(screen.getByText('片段库是空的')).toBeInTheDocument()
@@ -1653,7 +1518,7 @@ describe('片段库与预览', () => {
         },
       ]),
     )
-    render(<App />)
+    renderApp()
     await openLibrary(user)
     // 行菜单 → 删除：先确认
     await user.click(screen.getByRole('button', { name: '更多操作：「curl 命令」' }))
@@ -1706,7 +1571,7 @@ describe('片段库与预览', () => {
         },
       ]),
     )
-    render(<App />)
+    renderApp()
     await openLibrary(user)
     await user.click(screen.getByRole('button', { name: '更多操作：「curl 命令」' }))
     await user.click(screen.getByRole('menuitem', { name: '删除' }))
@@ -1754,7 +1619,7 @@ describe('片段库与预览', () => {
         },
       ]),
     )
-    render(<App />)
+    renderApp()
     await openLibrary(user)
     await user.click(screen.getByRole('button', { name: '更多操作：「curl 命令」' }))
     await user.click(screen.getByRole('menuitem', { name: '删除' }))
@@ -1776,84 +1641,9 @@ describe('片段库与预览', () => {
     expect(stored()).toHaveLength(0)
   })
 
-  it('片段库已满时恢复被拒绝，不挤掉另一条在用条目', async () => {
-    const user = userEvent.setup()
-    const now = Date.now()
-    const active = Array.from({ length: 30 }, (_, i) => ({
-      id: `a${i}`,
-      title: `在用 ${i}`,
-      content: `content-${i}`,
-      langId: 'plaintext',
-      createdAt: now,
-      updatedAt: now - i,
-    }))
-    localStorage.setItem(
-      HISTORY_KEY,
-      JSON.stringify([
-        ...active,
-        {
-          id: 'trashed',
-          title: '被删的',
-          content: 'should-stay-in-trash',
-          langId: 'plaintext',
-          createdAt: now,
-          updatedAt: now - 1000,
-          deletedAt: now - 1000,
-        },
-      ]),
-    )
-    render(<App />)
-    window.location.hash = '#/trash'
-    window.dispatchEvent(new HashChangeEvent('hashchange'))
-    expect(await screen.findByRole('heading', { name: '回收站' })).toBeInTheDocument()
-    const trashList = screen.getByRole('region', { name: '回收站列表' })
-    expect(within(trashList).getByText('被删的')).toBeInTheDocument()
-
-    await user.click(within(trashList).getByRole('button', { name: '恢复「被删的」' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('片段库已满，请先删一条再恢复')
-    expect(within(trashList).getByText('被删的')).toBeInTheDocument()
-
-    const list = stored<{ id: string; deletedAt: number | null }>()
-    expect(list.filter((s) => s.deletedAt == null)).toHaveLength(30)
-    expect(list.find((s) => s.id === 'a29')).toBeDefined()
-    expect(list.find((s) => s.id === 'trashed')?.deletedAt).toEqual(expect.any(Number))
-  })
-
-  it('打开应用时清掉超过 30 天的墓碑（到期自动删除，本地路径靠惰性清理）', async () => {
-    const DAY = 24 * 60 * 60 * 1000
-    localStorage.setItem(
-      HISTORY_KEY,
-      JSON.stringify([
-        {
-          id: 'expired',
-          title: '31 天前删的',
-          content: 'old stuff',
-          langId: 'shell',
-          createdAt: 1,
-          updatedAt: 2,
-          deletedAt: Date.now() - 31 * DAY,
-        },
-        {
-          id: 'fresh',
-          title: '今天删的',
-          content: 'new stuff',
-          langId: 'shell',
-          createdAt: 3,
-          updatedAt: 4,
-          deletedAt: Date.now() - 1000,
-        },
-      ]),
-    )
-    render(<App />)
-    // 加载即清理：不用等定时器
-    await waitFor(() => {
-      expect(stored<{ id: string }>().map((r) => r.id)).toEqual(['fresh'])
-    })
-  })
-
   it('保存 → 刷新：编辑器为空，片段仍在库中且可恢复', async () => {
     const user = userEvent.setup()
-    const { unmount } = render(<App />)
+    const { unmount } = renderApp()
     setDoc(K3S)
     await waitFor(
       () => expect(screen.getByRole('combobox', { name: '语言' })).toHaveValue('shell'),
@@ -1862,8 +1652,10 @@ describe('片段库与预览', () => {
     await clickSave(user)
     unmount()
 
-    // "刷新"：编辑器从空白开始，片段库保留
-    render(<App />)
+    // "刷新"：从同一服务端数据库建立新内存会话，编辑器为空但服务端片段仍在。
+    const refreshed = createTestSession(activeTransport!.rows)
+    activeTransport = refreshed.transport
+    render(<App initialSession={refreshed.session} initialCollections={[]} />)
     expect(getDoc()).toBe('')
     await openLibrary(user)
     expect(screen.getByRole('button', { name: /^curl · get\.k3s\.io/ })).toBeInTheDocument()
@@ -1897,7 +1689,7 @@ describe('片段库与预览', () => {
         },
       ]),
     )
-    render(<App />)
+    renderApp()
     await openLibrary(user)
     await user.type(screen.getByRole('searchbox', { name: '搜索片段' }), 'kubectl')
     expect(screen.queryByRole('button', { name: /^docker 命令/ })).not.toBeInTheDocument()
@@ -1923,7 +1715,7 @@ describe('保存按钮文案与「当前改的是哪一条」的可见线索', (
   }
 
   it('新片段：可见文案是「保存到片段库」，无障碍名称同源并说明去向', async () => {
-    render(<App />)
+    renderApp()
     setDoc(K3S)
 
     const btn = await armedSaveBtn()
@@ -1939,7 +1731,7 @@ describe('保存按钮文案与「当前改的是哪一条」的可见线索', (
 
   it('编辑已有片段：按钮变成「保存修改」，名称带上条目标题；上下文栏写明是哪一条', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user) // 入库 → 编辑器进入「编辑中」
     const title = stored<{ title: string }>()[0].title
@@ -1958,7 +1750,7 @@ describe('保存按钮文案与「当前改的是哪一条」的可见线索', (
 
   it('已保存：按钮可见文字仍是「保存」并禁用，名称说明内容已入库；状态只在上下文栏', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
 
@@ -1975,7 +1767,7 @@ describe('保存按钮文案与「当前改的是哪一条」的可见线索', (
 
   it('未保存时标签页标题带 ● 标记，保存后恢复干净标题', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     // 空编辑器：没有未保存内容，标题保持基线
     expect(document.title).not.toContain('●')
 
@@ -1989,7 +1781,7 @@ describe('保存按钮文案与「当前改的是哪一条」的可见线索', (
 
   it('有未保存修改时离开页面会被拦下；保存后再离开不拦', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await waitFor(() => expect(saveBtn()).toBeEnabled())
 
@@ -2012,7 +1804,7 @@ describe('一次性填写与疑似密钥：保存前的提醒', () => {
 
   it('只填了占位符：上下文栏提示一次性填写，「保存修改」降为次要样式，可「放弃修改」', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
 
@@ -2032,7 +1824,7 @@ describe('一次性填写与疑似密钥：保存前的提醒', () => {
 
   it('占位符之外也有改动：不提示一次性填写，保存仍是主样式', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
 
@@ -2045,7 +1837,7 @@ describe('一次性填写与疑似密钥：保存前的提醒', () => {
 
   it('填入疑似密钥后保存：先确认，默认聚焦「取消」，可「仍然保存」', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
 
@@ -2054,7 +1846,7 @@ describe('一次性填写与疑似密钥：保存前的提醒', () => {
     await user.click(saveBtn())
 
     const dialog = screen.getByRole('dialog', { name: '保存前确认' })
-    expect(dialog).toHaveTextContent('保存会把这些值写进片段库')
+    expect(dialog).toHaveTextContent('保存会把这些值上传到你的服务器')
     expect(dialog).not.toHaveTextContent('同步到服务器')
     expect(dialog).toHaveTextContent('原占位符的位置被填进了值')
     expect(dialog).toHaveTextContent('疑似密钥')
@@ -2075,7 +1867,7 @@ describe('一次性填写与疑似密钥：保存前的提醒', () => {
 
   it('「保存为模板（还原占位符）」：把填进去的值换回占位符再入库，正文同步还原', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
 
@@ -2095,7 +1887,7 @@ describe('一次性填写与疑似密钥：保存前的提醒', () => {
 
   it('新片段里的疑似密钥：没有已保存版本可对照，只给「仍然保存」与「取消」', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc('export OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz012345')
     await waitFor(() => expect(saveBtn()).toBeEnabled())
     await user.click(saveBtn())
@@ -2114,7 +1906,7 @@ describe('一次性填写与疑似密钥：保存前的提醒', () => {
 
   it('正文里没有占位符、也没有疑似密钥：直接保存，不打扰', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc('kubectl get pods -A')
     await clickSave(user)
     expect(screen.queryByRole('dialog', { name: '保存前确认' })).not.toBeInTheDocument()
@@ -2125,7 +1917,7 @@ describe('一次性填写与疑似密钥：保存前的提醒', () => {
 describe('首次保存的命名框与自动标题', () => {
   it('预填建议标题；回车按输入框保存；取消不保存', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await waitFor(() => expect(saveBtn()).toBeEnabled())
 
@@ -2158,7 +1950,7 @@ describe('首次保存的命名框与自动标题', () => {
 
   it('Esc 也保存：用的是建议标题，并记为自动生成', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await waitFor(() => expect(saveBtn()).toBeEnabled())
     await user.click(saveBtn())
@@ -2173,7 +1965,7 @@ describe('首次保存的命名框与自动标题', () => {
 
   it('片段库里自动生成的标题用次要色，悬停提示「点击补一个标题」；点了就地补标题', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     setDoc(K3S)
     await clickSave(user)
     await openLibrary(user)
@@ -2226,7 +2018,7 @@ describe('首次保存的命名框与自动标题', () => {
         },
       ]),
     )
-    render(<App />)
+    renderApp()
     await openLibrary(user)
 
     const auto = screen.getByRole('button', { name: /^docker run -d/ }).querySelector('.row-title')
@@ -2255,7 +2047,6 @@ describe('从 JSON 导入', () => {
       content: 'echo imported',
       langId: 'shell',
       pinned: false,
-      localOnly: false,
       tags: [],
       createdAt: new Date(NOW - 1000).toISOString(),
       updatedAt: new Date(NOW).toISOString(),
@@ -2283,7 +2074,7 @@ describe('从 JSON 导入', () => {
         },
       ]),
     )
-    render(<App />)
+    renderApp()
     await openLibrary(user)
     await user.click(screen.getByRole('button', { name: '片段库操作' }))
     await user.click(screen.getByRole('menuitem', { name: '从 JSON 导入' }))
@@ -2311,7 +2102,7 @@ describe('从 JSON 导入', () => {
 
   it('格式不对时说明原因，不写任何数据', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     await openLibrary(user)
     await user.click(screen.getByRole('button', { name: '片段库操作' }))
     await user.click(screen.getByRole('menuitem', { name: '从 JSON 导入' }))
@@ -2323,43 +2114,36 @@ describe('从 JSON 导入', () => {
     expect(stored()).toHaveLength(0)
   })
 
-  it('超出上限时先说明：置顶不被清退，被清退的进回收站', async () => {
+  it('服务端失败时整批不写，已有片段保持不变', async () => {
     const user = userEvent.setup()
     localStorage.setItem(
       HISTORY_KEY,
-      JSON.stringify(
-        Array.from({ length: 30 }, (_, i) => ({
-          id: `a${i}`,
-          title: `在用 ${i}`,
-          content: `content-${i}`,
-          langId: 'plaintext',
+      JSON.stringify([
+        {
+          id: 'a',
+          title: '已有',
+          content: 'echo hi',
+          langId: 'shell',
           createdAt: NOW,
-          // i 越大越新；第 0 条最旧且置顶 —— 它不会被清退
-          updatedAt: NOW + i,
-          pinned: i === 0,
-        })),
-      ),
+          updatedAt: NOW,
+        },
+      ]),
     )
-    render(<App />)
+    renderApp()
     await openLibrary(user)
     await user.click(screen.getByRole('button', { name: '片段库操作' }))
     await user.click(screen.getByRole('menuitem', { name: '从 JSON 导入' }))
-
-    await pickFile(user, exportFile([item({ id: 'new-1', content: 'echo imported' })]))
+    await pickFile(
+      user,
+      exportFile([
+        item({ id: 'new-1', content: 'echo one' }),
+        item({ id: 'new-2', content: 'echo two' }),
+      ]),
+    )
     const dialog = await screen.findByRole('dialog', { name: '从 JSON 导入' })
-    expect(dialog).toHaveTextContent('将新增 1 条，跳过 0 条重复')
-    expect(dialog).toHaveTextContent('超出 1 条')
-    expect(dialog).toHaveTextContent('置顶条目不会被清退')
-    expect(dialog).toHaveTextContent('移入回收站')
-    // 导入保留原始时间戳：这条比库里所有条目都旧，所以会直接进回收站——预览里要说清楚
-    expect(dialog).toHaveTextContent('1 条是这次导入的条目')
-
-    await user.click(within(dialog).getByRole('button', { name: '导入 1 条' }))
-    const list = stored<{ id: string; deletedAt: number | null }>()
-    expect(list.filter((s) => s.deletedAt == null)).toHaveLength(30)
-    // 置顶的 a0 还在库里；被清退的是时间戳最旧的那条（刚导入的 new-1），它在回收站里
-    expect(list.find((s) => s.id === 'a0')?.deletedAt).toBeNull()
-    expect(list.find((s) => s.id === 'new-1')?.deletedAt).toEqual(expect.any(Number))
-    expect(list.some((s) => s.id === 'a29')).toBe(true)
+    activeTransport!.failNext = { status: 500, message: 'batch 失败' }
+    await user.click(within(dialog).getByRole('button', { name: '导入 2 条' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('整批未导入')
+    expect(stored<{ id: string }>().map((entry) => entry.id)).toEqual(['a'])
   })
 })

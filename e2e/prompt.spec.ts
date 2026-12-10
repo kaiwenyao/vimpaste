@@ -3,12 +3,12 @@ import {
   closePanel,
   copyRawTemplate,
   getDoc,
-  HISTORY_KEY,
   isNarrow,
   openDetail,
   openEditorView,
   openLibrary,
   openPropsPanel,
+  readHistory,
   openVarsPanel,
   saveViaToolbar,
   setDoc,
@@ -59,7 +59,7 @@ test.describe('Prompt 类型片段', () => {
     await expect(vars.getByRole('textbox', { name: '变量 语言 的值' })).toBeVisible()
     await expect(vars.getByRole('button', { name: '填充并复制' })).toBeEnabled()
     await expect(vars.getByRole('radio', { name: /保留原占位符/ })).toBeChecked()
-    await expect(vars.getByRole('switch', { name: '在这台设备记住填写的值' })).not.toBeChecked()
+    await expect(vars.getByRole('switch', { name: '在这台设备记住填写的值' })).toHaveCount(0)
     // 复制前可预览替换结果
     await vars.getByText('预览替换结果').click()
     await expect(vars.locator('.fill-preview')).toContainText('{{语言}}')
@@ -139,28 +139,22 @@ test.describe('Prompt 类型片段', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(FILLED)
     // 原文不动；没点保存就不入库
     expect(await getDoc(page)).toBe(PROMPT)
-    expect(await page.evaluate((key) => localStorage.getItem(key), HISTORY_KEY)).toBeNull()
+    expect(await readHistory(page)).toHaveLength(0)
   })
 
-  test('变量记忆：默认不记；开启后只在复制成功时记住，关掉即清除', async ({ page }) => {
+  test('变量值只保留在内存中，没有记忆开关或 varfill 存储', async ({ page }) => {
     await page.goto('/')
     await startNew(page, 'Prompt')
     await setDoc(page, PROMPT)
     const vars = await fillVars(page)
-
+    await expect(vars.getByRole('switch', { name: '在这台设备记住填写的值' })).toHaveCount(0)
+    await expect(
+      vars.getByText('填写的值只保留在当前页面内存中，不会写入浏览器存储。'),
+    ).toBeVisible()
     await vars.getByRole('button', { name: '填充并复制' }).click()
     await expect(page.getByRole('status')).toHaveText('已复制填充后的内容')
-    // 开关没开：填写的值不落盘
     expect(await page.evaluate((k) => localStorage.getItem(k), VARFILL_KEY)).toBeNull()
-
-    await vars.getByRole('switch', { name: '在这台设备记住填写的值' }).click()
-    await vars.getByRole('button', { name: '填充并复制' }).click()
-    await expect(vars.getByRole('button', { name: '清除记住的值' })).toBeVisible()
-    expect(await page.evaluate((k) => localStorage.getItem(k), VARFILL_KEY)).toContain('TypeScript')
-
-    // 关掉开关：记住的值随即清掉
-    await vars.getByRole('switch', { name: '在这台设备记住填写的值' }).click()
-    expect(await page.evaluate((k) => localStorage.getItem(k), VARFILL_KEY)).toBeNull()
+    expect(await getDoc(page)).toBe(PROMPT)
   })
 
   test('填充并复制失败：按钮不说已复制，已填的值保留，可重试或手动复制', async ({ page }) => {
@@ -185,7 +179,7 @@ test.describe('Prompt 类型片段', () => {
     // 已填的值都还在；结果文本可选可复制
     await expect(vars.getByRole('textbox', { name: '变量 语言 的值' })).toHaveValue('TypeScript')
     await expect(vars.getByRole('textbox', { name: '替换后的内容' })).toHaveValue(FILLED)
-    // 失败时不写入变量记忆
+    // 失败时也不写任何变量值存储
     expect(await page.evaluate((k) => localStorage.getItem(k), VARFILL_KEY)).toBeNull()
     // 模板原文不变
     expect(await getDoc(page)).toBe(PROMPT)

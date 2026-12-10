@@ -1,6 +1,6 @@
 /**
  * 非敏感偏好存储：只允许保存显式白名单内的偏好
- * （编辑器键位、字号、颜色主题、提示关闭状态、命令长行折行、是否记住变量填写值）。
+ * （编辑器键位、字号、颜色主题、提示关闭状态、命令长行折行、未填变量策略、片段库排序）。
  * 编辑器内容绝不写入 localStorage / sessionStorage / IndexedDB / URL / 日志。
  */
 
@@ -19,11 +19,6 @@ export interface Prefs {
   hintDismissed: boolean
   /** 颜色主题偏好；'system' = 跟随系统的明暗设置（没有保存过主题时的默认值） */
   theme: ThemePreference
-  /**
-   * 在这台设备记住 Prompt 变量填过的值。默认关闭：填进去的常是给具体项目的细节，
-   * 属于「仅本地」的数据，由用户显式开启（开启时界面说明只存在本机，并提供清除入口）。
-   */
-  rememberVarValues: boolean
   /**
    * 命令的长行自动折行。null = 从没选过：桌面默认横向滚动（绝不改变内容），
    * 窄屏默认折行——390 px 下不折行时第一行的占位符会落在可视区外。
@@ -47,7 +42,6 @@ export const DEFAULT_PREFS: Prefs = {
   fontSize: 14,
   hintDismissed: false,
   theme: DEFAULT_THEME,
-  rememberVarValues: false,
   lineWrap: null,
   unfilledStrategy: 'keep',
   librarySort: 'updated',
@@ -87,7 +81,6 @@ function sanitize(raw: unknown): Prefs {
         : DEFAULT_PREFS.hintDismissed,
     // 已有的主题选择原样保留；从没选过（或值非法）时跟随系统
     theme: isThemePreference(source.theme) ? source.theme : DEFAULT_THEME,
-    rememberVarValues: source.rememberVarValues === true,
     // 只有显式的 true / false 才算数；其它值（含旧版本没有这个字段）视为「没选过」
     lineWrap: typeof source.lineWrap === 'boolean' ? source.lineWrap : null,
     unfilledStrategy: isUnfilledStrategy(source.unfilledStrategy)

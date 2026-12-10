@@ -7,12 +7,6 @@ import type { Snippet, SnippetKind } from '../storage/snippets'
 import { formatFullTime, formatRelativeTime } from '../utils/time'
 import { nextColor } from '../utils/collections'
 import { copyText } from '../utils/clipboard'
-import {
-  clearVarValues,
-  hasRememberedVarValues,
-  lastVarValues,
-  rememberVarValues,
-} from '../utils/varfill'
 import { CollectionFormDialog, ColorDot } from '../components/CollectionDialogs'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { Dialog } from '../components/Dialog'
@@ -22,7 +16,7 @@ import { Menu } from '../components/Menu'
 import type { MenuEntry } from '../components/Menu'
 import { SnippetPreview } from '../components/SnippetPreview'
 import { useIsDesktop } from '../hooks/useMediaQuery'
-import { IconChevronLeft, IconCopy, IconLock, IconPin, IconTerminal } from '../components/icons'
+import { IconChevronLeft, IconCopy, IconPin, IconTerminal } from '../components/icons'
 
 /** 复制成功后按钮原位显示「已复制」的时长（与编辑器一致） */
 const COPY_FEEDBACK_MS = 3000
@@ -36,17 +30,10 @@ export interface SnippetDetailPageProps {
   embedded?: boolean
   /** 当前账号的收藏夹列表；空数组时隐藏相关入口 */
   collections?: ApiCollection[]
-  /** 登录版：已保存片段的去向（仅本机 / 待同步 / 已同步 / 同步失败） */
-  syncLabel?: string | null
   /** 回收站保留天数：删除确认里如实说明（取自部署配置） */
   retentionDays: number
   /** 「折行」偏好：命令长行在预览里是否折行（窄屏始终折行，Prompt 始终软换行） */
   lineWrap?: boolean
-  /** 「在这台设备记住填写的值」偏好（与编辑器共用同一份） */
-  rememberVars?: boolean
-  onRememberChange?: (remember: boolean) => void
-  /** 变量记忆有写入或清除时通知外层刷新「清除记住的值」入口 */
-  onVarMemoryChange?: () => void
   /** 「填充并复制」时未填字段的处理方式（与编辑器共用同一份非敏感偏好） */
   unfilledStrategy?: UnfilledStrategy
   onUnfilledStrategyChange?: (strategy: UnfilledStrategy) => void
@@ -56,7 +43,6 @@ export interface SnippetDetailPageProps {
   /** 复制成功后记录一次使用（本地 +1，登录版再通知服务端） */
   onUsed?: (id: string) => void
   onTogglePin?: (id: string) => void
-  onToggleLocalOnly?: (id: string) => void
   onDelete: (id: string) => void
   onMoveEntry?: (entryId: string, collectionId: number | null) => void
   onCreateCollection?: (name: string, color: string) => Promise<ApiCollection | null>
@@ -77,12 +63,8 @@ export function SnippetDetailPage({
   entry,
   embedded = false,
   collections = [],
-  syncLabel = null,
   retentionDays,
   lineWrap,
-  rememberVars = false,
-  onRememberChange,
-  onVarMemoryChange,
   unfilledStrategy,
   onUnfilledStrategyChange,
   onBack,
@@ -90,7 +72,6 @@ export function SnippetDetailPage({
   onCopy,
   onUsed,
   onTogglePin,
-  onToggleLocalOnly,
   onDelete,
   onMoveEntry,
   onCreateCollection,
@@ -103,7 +84,6 @@ export function SnippetDetailPage({
   /** 「填充并复制」面板：片段库里直接打开，不必跳到编辑器 */
   const [fillOpen, setFillOpen] = useState(false)
   const [fillState, setFillState] = useState<FillCopyState>({ state: 'idle' })
-  const [hasMemory, setHasMemory] = useState(() => hasRememberedVarValues())
   const firstFieldRef = useRef<HTMLInputElement | null>(null)
   const fillTimer = useRef(0)
   const isDesktop = useIsDesktop()
@@ -141,20 +121,10 @@ export function SnippetDetailPage({
 
   // 换条目时重置表单与结果（渲染期重置模式：只跟随 entry.id）
   const [fillEntryId, setFillEntryId] = useState(entry.id)
-  const [fillValues, setFillValues] = useState<Record<string, string>>(() =>
-    lastVarValues(
-      entry.id,
-      fillFields.map((field) => field.key),
-    ),
-  )
+  const [fillValues, setFillValues] = useState<Record<string, string>>({})
   if (fillEntryId !== entry.id) {
     setFillEntryId(entry.id)
-    setFillValues(
-      lastVarValues(
-        entry.id,
-        fillFields.map((field) => field.key),
-      ),
-    )
+    setFillValues({})
     setFillState({ state: 'idle' })
     setFillOpen(false)
   }
@@ -169,11 +139,6 @@ export function SnippetDetailPage({
     if (channel === 'failed') {
       setFillState({ state: 'err', text: filled })
       return
-    }
-    if (rememberVars) {
-      rememberVarValues(entry.id, fillValues)
-      setHasMemory(true)
-      onVarMemoryChange?.()
     }
     onUsed?.(entry.id)
     setFillState({ state: 'ok' })
@@ -190,16 +155,6 @@ export function SnippetDetailPage({
       label: entry.pinned === true ? '取消置顶' : '置顶',
       onSelect: () => onTogglePin?.(entry.id),
     },
-    ...(onToggleLocalOnly
-      ? [
-          {
-            type: 'checkbox' as const,
-            label: '仅本机（不同步）',
-            checked: entry.localOnly === true,
-            onSelect: () => onToggleLocalOnly(entry.id),
-          },
-        ]
-      : []),
     ...(onKindChange
       ? [
           {
@@ -347,7 +302,7 @@ export function SnippetDetailPage({
           {formatRelativeTime(entry.updatedAt)} · {languageLabel(entry.langId)} ·{' '}
           {entry.content.length} 字符 · {lineCount} 行
         </p>
-        {(pendingCount > 0 || entry.pinned === true || entry.localOnly === true || syncLabel) && (
+        {(pendingCount > 0 || entry.pinned === true) && (
           <div className="detail-tags">
             {pendingCount > 0 && (
               <span className="tag pending" title="正文里还没替换的占位符">
@@ -358,25 +313,6 @@ export function SnippetDetailPage({
               <span className="tag pinned">
                 <IconPin size={10} />
                 已置顶
-              </span>
-            )}
-            {entry.localOnly === true && (
-              <span className="tag local-only">
-                <IconLock size={10} />
-                仅本机
-              </span>
-            )}
-            {entry.localOnly !== true && syncLabel && (
-              <span
-                className={`tag sync-tag ${
-                  syncLabel === '已同步'
-                    ? 'success'
-                    : syncLabel === '同步失败'
-                      ? 'danger'
-                      : 'pending'
-                }`}
-              >
-                {syncLabel}
               </span>
             )}
           </div>
@@ -396,9 +332,9 @@ export function SnippetDetailPage({
         </div>
       </section>
 
-      {/* 属性与同步详情默认折叠：绝大多数时候只需要标题、正文和复制 */}
+      {/* 属性默认折叠 */}
       <details className="detail-props">
-        <summary>属性与同步详情</summary>
+        <summary>属性</summary>
         <dl className="props-grid">
           <div>
             <dt>类型</dt>
@@ -435,12 +371,6 @@ export function SnippetDetailPage({
             <dt>字符数</dt>
             <dd>{entry.content.length.toLocaleString('en-US')}</dd>
           </div>
-          {syncLabel && entry.localOnly !== true && (
-            <div>
-              <dt>同步</dt>
-              <dd>{syncLabel}</dd>
-            </div>
-          )}
           <div>
             <dt>创建</dt>
             <dd title={formatFullTime(entry.createdAt)}>{formatRelativeTime(entry.createdAt)}</dd>
@@ -485,14 +415,6 @@ export function SnippetDetailPage({
             }}
             unfilledStrategy={activeStrategy}
             onUnfilledStrategyChange={changeStrategy}
-            remember={rememberVars}
-            onRememberChange={(remember) => onRememberChange?.(remember)}
-            hasMemory={hasMemory}
-            onClearMemory={() => {
-              clearVarValues()
-              setHasMemory(false)
-              onVarMemoryChange?.()
-            }}
             onClose={() => setFillOpen(false)}
             firstFieldRef={firstFieldRef}
           />

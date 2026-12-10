@@ -2,7 +2,6 @@ import { expect, test, type Page } from './fixtures'
 import {
   K3S,
   K3S_ROW,
-  HISTORY_KEY,
   isNarrow,
   nav,
   openDetail,
@@ -181,7 +180,7 @@ test.describe('对话框的键盘与焦点（真实浏览器）', () => {
     await page.keyboard.press('Enter')
     await expect(dialog).toBeHidden()
     expect((await readHistory(page))[0].deletedAt).not.toBeNull()
-    expect(await page.evaluate((k) => localStorage.getItem(k) !== null, HISTORY_KEY)).toBe(true)
+    expect(await readHistory(page)).toHaveLength(1)
   })
 
   test('未保存修改确认：焦点在「继续编辑」，Tab 在三个按钮间循环', async ({ page }) => {

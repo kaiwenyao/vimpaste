@@ -378,10 +378,6 @@ export function VariablesPanel({
   onUnfilledStrategyChange,
   onFieldFocus,
   focusRequest,
-  remember,
-  onRememberChange,
-  hasMemory,
-  onClearMemory,
   onClose,
   framed = true,
   firstFieldRef,
@@ -405,11 +401,6 @@ export function VariablesPanel({
   onFieldFocus?: (key: string | null) => void
   /** 打开面板时要把焦点交给哪个字段（通常是第一个未填的）；seq 变化即重新聚焦 */
   focusRequest?: { key: string | null; seq: number }
-  /** 是否在这台设备记住填过的值（默认关闭） */
-  remember: boolean
-  onRememberChange: (remember: boolean) => void
-  hasMemory: boolean
-  onClearMemory: () => void
   onClose: () => void
   framed?: boolean
   /** 第一个字段输入框：窄屏面板打开时由 Dialog 把焦点交给它 */
@@ -531,24 +522,7 @@ export function VariablesPanel({
         <pre className="fill-preview">{previewText}</pre>
       </details>
 
-      <div className="panel-group">
-        <label className="switch">
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="在这台设备记住填写的值"
-            checked={remember}
-            onChange={(e) => onRememberChange(e.target.checked)}
-          />
-          <span>在这台设备记住填写的值</span>
-        </label>
-        <p className="field-hint">只保存在这台设备的浏览器里，不会同步到服务器。</p>
-        {remember && hasMemory && (
-          <button type="button" className="btn ghost sm" onClick={onClearMemory}>
-            清除记住的值
-          </button>
-        )}
-      </div>
+      <p className="field-hint">填写的值只保留在当前页面内存中，不会写入浏览器存储。</p>
 
       {fillState.state === 'err' && (
         <div className="panel-error" role="alert">

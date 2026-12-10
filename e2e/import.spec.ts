@@ -6,10 +6,10 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test } from './fixtures'
 import {
-  HISTORY_KEY,
   K3S,
   openLibrary,
   readHistory,
+  seedHistory,
   saveViaToolbar,
   setDoc,
   startNew,
@@ -38,7 +38,7 @@ test.describe('导出后再导入', () => {
     const exported = await readFile(path!, 'utf8')
 
     // 清空本地片段库，模拟换一台设备 / 重装后恢复
-    await page.evaluate((key) => localStorage.removeItem(key), HISTORY_KEY)
+    seedHistory(page, [])
     await page.reload()
     await openLibrary(page)
     await expect(page.locator('.row-list .row')).toHaveCount(0)

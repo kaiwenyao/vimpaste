@@ -15,8 +15,8 @@ export interface StatusBarProps {
   tokensEstimate?: number
   /** 切换键位（模式徽标点开就是三种键位的单选菜单） */
   onEditorModeChange?: (mode: EditorMode) => void
-  /** 匿名版 / 未登录：右下角常驻的隐私说明 */
-  privacyLabel?: string | null
+  /** 云端连接 / 保存状态 */
+  connectionLabel: string
 }
 
 const MODE_CLASS: Record<string, string> = {
@@ -30,8 +30,7 @@ const MODE_CLASS: Record<string, string> = {
 }
 
 /**
- * 状态栏（桌面 30px / 窄屏 28px）：模式、光标位置、计数与隐私徽标。
- * 「这一条存没存、同步没同步」只在上下文栏显示一次，全库同步情况在账号菜单里，都不在这里。
+ * 状态栏（桌面 30px / 窄屏 28px）：模式、光标位置、计数与云端连接状态。
  * 模式徽标是一枚按钮：点开就能换键位，不必进设置。
  */
 export function StatusBar({
@@ -44,7 +43,7 @@ export function StatusBar({
   words,
   tokensEstimate,
   onEditorModeChange,
-  privacyLabel,
+  connectionLabel,
 }: StatusBarProps) {
   const mode = editorMode === 'vim' ? (vimMode ?? 'NORMAL') : null
   const offMode = editorMode === 'emacs' ? 'emacs' : 'off'
@@ -80,12 +79,10 @@ export function StatusBar({
         <span className="status-item status-detail">{chars} 字符</span>
       )}
       <span className="spacer" />
-      {privacyLabel && (
-        <span className="privacy">
-          <IconShield size={12} />
-          <span>{privacyLabel}</span>
-        </span>
-      )}
+      <span className="privacy">
+        <IconShield size={12} />
+        <span>{connectionLabel}</span>
+      </span>
     </footer>
   )
 }

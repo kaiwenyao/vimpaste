@@ -56,6 +56,35 @@ describe('cloudApi request 头部', () => {
   })
 })
 
+describe('cloudApi 超时与冲突响应', () => {
+  it('所有请求带 15 秒 AbortSignal，TimeoutError 映射为 TIMEOUT', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new DOMException('timeout', 'TimeoutError'))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(cloudApi.listSnippets()).rejects.toMatchObject({ status: 0, code: 'TIMEOUT' })
+    expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('409 UPDATE_CONFLICT 保留 data.server 给冲突对话框', async () => {
+    const server = apiSnippetFixture()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            ok: false,
+            error: { code: 'UPDATE_CONFLICT', message: '冲突' },
+            data: { server },
+          }),
+          { status: 409, headers: { 'content-type': 'application/json' } },
+        ),
+      ),
+    )
+    await expect(
+      cloudApi.updateSnippet(server.id, { title: 'mine', baseUpdatedAt: 1 }),
+    ).rejects.toMatchObject({ status: 409, data: { server: { id: server.id } } })
+  })
+})
+
 const jsonEnvelope = (body: unknown, meta?: unknown) =>
   Promise.resolve(
     new Response(JSON.stringify({ ok: true, data: body, ...(meta ? { meta } : {}) }), {
@@ -68,6 +97,7 @@ const apiSnippetFixture = (overrides: Record<string, unknown> = {}) => ({
   id: '11111111-1111-4111-8111-111111111111',
   kind: 'command',
   title: 't',
+  titleAuto: false,
   content: 'c',
   note: null,
   langId: 'plaintext',

@@ -1,10 +1,10 @@
 import { expect, test } from './fixtures'
 import {
-  HISTORY_KEY,
   closePanel,
   copyButton,
   getDoc,
   openVarsPanel,
+  readHistory,
   setDoc,
   startNew,
 } from './helpers'
@@ -58,7 +58,7 @@ test.describe('填充并复制（命令与 Prompt）', () => {
 
     // 原文不动；没点保存就不入库；填写的值默认不落盘
     expect(await getDoc(page)).toBe(CMD)
-    expect(await page.evaluate((k) => localStorage.getItem(k), HISTORY_KEY)).toBeNull()
+    expect(await readHistory(page)).toHaveLength(0)
     expect(await page.evaluate((k) => localStorage.getItem(k), VARFILL_KEY)).toBeNull()
   })
 

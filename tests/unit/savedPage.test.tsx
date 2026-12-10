@@ -21,11 +21,9 @@ function snippet(overrides: Partial<Snippet> = {}): Snippet {
     updatedAt: overrides.updatedAt ?? NOW - 30_000,
     kind: overrides.kind ?? 'command',
     pinned: overrides.pinned,
-    localOnly: overrides.localOnly,
     note: overrides.note,
     tags: overrides.tags,
     collectionId: overrides.collectionId,
-    syncState: overrides.syncState ?? 'local',
     usageCount: overrides.usageCount,
     lastUsedAt: overrides.lastUsedAt,
   }
@@ -460,11 +458,6 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
     const rows = container.querySelectorAll('.row')
     expect(within(rows[0] as HTMLElement).queryByText('编辑中')).toBeNull()
     expect(within(rows[1] as HTMLElement).getByText('编辑中')).toBeInTheDocument()
-  })
-
-  it('「仅本机」条目在行内标出来', () => {
-    renderSavedPage({ entries: [snippet({ localOnly: true, syncState: 'local' })] })
-    expect(screen.getByLabelText('仅本机，不同步')).toBeInTheDocument()
   })
 
   it('有回收站入口，角标显示回收站里的条数（0 时不显示数字）', async () => {
@@ -1037,52 +1030,20 @@ describe('SnippetDetailPage（片段详情 / 预览）', () => {
     expect(within(menu).getByRole('menuitem', { name: '取消置顶' })).toBeInTheDocument()
   })
 
-  it('登录版：⋯ 里有「仅本机」开关，状态与标签跟随 localOnly', async () => {
-    const user = userEvent.setup()
-    const onToggleLocalOnly = vi.fn()
-    const { props } = renderDetail({ onToggleLocalOnly, syncLabel: '待同步' })
-    expect(screen.getByText('待同步', { selector: '.tag.sync-tag' })).toBeInTheDocument()
-    let menu = await openDetailMenu(user)
-    const toggle = within(menu).getByRole('menuitemcheckbox', { name: '仅本机（不同步）' })
-    expect(toggle).toHaveAttribute('aria-checked', 'false')
-    await user.click(toggle)
-    expect(onToggleLocalOnly).toHaveBeenCalledWith(props.entry.id)
-
-    cleanup()
-    renderDetail({
-      entry: snippet({ localOnly: true, syncState: 'local' }),
-      onToggleLocalOnly,
-      syncLabel: '仅本机',
-    })
-    expect(screen.getByText('仅本机', { selector: '.tag.local-only' })).toBeInTheDocument()
-    expect(screen.queryByText('待同步')).toBeNull()
-    menu = await openDetailMenu(user)
-    expect(
-      within(menu).getByRole('menuitemcheckbox', { name: '仅本机（不同步）' }),
-    ).toHaveAttribute('aria-checked', 'true')
-  })
-
-  it('未登录：没有「仅本机」开关', async () => {
-    const user = userEvent.setup()
-    renderDetail()
-    const menu = await openDetailMenu(user)
-    expect(within(menu).queryByRole('menuitemcheckbox')).toBeNull()
-  })
-
-  it('「属性与同步详情」显示使用次数与最近使用时间', () => {
+  it('「属性」显示使用次数与最近使用时间', () => {
     freezeClock()
     renderDetail({ entry: snippet({ usageCount: 4, lastUsedAt: NOW - 60_000 }) })
-    const details = screen.getByText('属性与同步详情').closest('details') as HTMLElement
+    const details = screen.getByText('属性').closest('details') as HTMLElement
     expect(details).toHaveTextContent('用过 4 次')
     expect(details).toHaveTextContent('最近 1 分钟前')
   })
 
-  it('「属性与同步详情」默认折叠，里面有标签、字符数与创建 / 更新时间', () => {
+  it('「属性」默认折叠，里面有标签、字符数与创建 / 更新时间', () => {
     freezeClock()
     const { view } = renderDetail()
     const details = view.container.querySelector('details.detail-props') as HTMLDetailsElement
     expect(details).not.toHaveAttribute('open')
-    expect(details).toHaveTextContent('属性与同步详情')
+    expect(details).toHaveTextContent('属性')
     const ddOfRow = (label: string) =>
       Array.from(details.querySelectorAll('dl > div'))
         .find((row) => row.querySelector('dt')?.textContent === label)

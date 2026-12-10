@@ -13,8 +13,6 @@ export interface TrashPageProps {
   retentionDays: number
   /** 云端模式下加载服务端回收站失败时的提示（本地模式恒为 null） */
   loadError?: string | null
-  /** 是否走云端：说明文案与「未同步」标签只在登录时出现（匿名路径没有服务器） */
-  cloudMode?: boolean
   /** 桌面：列表 + 右侧只读预览；窄屏：单列，点行进全文 */
   isDesktop?: boolean
   /** 命令长行的折行偏好；未传时窄屏默认折行 */
@@ -40,7 +38,6 @@ export function TrashPage({
   entries,
   retentionDays,
   loadError = null,
-  cloudMode = false,
   isDesktop = true,
   lineWrap,
   onRefresh,
@@ -175,11 +172,7 @@ export function TrashPage({
 
             {/* 「不可恢复」是对着列表里的彻底删除 / 清空说的：列表空了就不必再提醒 */}
             {entries.length > 0 && (
-              <p className="trash-note">
-                {cloudMode
-                  ? '彻底删除与清空回收站不可恢复，会立即从服务器和这台设备上一并删除。'
-                  : '彻底删除与清空回收站不可恢复。'}
-              </p>
+              <p className="trash-note">彻底删除与清空回收站不可恢复，会立即从服务器永久删除。</p>
             )}
 
             {loadError !== null && (
@@ -240,12 +233,6 @@ export function TrashPage({
                           <span aria-hidden="true">· </span>
                           {entry.content.length} 字符
                         </span>
-                        {/* 「未同步」只在登录版有意义：匿名版没有服务器 */}
-                        {cloudMode && entry.pending && (
-                          <span className="tag pending" aria-label="尚未同步到服务器">
-                            未同步
-                          </span>
-                        )}
                       </span>
                     </button>
                     {/* 每行最显眼的动作：恢复 */}
@@ -294,11 +281,7 @@ export function TrashPage({
       {pendingPurge !== null && (
         <ConfirmDialog
           title={`彻底删除「${pendingPurge.title}」？`}
-          message={
-            cloudMode
-              ? '这条内容会立即从服务器和这台设备上删除，无法恢复。'
-              : '这条内容会立即从这台设备上删除，无法恢复。'
-          }
+          message="这条内容会立即从服务器永久删除，无法恢复。"
           confirmLabel="彻底删除"
           confirmAriaLabel={`确认彻底删除「${pendingPurge.title}」`}
           onConfirm={confirmPurge}

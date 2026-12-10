@@ -51,8 +51,8 @@ test.describe('视口与布局健壮性（桌面 + 移动）', () => {
     expect(await pageOverflow(page)).toBeLessThanOrEqual(1)
     await expect(copyButton(page)).toBeVisible()
     await expect(page.getByRole('navigation', { name: '全局导航' })).toBeVisible()
-    // 登录态没有匿名「仅本机」徽标；账号入口表明工作区已进入会话。
-    await expect(page.locator('.statusbar .privacy')).toHaveCount(0)
+    // 状态栏显示云端连接，不再显示匿名「仅本机」徽标。
+    await expect(page.locator('.statusbar .privacy')).toContainText('已连接 · 云端保存')
     await expect(
       nav(page).getByRole('button', { name: isNarrow(page) ? '更多' : '账号', exact: true }),
     ).toBeVisible()

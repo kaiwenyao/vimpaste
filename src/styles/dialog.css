@@ -1008,6 +1008,55 @@
   overflow-wrap: anywhere;
 }
 
+/* ---------- 一次性旧片段迁移 ---------- */
+
+.legacy-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: 45vh;
+  overflow: auto;
+}
+
+.legacy-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+}
+
+.legacy-group legend {
+  padding-inline: var(--space-1);
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+}
+
+.legacy-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  color: var(--text);
+  font-size: var(--fs-body);
+}
+
+.legacy-item input {
+  grid-row: 1 / span 2;
+}
+
+.legacy-item time {
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+
+.legacy-actions {
+  margin-top: var(--space-4);
+}
+
 /* ---------- 收藏夹表单（自托管登录版） ---------- */
 
 .collection-form {

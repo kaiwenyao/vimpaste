@@ -14,6 +14,7 @@ export interface ApiSnippet {
   id: string
   kind: 'command' | 'prompt'
   title: string
+  titleAuto: boolean
   content: string
   note: string | null
   langId: string
@@ -25,6 +26,45 @@ export interface ApiSnippet {
   createdAt: number
   updatedAt: number
   deletedAt: number | null
+}
+
+export interface SnippetWritePayload {
+  id: string
+  kind: 'command' | 'prompt'
+  title: string
+  titleAuto: boolean
+  content: string
+  note: string | null
+  langId: string
+  pinned: boolean
+  usageCount?: number
+  lastUsedAt?: number | null
+  collectionId: number | null
+  tags: string[]
+  /** batch 导入保留原始创建时间；直接 POST 会忽略它。 */
+  createdAt?: number
+  /** 旧导出文件可携带，服务端始终忽略。 */
+  updatedAt?: number
+}
+
+export type SnippetPatchPayload = Partial<
+  Pick<
+    SnippetWritePayload,
+    | 'title'
+    | 'titleAuto'
+    | 'content'
+    | 'note'
+    | 'langId'
+    | 'kind'
+    | 'pinned'
+    | 'collectionId'
+    | 'tags'
+  >
+> & { baseUpdatedAt: number }
+
+export interface BatchResult {
+  created: ApiSnippet[]
+  skipped: string[]
 }
 
 export interface ApiCollection {
@@ -46,18 +86,12 @@ export interface CollectionPatch {
   order?: number
 }
 
-export interface SyncResult {
-  applied: string[]
-  conflicts: { id: string; server: ApiSnippet | null }[]
-  pulled: ApiSnippet[]
-  now: number
-}
-
 export class CloudApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly data?: unknown,
   ) {
     super(message)
   }
@@ -75,10 +109,12 @@ async function request<T>(
   init: RequestInit = {},
 ): Promise<{ data: T; meta?: { total: number; cursor?: string; retentionDays?: number } }> {
   let res: Response
+  const timeout = AbortSignal.timeout(15_000)
   try {
     res = await fetch(path, {
       credentials: 'same-origin',
       ...init,
+      signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
       // 只在确有 body 时声明 Content-Type：无 body 的 DELETE 一旦带上
       // application/json，服务端会按 JSON 解析空请求体而直接拒绝（400）
       headers: {
@@ -86,8 +122,12 @@ async function request<T>(
         ...(init.headers ?? {}),
       },
     })
-  } catch {
-    throw new CloudApiError(0, 'NETWORK', '网络不可用，稍后会自动重试')
+  } catch (error) {
+    const name = (error as { name?: string } | null)?.name
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      throw new CloudApiError(0, 'TIMEOUT', '请求超时，请重试')
+    }
+    throw new CloudApiError(0, 'NETWORK', '网络不可用，请重试')
   }
   let body: Envelope<T> | null = null
   try {
@@ -98,7 +138,7 @@ async function request<T>(
   if (!res.ok || !body?.ok || body.data === undefined) {
     const code = body?.error?.code ?? 'UNKNOWN'
     const message = body?.error?.message ?? `请求失败（${res.status}）`
-    throw new CloudApiError(res.status, code, message)
+    throw new CloudApiError(res.status, code, message, body?.data)
   }
   return { data: body.data, meta: body.meta }
 }
@@ -134,10 +174,36 @@ export const cloudApi = {
     await request('/api/auth/logout', { method: 'POST', body: '{}' })
   },
 
-  async sync(since: number, changes: ApiSnippet[]): Promise<SyncResult> {
-    const { data } = await request<SyncResult>('/api/snippets/sync', {
+  async listSnippets(cursor?: string): Promise<{
+    items: ApiSnippet[]
+    nextCursor?: string
+  }> {
+    const query = new URLSearchParams({ limit: '200' })
+    if (cursor) query.set('cursor', cursor)
+    const { data, meta } = await request<ApiSnippet[]>(`/api/snippets?${query}`)
+    return { items: data, nextCursor: meta?.cursor }
+  },
+
+  async createSnippet(payload: SnippetWritePayload): Promise<ApiSnippet> {
+    const { data } = await request<ApiSnippet>('/api/snippets', {
       method: 'POST',
-      body: JSON.stringify({ since, changes }),
+      body: JSON.stringify(payload),
+    })
+    return data
+  },
+
+  async updateSnippet(id: string, patch: SnippetPatchPayload): Promise<ApiSnippet> {
+    const { data } = await request<ApiSnippet>(`/api/snippets/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    })
+    return data
+  },
+
+  async batchSnippets(items: SnippetWritePayload[]): Promise<BatchResult> {
+    const { data } = await request<BatchResult>('/api/snippets/batch', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
     })
     return data
   },
