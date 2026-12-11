@@ -433,7 +433,7 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
       ],
     })
     const search = screen.getByRole('searchbox', { name: '搜索片段' })
-    expect(search).toHaveAttribute('placeholder', '搜索标题、正文、备注')
+    expect(search).toHaveAttribute('placeholder', '搜索标题、正文、备注、标签')
 
     await user.type(search, 'nodes')
     expect(screen.getByRole('button', { name: /^kubectl 命令/ })).toBeInTheDocument()
@@ -447,6 +447,45 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
     expect(screen.getByText(/生效中的筛选：关键词「docker-compose」/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '清除搜索与筛选' }))
     expect(screen.getByRole('button', { name: /^kubectl 命令/ })).toBeInTheDocument()
+  })
+
+  it('标签可搜索、行内只显示前两个、可按标签筛选', async () => {
+    const user = userEvent.setup()
+    renderSavedPage({
+      entries: [
+        snippet({
+          id: 'a',
+          title: 'kubectl 命令',
+          content: 'kubectl get nodes',
+          tags: ['k3s', '集群', 'ops'],
+        }),
+        snippet({ id: 'b', title: 'docker ps', content: 'docker ps', tags: ['docker'] }),
+      ],
+    })
+
+    const rowA = screen.getByRole('button', { name: /^kubectl 命令/ }).closest('.row') as HTMLElement
+    expect([...rowA.querySelectorAll('.row-tag')].map((el) => el.textContent)).toEqual([
+      '#k3s',
+      '#集群',
+    ])
+
+    // 搜索纳入标签；#tag 只匹配标签
+    const search = screen.getByRole('searchbox', { name: '搜索片段' })
+    await user.type(search, '#集群')
+    expect(screen.queryByRole('button', { name: /^docker ps/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^kubectl 命令/ })).toBeInTheDocument()
+
+    await user.clear(search)
+    await user.selectOptions(screen.getByLabelText('标签'), 'docker')
+    expect(screen.queryByRole('button', { name: /^kubectl 命令/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^docker ps/ })).toBeInTheDocument()
+
+    // 选中标签但不匹配任何搜索词：空态说出标签筛选，并可一键清除
+    await user.type(search, '不存在的词')
+    expect(screen.getByText(/标签「#docker」/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '清除搜索与筛选' }))
+    expect(screen.getByRole('button', { name: /^kubectl 命令/ })).toBeInTheDocument()
+    expect(screen.getByLabelText('标签')).toHaveValue('')
   })
 
   it('搜索命中高亮、结果计数与清除按钮', async () => {

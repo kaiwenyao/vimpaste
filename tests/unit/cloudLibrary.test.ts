@@ -115,6 +115,77 @@ describe('CloudLibrary', () => {
     expect(library.current().map((item) => item.id)).toEqual(['two'])
   })
 
+  it('同一片段连续修改串行执行：第二个请求用第一次确认后的 updatedAt，不会自撞 409', async () => {
+    const original = makeApiSnippet({ id: 'entry', title: '原标题', updatedAt: 100 })
+    const transport = new MemoryTransport([original])
+    const library = new CloudLibrary(transport, [apiToSnippet(original)])
+    const calls: { base: number; confirmed: number }[] = []
+    const inner = transport.updateSnippet.bind(transport)
+    transport.updateSnippet = vi.fn(async (id, patch) => {
+      const result = await inner(id, patch)
+      calls.push({ base: patch.baseUpdatedAt, confirmed: result.updatedAt })
+      return result
+    })
+
+    const [first, second] = await Promise.all([
+      library.update('entry', { title: '第一次' }),
+      library.update('entry', { title: '第二次' }),
+    ])
+
+    expect(first.title).toBe('第一次')
+    expect(second.title).toBe('第二次')
+    expect(calls).toHaveLength(2)
+    expect(calls[1].base).toBe(calls[0].confirmed)
+    expect(library.current()[0].title).toBe('第二次')
+  })
+
+  it('置顶先乐观翻转，服务端失败后回滚', async () => {
+    const seeded = makeApiSnippet({ id: 'entry', pinned: false })
+    const { library, transport } = createTestSession([seeded])
+    const pending = library.setPinned('entry', true)
+    // 请求还没返回，界面已经翻转
+    expect(library.current()[0].pinned).toBe(true)
+    await pending
+    expect(library.current()[0].pinned).toBe(true)
+
+    transport.failNext = { status: 500, message: '置顶失败' }
+    const failed = library.setPinned('entry', false)
+    expect(library.current()[0].pinned).toBe(false)
+    await expect(failed).rejects.toMatchObject({ status: 500 })
+    expect(library.current()[0].pinned).toBe(true)
+  })
+
+  it('批量删除逐条报告进度；中途失败保留已完成的部分', async () => {
+    const { library, transport } = createTestSession([
+      makeApiSnippet({ id: 'one' }),
+      makeApiSnippet({ id: 'two' }),
+      makeApiSnippet({ id: 'three' }),
+    ])
+    const progress: [number, number][] = []
+    await library.trash(['one', 'two'], (done, total) => progress.push([done, total]))
+    expect(progress).toEqual([
+      [1, 2],
+      [2, 2],
+    ])
+
+    let calls = 0
+    const inner = transport.deleteSnippet.bind(transport)
+    transport.deleteSnippet = vi.fn(async (id) => {
+      calls += 1
+      if (calls === 2) throw new CloudApiError(500, 'INTERNAL', '删除失败')
+      return inner(id)
+    })
+    const partial: [number, number][] = []
+    await expect(
+      library.trash(['two'], (done, total) => partial.push([done, total])),
+    ).resolves.toBeUndefined()
+    await expect(
+      library.trash(['one', 'three'], (done, total) => partial.push([done, total])),
+    ).rejects.toMatchObject({ status: 500 })
+    // 第一条已经删除，第二条失败后停下
+    expect(library.current().map((item) => item.id)).toEqual(['three'])
+  })
+
   it('batch 返回 created/skipped，只有 created 进入内存', async () => {
     const existing = makeApiSnippet({ id: 'existing' })
     const { library } = createTestSession([existing])

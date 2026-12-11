@@ -13,6 +13,9 @@ interface AccountDialogProps {
   onLogout: () => Promise<void>
   fullPage?: boolean
   checking?: boolean
+  /** 会话恢复失败（断网 / 超时 / 5xx）：显示原因与重试，而不是登录表单 */
+  restoreError?: string | null
+  onRetry?: () => void
 }
 
 export function AccountDialog({
@@ -23,6 +26,8 @@ export function AccountDialog({
   onLogout,
   fullPage = false,
   checking = false,
+  restoreError = null,
+  onRetry,
 }: AccountDialogProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [email, setEmail] = useState('')
@@ -42,8 +47,12 @@ export function AccountDialog({
         mode === 'login'
           ? await cloudApi.login(email.trim(), password)
           : await cloudApi.register(email.trim(), password, name.trim() || undefined)
-      const newSession = await startCloudSession(user)
-      onSessionReady?.(newSession, await cloudApi.collections())
+      // 会话与收藏夹并行：不等片段库下载完就能进编辑器
+      const [newSession, collections] = await Promise.all([
+        startCloudSession(user),
+        cloudApi.collections(),
+      ])
+      onSessionReady?.(newSession, collections)
       onClose()
     } catch (e) {
       setError(e instanceof Error ? e.message : '登录失败，请稍后再试')
@@ -57,11 +66,25 @@ export function AccountDialog({
     onClose()
   }
 
-  const title = session ? '账号' : '登录 VimPaste'
+  const title = session ? '账号' : restoreError !== null ? '无法连接服务器' : '登录 VimPaste'
   const content: ReactNode = checking ? (
     <p className="auth-checking" role="status">
       正在检查登录状态…
     </p>
+  ) : restoreError !== null ? (
+    <div className="account-manage">
+      <p className="account-error" role="alert">
+        {restoreError}
+      </p>
+      <p className="account-hint">
+        片段仍保存在你的服务器上，这次失败不会退出登录。检查网络或稍后再试。
+      </p>
+      <div className="account-actions">
+        <button type="button" className="btn primary" onClick={onRetry}>
+          重试
+        </button>
+      </div>
+    </div>
   ) : session ? (
     <div className="account-manage">
       <p>

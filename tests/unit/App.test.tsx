@@ -1950,7 +1950,7 @@ describe('首次保存的命名框与自动标题', () => {
     expect(list[0].titleAuto).toBe(false)
   })
 
-  it('Esc 也保存：用的是建议标题，并记为自动生成', async () => {
+  it('Esc 取消命名：不生成片段，内容留在编辑器里', async () => {
     const user = userEvent.setup()
     renderApp()
     setDoc(K3S)
@@ -1958,11 +1958,19 @@ describe('首次保存的命名框与自动标题', () => {
     await user.click(saveBtn())
     await user.keyboard('{Escape}')
 
+    // Esc 与「取消」/ 点外面一致：放弃这次保存，不生成条目
+    expect(document.querySelector('.save-name-popover')).toBeNull()
+    expect(stored()).toHaveLength(0)
+    expect(getDoc()).toBe(K3S)
+    expect(saveBtn()).toBeEnabled()
+
+    // 再点保存仍然可以把建议标题直接存下去（回车）
+    await user.click(saveBtn())
+    await user.keyboard('{Enter}')
     await waitFor(() => expect(stored()).toHaveLength(1))
     const [entry] = stored<{ title: string; titleAuto?: boolean }>()
     expect(entry.title).toBe('curl · get.k3s.io | sh')
     expect(entry.titleAuto).toBe(true)
-    expect(document.querySelector('.save-name-popover')).toBeNull()
   })
 
   it('片段库里自动生成的标题用次要色，悬停提示「点击补一个标题」；点了就地补标题', async () => {
@@ -2145,7 +2153,9 @@ describe('从 JSON 导入', () => {
     const dialog = await screen.findByRole('dialog', { name: '从 JSON 导入' })
     activeTransport!.failNext = { status: 500, message: 'batch 失败' }
     await user.click(within(dialog).getByRole('button', { name: '导入 2 条' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('整批未导入')
+    // 失败后对话框保留：就地说明原因，按钮变成重试
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('整批未导入')
+    expect(within(dialog).getByRole('button', { name: '重试导入' })).toBeEnabled()
     expect(stored<{ id: string }>().map((entry) => entry.id)).toEqual(['a'])
   })
 })

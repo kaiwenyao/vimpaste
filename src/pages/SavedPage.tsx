@@ -11,7 +11,7 @@ import { languageLabel } from '../detection/language'
 import type { Snippet, SnippetKind } from '../storage/snippets'
 import { isAutoTitle } from '../storage/snippets'
 import { formatRelativeTime } from '../utils/time'
-import { excerptAroundMatch } from '../utils/search'
+import { excerptAroundMatch, matchesSnippetQuery } from '../utils/search'
 import type { LibrarySort } from '../storage/prefs'
 import { hasFillFields } from '../utils/fill'
 import { hasOpenDialog, hasOpenMenu, isTextEntry } from '../utils/focus'
@@ -83,6 +83,11 @@ export interface SavedPageProps {
   onOpenTrash?: () => void
   /** 回收站里的条目数（入口角标；0 时不显示数字） */
   trashCount?: number
+  /** 片段库后台加载中（首屏不等全库）：列表区显示加载状态，不显示空状态 */
+  loading?: boolean
+  /** 加载失败的原因；列表为空时显示重试入口 */
+  loadError?: string | null
+  onRetryLoad?: () => void
   onOpenEditor: () => void
   onExport: () => void
   /** 打开「从 JSON 导入」（文件选择与预览由上层负责）；不传则没有这个入口 */
@@ -232,6 +237,11 @@ function LibraryRow({
             {entry.content.length} 字符
           </span>
           <span className="row-tags">
+            {(entry.tags ?? []).slice(0, 2).map((tag) => (
+              <span key={tag} className="tag row-tag" title={`标签：${tag}`}>
+                <span className="truncate">#{tag}</span>
+              </span>
+            ))}
             {collection !== null && (
               <span className="tag collection-tag" title={`收藏夹：${collection.name}`}>
                 <ColorDot color={collection.color} size={8} />
@@ -310,12 +320,17 @@ export function SavedPage({
   onMoveEntry,
   onOpenTrash,
   trashCount = 0,
+  loading = false,
+  loadError = null,
+  onRetryLoad,
   onOpenEditor,
   onExport,
   onImport,
   onOpenFill,
 }: SavedPageProps) {
   const [query, setQuery] = useState('')
+  /** 当前标签筛选（null = 全部标签）；选项从已载入的片段里算，不额外请求 */
+  const [tagFilter, setTagFilter] = useState<string | null>(null)
   /** 过滤用 deferred：输入不被 500 条内容的 toLowerCase/includes 阻塞 */
   const deferredQuery = useDeferredValue(query)
   /** 键盘选中的那一行（j / k / ↓ / ↑）；点击行、路由里的 detailId 都会同步它 */
@@ -345,18 +360,29 @@ export function SavedPage({
     [entries, activeCollectionId],
   )
 
+  const tagOptions = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const entry of entries) {
+      for (const tag of entry.tags ?? []) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1)
+      }
+    }
+    return [...counts.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-Hans-CN'))
+  }, [entries])
+
+  // 选中的标签被删光 / 改名后按「全部标签」处理（不额外渲染一轮）
+  const activeTag =
+    tagFilter !== null && tagOptions.some((option) => option.name === tagFilter) ? tagFilter : null
+
   const filtered = useMemo(() => {
-    const q = deferredQuery.trim().toLowerCase()
     let list = collectionEntries
     if (kindFilter !== 'all') list = list.filter((e) => (e.kind ?? 'command') === kindFilter)
-    if (!q) return list
-    return list.filter(
-      (e) =>
-        e.title.toLowerCase().includes(q) ||
-        e.content.toLowerCase().includes(q) ||
-        (e.note ?? '').toLowerCase().includes(q),
-    )
-  }, [collectionEntries, deferredQuery, kindFilter])
+    if (activeTag !== null) list = list.filter((e) => (e.tags ?? []).includes(activeTag))
+    if (deferredQuery.trim() === '') return list
+    return list.filter((entry) => matchesSnippetQuery(entry, deferredQuery))
+  }, [collectionEntries, deferredQuery, kindFilter, activeTag])
 
   // 置顶条目永远在前；组内按所选排序。默认仍是「最近更新」，与旧行为一致
   const ordered = useMemo(() => {
@@ -558,6 +584,7 @@ export function SavedPage({
 
   const resetFilters = () => {
     setQuery('')
+    setTagFilter(null)
     onKindFilterChange('all')
   }
 
@@ -588,7 +615,26 @@ export function SavedPage({
   }
 
   let listBody: ReactNode
-  if (collectionEntries.length === 0) {
+  if (loading && collectionEntries.length === 0) {
+    listBody = (
+      <div className="list-empty" role="status">
+        <p className="list-empty-title">正在加载片段库…</p>
+        <p className="list-empty-desc">片段库在后台从服务器分页读取，编辑器已经可以使用。</p>
+      </div>
+    )
+  } else if (loadError !== null && collectionEntries.length === 0) {
+    listBody = (
+      <div className="list-empty" role="alert">
+        <p className="list-empty-title">片段库加载失败</p>
+        <p className="list-empty-desc">{loadError}</p>
+        {onRetryLoad && (
+          <button type="button" className="btn outline" onClick={onRetryLoad}>
+            重试
+          </button>
+        )}
+      </div>
+    )
+  } else if (collectionEntries.length === 0) {
     listBody =
       activeCollectionId !== null ? (
         <div className="list-empty">
@@ -618,6 +664,7 @@ export function SavedPage({
     const q = query.trim()
     const active = [
       q !== '' ? `关键词「${q}」` : null,
+      activeTag !== null ? `标签「#${activeTag}」` : null,
       kindFilter !== 'all' ? `只看 ${KIND_FILTERS.find((f) => f.id === kindFilter)?.label}` : null,
     ].filter((part): part is string => part !== null)
     listBody = (
@@ -676,11 +723,13 @@ export function SavedPage({
     previewBody = (
       <div className="list-empty preview-empty">
         <p className="list-empty-title">
-          {collectionEntries.length === 0
-            ? '还没有片段'
-            : nothingToPreview
-              ? '没有可预览的片段'
-              : '选择一条片段预览'}
+          {loading && entries.length === 0
+            ? '正在加载片段库…'
+            : collectionEntries.length === 0
+              ? '还没有片段'
+              : nothingToPreview
+                ? '没有可预览的片段'
+                : '选择一条片段预览'}
         </p>
         <p className="list-empty-desc">
           {collectionEntries.length === 0
@@ -722,7 +771,9 @@ export function SavedPage({
           <header className="library-head">
             <div className="library-title-row">
               <h1 className="page-title">片段库</h1>
-              <span className="page-count">{collectionEntries.length} 条</span>
+              <span className="page-count">
+                {loading && entries.length === 0 ? '加载中…' : `${collectionEntries.length} 条`}
+              </span>
               <span className="spacer" />
               {/* 新建统一走全局导航的「新建 ▾」：页头不再重复一个入口 */}
               {onOpenTrash && (
@@ -768,7 +819,7 @@ export function SavedPage({
                 <input
                   ref={searchRef}
                   type="search"
-                  placeholder="搜索标题、正文、备注"
+                  placeholder="搜索标题、正文、备注、标签"
                   aria-label="搜索片段"
                   enterKeyHint="search"
                   autoComplete="off"
@@ -794,6 +845,24 @@ export function SavedPage({
                 <output className="search-count" aria-live="polite">
                   {ordered.length} 条结果
                 </output>
+              )}
+              {tagOptions.length > 0 && (
+                <div className="sort-field">
+                  <label htmlFor="library-tag">标签</label>
+                  <select
+                    id="library-tag"
+                    className="select bare"
+                    value={activeTag ?? ''}
+                    onChange={(e) => setTagFilter(e.target.value === '' ? null : e.target.value)}
+                  >
+                    <option value="">全部标签</option>
+                    {tagOptions.map((option) => (
+                      <option key={option.name} value={option.name}>
+                        #{option.name}（{option.count}）
+                      </option>
+                    ))}
+                  </select>
+                </div>
               )}
               <div className="sort-field">
                 <label htmlFor="library-sort">排序</label>

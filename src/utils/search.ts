@@ -1,8 +1,44 @@
-/** 搜索结果的分段与上下文摘要：不依赖正则，大小写不敏感，按 indexOf 循环。 */
+/** 搜索结果的分段、命中判断与上下文摘要：不依赖正则，大小写不敏感。 */
+
+/** 列表 / 快速取用需要匹配的最小字段集（标签也算搜索范围） */
+export interface SearchableEntry {
+  title: string
+  content: string
+  note?: string
+  tags?: string[]
+}
 
 export interface TextPart {
   text: string
   hit: boolean
+}
+
+/**
+ * 片段是否命中搜索词。
+ *
+ * - 整串匹配标题 / 正文 / 备注 / 标签（保持原有的子串语义）；
+ * - 整串没命中时，再按空白拆词：每个词都要命中，`#tag` 只匹配标签。
+ *   例：「k8s 部署」= 两词都要出现；「#k3s 安装」= 标签含 k3s 且正文含安装。
+ */
+export function matchesSnippetQuery(entry: SearchableEntry, rawQuery: string): boolean {
+  const query = rawQuery.trim().toLowerCase()
+  if (query === '') return true
+  const title = entry.title.toLowerCase()
+  const content = entry.content.toLowerCase()
+  const note = (entry.note ?? '').toLowerCase()
+  const tags = (entry.tags ?? []).map((tag) => tag.toLowerCase())
+  const hitTag = (needle: string) => tags.some((tag) => tag.includes(needle))
+  if (title.includes(query) || content.includes(query) || note.includes(query) || hitTag(query)) {
+    return true
+  }
+  const tokens = query.split(/\s+/).filter((token) => token !== '')
+  return tokens.every((token) => {
+    if (token.startsWith('#')) {
+      const needle = token.slice(1)
+      return needle !== '' && hitTag(needle)
+    }
+    return title.includes(token) || content.includes(token) || note.includes(token) || hitTag(token)
+  })
 }
 
 /**

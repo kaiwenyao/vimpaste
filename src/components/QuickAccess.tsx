@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { Dialog } from './Dialog'
 import type { Snippet } from '../storage/snippets'
 import { hasFillFields } from '../utils/fill'
+import { matchesSnippetQuery } from '../utils/search'
 import { IconPlus, IconSearch } from './icons'
 
 export interface QuickAccessProps {
@@ -27,7 +28,7 @@ type QuickItem = NewItem | { kind: 'snippet'; entry: Snippet }
 /**
  * 快速取用面板（Ctrl/Cmd+K）：不离开当前页面就能搜一条片段并复制走。
  *
- * - 输入关键词按标题、正文、备注过滤；
+ * - 输入关键词按标题、正文、备注、标签过滤；
  * - 第一行固定是「新建命令」和「新建 Prompt」，不随关键词消失；
  * - ↑ / ↓ 选择，Enter 复制（有可填占位符时进入「填充并复制」），Shift+Enter 在编辑器中打开。
  *
@@ -74,16 +75,8 @@ export function QuickAccess({
   }, [entries])
 
   const matches = useMemo(() => {
-    const q = query.trim().toLowerCase()
     const list =
-      q === ''
-        ? recent
-        : recent.filter(
-            (e) =>
-              e.title.toLowerCase().includes(q) ||
-              e.content.toLowerCase().includes(q) ||
-              (e.note ?? '').toLowerCase().includes(q),
-          )
+      query.trim() === '' ? recent : recent.filter((entry) => matchesSnippetQuery(entry, query))
     return list.slice(0, MAX_RESULTS)
   }, [recent, query])
 
@@ -156,7 +149,7 @@ export function QuickAccess({
           aria-activedescendant={activeId}
           aria-autocomplete="list"
           aria-label="搜索片段"
-          placeholder="搜索标题、正文、备注"
+          placeholder="搜索标题、正文、备注、标签"
           value={query}
           onChange={(e) => setState({ open, query: e.target.value, active: null })}
           onKeyDown={onKeyDown}

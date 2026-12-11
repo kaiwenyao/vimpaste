@@ -239,3 +239,179 @@ test.describe('Phase 3 云端工作区', () => {
     expect(server.writes.some((write) => write.path === '/api/snippets/batch')).toBe(true)
   })
 })
+
+test.describe('会话恢复、后台加载与标签', () => {
+  test('会话恢复遇到 5xx：显示无法连接服务器并可重试，不算被登出', async ({ page }) => {
+    let failing = true
+    await page.route('**/api/auth/me', async (route) => {
+      if (!failing) return route.fallback()
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: false,
+          error: { code: 'UNAVAILABLE', message: '服务器暂时不可用' },
+        }),
+      })
+    })
+
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: '无法连接服务器' })).toBeVisible()
+    await expect(page.getByRole('textbox', { name: '邮箱' })).toHaveCount(0)
+
+    failing = false
+    await page.getByRole('button', { name: '重试' }).click()
+    await expect(nav(page)).toBeVisible()
+    await expect(page.locator('.cm-content')).toBeVisible()
+  })
+
+  test('首屏不等片段库：编辑器先可用，列表显示加载中然后出现条目', async ({ page, server }) => {
+    server.seed([{ id: 'seeded', title: '已保存的命令', content: 'echo seeded' }])
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await page.route('**/api/snippets*', async (route) => {
+      const url = new URL(route.request().url())
+      if (route.request().method() !== 'GET' || url.pathname !== '/api/snippets') {
+        return route.fallback()
+      }
+      await gate
+      return route.fallback()
+    })
+
+    await page.goto('/')
+    await expect(page.locator('.cm-content')).toBeVisible()
+    await openLibrary(page)
+    const list = page.getByRole('region', { name: '片段列表' })
+    await expect(list.getByText('正在加载片段库…')).toBeVisible()
+    await expect(page.locator('.row-list .row')).toHaveCount(0)
+
+    release()
+    await expect(page.locator('.row-list .row')).toHaveCount(1)
+    await expect(list.getByText('正在加载片段库…')).toHaveCount(0)
+  })
+
+  test('片段库加载失败：编辑器仍可用，片段库页可重试', async ({ page, server }) => {
+    server.seed([{ id: 'later', title: '稍后可见', content: 'echo later' }])
+    let failing = true
+    await page.route('**/api/snippets*', async (route) => {
+      const url = new URL(route.request().url())
+      if (route.request().method() !== 'GET' || url.pathname !== '/api/snippets') {
+        return route.fallback()
+      }
+      if (!failing) return route.fallback()
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: false,
+          error: { code: 'INTERNAL', message: '服务器开小差' },
+        }),
+      })
+    })
+
+    await page.goto('/')
+    // 片段库失败不挡编辑器
+    await expect(page.locator('.cm-content')).toBeVisible()
+    await openLibrary(page)
+    const list = page.getByRole('region', { name: '片段列表' })
+    await expect(list.getByText('片段库加载失败')).toBeVisible()
+
+    failing = false
+    await list.getByRole('button', { name: '重试' }).click()
+    await expect(page.locator('.row-list .row')).toHaveCount(1)
+    await expect(list.getByText('片段库加载失败')).toHaveCount(0)
+  })
+
+  test('标签可搜索、可筛选，列表行显示前两个标签', async ({ page, server }) => {
+    server.seed([
+      {
+        id: 'deploy',
+        title: 'Deploy k3s',
+        content: 'kubectl apply -f deploy.yaml',
+        tags: ['k3s', '部署', 'infra'],
+      },
+      { id: 'pods', title: 'List pods', content: 'kubectl get pods', tags: ['k8s'] },
+    ])
+    await page.goto('/')
+    await openLibrary(page)
+    await expect(page.locator('.row-list .row')).toHaveCount(2)
+
+    const deployRow = page.locator('.row').filter({ hasText: 'Deploy k3s' })
+    const tags = deployRow.locator('.row-tag')
+    await expect(tags).toHaveCount(2)
+    await expect(tags).toHaveText(['#k3s', '#部署'])
+
+    // 搜索纳入标签；#tag 只匹配标签
+    const search = page.getByRole('searchbox', { name: '搜索片段' })
+    await search.fill('#部署')
+    await expect(page.locator('.row-list .row')).toHaveCount(1)
+    await expect(deployRow).toBeVisible()
+
+    await search.fill('k8s')
+    await expect(page.locator('.row-list .row')).toHaveCount(1)
+    await expect(page.locator('.row-list .row')).toContainText('List pods')
+
+    // 标签筛选
+    await search.fill('')
+    await page.getByLabel('标签').selectOption('部署')
+    await expect(page.locator('.row-list .row')).toHaveCount(1)
+    await expect(deployRow).toBeVisible()
+    await page.getByLabel('标签').selectOption('')
+    await expect(page.locator('.row-list .row')).toHaveCount(2)
+  })
+
+  test('连续置顶不会误报「已在别处更新」', async ({ page, server }) => {
+    server.seed([{ id: 'pin', title: 'Pin me', content: 'echo pin' }])
+    await page.route('**/api/snippets/*', async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback()
+      // 让第一个 PATCH 悬着，第二个点击落在请求飞行中
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      return route.fallback()
+    })
+    await page.goto('/')
+    await openLibrary(page)
+
+    await openRowMenu(page, /^Pin me/)
+    await page.getByRole('menuitem', { name: '置顶', exact: true }).click()
+    await openRowMenu(page, /^Pin me/)
+    await page.getByRole('menuitem', { name: '取消置顶', exact: true }).click()
+
+    await expect.poll(() => server.rows[0].pinned).toBe(false)
+    await expect(page.getByRole('dialog', { name: '这条片段已在别处更新' })).toHaveCount(0)
+  })
+
+  test('导入上传期间对话框保留并显示进度', async ({ page, server }) => {
+    server.seed([{ id: 'keep', title: '已有', content: 'echo keep' }])
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await page.route('**/api/snippets/batch', async (route) => {
+      await gate
+      return route.fallback()
+    })
+    await page.goto('/')
+    await openLibrary(page)
+    await page.getByRole('button', { name: '片段库操作' }).click()
+    await page.getByRole('menuitem', { name: '从 JSON 导入' }).click()
+    await page.getByLabel('选择要导入的 JSON 文件').setInputFiles({
+      name: 'import.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({
+          exportedAt: new Date().toISOString(),
+          snippets: [{ id: 'imported', title: '导入', content: 'echo imported', langId: 'shell' }],
+        }),
+      ),
+    })
+    const dialog = page.getByRole('dialog', { name: '从 JSON 导入' })
+    await dialog.getByRole('button', { name: '导入 1 条' }).click()
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByRole('status')).toContainText('正在写入服务器')
+    release()
+    await expect(page.getByRole('status')).toHaveText('已导入 1 条')
+    await expect(dialog).toHaveCount(0)
+  })
+})

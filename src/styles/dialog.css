@@ -128,6 +128,14 @@
   margin: 0;
 }
 
+/* 导入进行中：与预览同宽的一行状态说明 */
+.import-progress {
+  margin: var(--space-3) 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
 .warn-note {
   margin: var(--space-3) 0 0;
   padding: var(--space-2) var(--space-3);

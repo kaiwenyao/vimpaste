@@ -81,6 +81,22 @@ describe('CloudGate', () => {
     expect(await screen.findByRole('navigation', { name: '全局导航' })).toBeInTheDocument()
   })
 
+  it('恢复失败（5xx / 断网）显示无法连接服务器，可重试', async () => {
+    const user = userEvent.setup()
+    const { session } = createTestSession()
+    mocks.restore.mockRejectedValueOnce(new Error('服务器暂时不可用'))
+
+    render(<CloudGate />)
+    expect(await screen.findByRole('heading', { name: '无法连接服务器' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('服务器暂时不可用')
+    // 不能把已登录用户当成未登录：不显示邮箱 / 密码表单
+    expect(screen.queryByRole('textbox', { name: '邮箱' })).not.toBeInTheDocument()
+
+    mocks.restore.mockResolvedValueOnce(session)
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByRole('navigation', { name: '全局导航' })).toBeInTheDocument()
+  })
+
   it('登录成功后建立纯内存会话并进入工作区', async () => {
     const user = userEvent.setup()
     const { session } = createTestSession()

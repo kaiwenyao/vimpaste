@@ -4,6 +4,10 @@ import type { ImportPlan } from '../utils/importSnippets'
 export type ImportDialogState =
   | { status: 'error'; fileName: string; error: string }
   | { status: 'ready'; fileName: string; plan: ImportPlan }
+  /** 正在写入服务器：对话框保持打开，按钮禁用 */
+  | { status: 'importing'; fileName: string; plan: ImportPlan }
+  /** 写入失败：保留预览与原因，可以直接重试 */
+  | { status: 'failed'; fileName: string; plan: ImportPlan; error: string }
 
 export interface ImportDialogProps {
   state: ImportDialogState
@@ -11,11 +15,13 @@ export interface ImportDialogProps {
   onClose: () => void
 }
 
-/** 导入前说明新增与跳过数量；确认后整批写入服务端。 */
+/** 导入前说明新增与跳过数量；确认后整批写入服务端，写入期间保留对话框与进度说明。 */
 export function ImportDialog({ state, onConfirm, onClose }: ImportDialogProps) {
-  const plan = state.status === 'ready' ? state.plan : null
+  const plan = state.status === 'error' ? null : state.plan
+  const busy = state.status === 'importing'
+  const close = busy ? () => {} : onClose
   return (
-    <Dialog open onClose={onClose} title="从 JSON 导入" closeLabel="关闭导入">
+    <Dialog open onClose={close} title="从 JSON 导入" closeLabel="关闭导入">
       <p className="confirm-text">
         文件：{state.fileName}（只在本机解析；确认后将条目写入服务器，失败则整批不写）
       </p>
@@ -35,16 +41,30 @@ export function ImportDialog({ state, onConfirm, onClose }: ImportDialogProps) {
           )}
         </>
       )}
+      {busy && (
+        <p className="import-progress" role="status">
+          正在写入服务器…（{plan?.added.length ?? 0} 条）
+        </p>
+      )}
+      {state.status === 'failed' && (
+        <p className="inline-error" role="alert">
+          {state.error}
+        </p>
+      )}
       <div className="dialog-actions">
         <button
           type="button"
           className="btn primary"
-          disabled={plan === null || plan.added.length === 0}
+          disabled={plan === null || plan.added.length === 0 || busy}
           onClick={onConfirm}
         >
-          导入 {plan ? `${plan.added.length} 条` : ''}
+          {busy
+            ? '正在导入…'
+            : state.status === 'failed'
+              ? '重试导入'
+              : `导入 ${plan ? `${plan.added.length} 条` : ''}`}
         </button>
-        <button type="button" className="btn ghost" onClick={onClose}>
+        <button type="button" className="btn ghost" onClick={close} disabled={busy}>
           取消
         </button>
       </div>
