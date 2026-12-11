@@ -1242,7 +1242,12 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
         void refreshTrash()
       }
       void (async () => {
-        showNotice({ text: `正在移入回收站：0 / ${ids.length}`, kind: 'info', sticky: true })
+        showNotice({
+          text: `正在移入回收站：0 / ${ids.length}`,
+          kind: 'info',
+          sticky: true,
+          keepOnNavigate: true,
+        })
         try {
           await runWithReauth(() =>
             cloudLibrary.trash(ids, (done, total) => {
@@ -1252,6 +1257,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
                   text: `正在移入回收站：${done} / ${total}`,
                   kind: 'info',
                   sticky: true,
+                  keepOnNavigate: true,
                 })
               }
             }),
@@ -1261,12 +1267,15 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
           showNotice({
             text:
               deleted === 0
-                ? (error instanceof Error ? error.message : '清空失败，请重试')
+                ? error instanceof Error
+                  ? error.message
+                  : '清空失败，请重试'
                 : `已移入回收站 ${deleted} / ${ids.length} 条；${
                     error instanceof Error ? error.message : '其余未处理，请重试'
                   }`,
             kind: 'err',
             sticky: true,
+            keepOnNavigate: true,
           })
           if (deleted > 0) finishLocally()
           return
@@ -1582,30 +1591,41 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
    * 「从 JSON 导入」：文件只在本机解析，确认后把条目上传服务器。
    * 导入前先给出预览（新增几条、跳过几条重复、超出上限会怎么处理），确认后才落库。
    */
-  const handleImportFile = useCallback(async (file: File) => {
-    let text: string
-    try {
-      text = await file.text()
-    } catch {
-      setImportState({ status: 'error', fileName: file.name, error: '读取文件失败，请重试' })
-      return
-    }
-    const parsed = parseImportJson(text)
-    if (!parsed.ok) {
-      setImportState({ status: 'error', fileName: file.name, error: parsed.error })
-      return
-    }
-    if (parsed.entries.length > 500) {
-      setImportState({
-        status: 'error',
-        fileName: file.name,
-        error: '每次最多导入 500 条，请拆分文件后重试',
-      })
-      return
-    }
-    const plan = planImport(libraryRef.current, parsed.entries, parsed.invalid)
-    setImportState({ status: 'ready', fileName: file.name, plan })
-  }, [])
+  const handleImportFile = useCallback(
+    async (file: File) => {
+      if (cloudLibrary.loadState().status === 'loading') {
+        setImportState({
+          status: 'error',
+          fileName: file.name,
+          error: '片段库还在加载，加载完成后再导入，才能正确识别重复条目',
+        })
+        return
+      }
+      let text: string
+      try {
+        text = await file.text()
+      } catch {
+        setImportState({ status: 'error', fileName: file.name, error: '读取文件失败，请重试' })
+        return
+      }
+      const parsed = parseImportJson(text)
+      if (!parsed.ok) {
+        setImportState({ status: 'error', fileName: file.name, error: parsed.error })
+        return
+      }
+      if (parsed.entries.length > 500) {
+        setImportState({
+          status: 'error',
+          fileName: file.name,
+          error: '每次最多导入 500 条，请拆分文件后重试',
+        })
+        return
+      }
+      const plan = planImport(libraryRef.current, parsed.entries, parsed.invalid)
+      setImportState({ status: 'ready', fileName: file.name, plan })
+    },
+    [cloudLibrary],
+  )
 
   const confirmImport = useCallback(() => {
     const state = importState
@@ -2689,7 +2709,8 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
         />
       )}
 
-      {legacyItems.length > 0 && (
+      {/* 去重依赖已有片段：片段库加载完成后再问 */}
+      {legacyItems.length > 0 && libraryLoad.status === 'ready' && (
         <LegacyMigrationDialog
           key={cloudUser.id}
           userId={cloudUser.id}

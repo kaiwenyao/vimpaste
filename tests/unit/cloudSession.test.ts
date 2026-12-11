@@ -38,7 +38,9 @@ describe('CloudSession（纯内存）', () => {
     const session = await startCloudSession(TEST_USER)
     expect(session.user).toBe(TEST_USER)
     // 首屏不等全库：会话先返回，片段库在后台加载
-    await vi.waitFor(() => expect(session.library.current().map((item) => item.id)).toEqual(['remote']))
+    await vi.waitFor(() =>
+      expect(session.library.current().map((item) => item.id)).toEqual(['remote']),
+    )
     expect(localStorage.length).toBe(0)
     expect(session).not.toHaveProperty('store')
     expect(session).not.toHaveProperty('engine')

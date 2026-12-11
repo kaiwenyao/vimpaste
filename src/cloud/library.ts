@@ -32,6 +32,12 @@ export interface LibraryLoadState {
   error: string | null
 }
 
+interface PinIntent {
+  pinned: boolean
+  /** 最近一次服务端确认的置顶状态：最后一次点击失败时回滚到它 */
+  serverPinned: boolean
+}
+
 export interface CloudLibraryTransport {
   listSnippets(cursor?: string): Promise<{ items: ApiSnippet[]; nextCursor?: string }>
   createSnippet(payload: SnippetWritePayload): Promise<ApiSnippet>
@@ -99,6 +105,10 @@ export class CloudLibrary {
   private readonly statusListeners = new Set<(state: LibraryLoadState) => void>()
   /** 每条片段一条写队列：前一个请求结束（成功或失败）后才发下一个 */
   private readonly writes = new Map<string, Promise<unknown>>()
+  /** 进行中的每次 load() 各一份：加载期间确认的写入（null = 已移入回收站） */
+  private readonly loadWrites = new Set<Map<string, Snippet | null>>()
+  /** 置顶请求进行中的用户意图：确认行回来时不把界面翻回旧状态 */
+  private readonly pinIntents = new Map<string, PinIntent>()
 
   constructor(
     private readonly api: CloudLibraryTransport = cloudApi,
@@ -131,6 +141,8 @@ export class CloudLibrary {
 
   async load(): Promise<void> {
     this.setLoadState({ status: 'loading', error: null })
+    const writes = new Map<string, Snippet | null>()
+    this.loadWrites.add(writes)
     try {
       const items: Snippet[] = []
       let cursor: string | undefined
@@ -140,7 +152,8 @@ export class CloudLibrary {
         items.push(...page.items.map(apiToSnippet))
         cursor = page.nextCursor
       } while (cursor)
-      this.list = items
+      this.loadWrites.delete(writes)
+      this.list = this.mergeLoadWrites(items, writes)
       this.setLoadState({ status: 'ready', error: null })
       this.emit()
     } catch (error) {
@@ -149,6 +162,8 @@ export class CloudLibrary {
         error: error instanceof Error ? error.message : '片段库加载失败，请重试',
       })
       throw error
+    } finally {
+      this.loadWrites.delete(writes)
     }
   }
 
@@ -162,9 +177,9 @@ export class CloudLibrary {
     // 同一 id 串行：前一个请求（成功或失败）结束后才发下一个，
     // performUpdate 再取那一刻内存里的 updatedAt 作为 base。
     const previous = this.writes.get(id)
-    const run = (
-      previous === undefined ? Promise.resolve() : previous.then(undefined, undefined)
-    ).then(() => this.performUpdate(id, patch, baseUpdatedAt))
+    const run = (previous === undefined ? Promise.resolve() : previous.catch(() => {})).then(() =>
+      this.performUpdate(id, patch, baseUpdatedAt),
+    )
     this.writes.set(id, run)
     try {
       return await run
@@ -210,16 +225,24 @@ export class CloudLibrary {
       throw new CloudApiError(404, 'NOT_FOUND', '条目不存在，请刷新后重试')
     }
     if (current.pinned === pinned) return current
-    const previous = current.pinned
-    this.upsertConfirmed({ ...current, pinned })
+    const intent: PinIntent = {
+      pinned,
+      serverPinned: this.pinIntents.get(id)?.serverPinned ?? current.pinned === true,
+    }
+    this.pinIntents.set(id, intent)
+    this.upsertLocal({ ...current, pinned })
     try {
       return await this.update(id, { pinned })
     } catch (error) {
-      const latest = this.list.find((item) => item.id === id)
-      if (latest && latest.pinned === pinned) {
-        this.upsertConfirmed({ ...latest, pinned: previous })
+      // 只有最后一次点击失败才回滚；更早的失败交给后面的请求覆盖
+      if (this.pinIntents.get(id) === intent) {
+        this.pinIntents.delete(id)
+        const latest = this.list.find((item) => item.id === id)
+        if (latest) this.upsertLocal({ ...latest, pinned: intent.serverPinned })
       }
       throw error
+    } finally {
+      if (this.pinIntents.get(id) === intent) this.pinIntents.delete(id)
     }
   }
 
@@ -237,6 +260,7 @@ export class CloudLibrary {
         if (!(error instanceof CloudApiError && error.status === 404)) throw error
       }
       this.list = this.list.filter((item) => item.id !== id)
+      this.track(id, null)
       this.emit()
       done += 1
       onProgress?.(done, ids.length)
@@ -275,19 +299,54 @@ export class CloudLibrary {
     const created = result.created.map(apiToSnippet)
     if (created.length > 0) {
       const byId = new Map(this.list.map((item) => [item.id, item]))
-      for (const item of created) byId.set(item.id, item)
+      for (const item of created) {
+        byId.set(item.id, item)
+        this.track(item.id, item)
+      }
       this.list = [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
       this.emit()
     }
     return { created, skipped: result.skipped }
   }
 
+  /** 服务端确认后的行；置顶请求还没结束时保留用户最后一次点击的置顶状态 */
   private upsertConfirmed(item: Snippet): void {
+    const intent = this.pinIntents.get(item.id)
+    if (intent) {
+      intent.serverPinned = item.pinned === true
+      this.upsertLocal({ ...item, pinned: intent.pinned })
+      return
+    }
+    this.upsertLocal(item)
+  }
+
+  /** 发布一行到内存快照（乐观更新与确认后的行都走这里） */
+  private upsertLocal(item: Snippet): void {
     const byId = new Map(this.list.map((current) => [current.id, current]))
     if (item.deletedAt == null) byId.set(item.id, item)
     else byId.delete(item.id)
     this.list = [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+    this.track(item.id, item.deletedAt == null ? item : null)
     this.emit()
+  }
+
+  /** 记下加载进行期间的本地写入：load() 结束时据此合并，不让旧快照盖掉新写入 */
+  private track(id: string, item: Snippet | null): void {
+    for (const writes of this.loadWrites) writes.set(id, item)
+  }
+
+  private mergeLoadWrites(items: Snippet[], writes: Map<string, Snippet | null>): Snippet[] {
+    if (writes.size === 0) return items
+    const byId = new Map(items.map((item) => [item.id, item]))
+    for (const [id, local] of writes) {
+      if (local === null) {
+        byId.delete(id)
+        continue
+      }
+      const loaded = byId.get(id)
+      if (!loaded || loaded.updatedAt <= local.updatedAt) byId.set(id, local)
+    }
+    return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
   private setLoadState(next: LibraryLoadState): void {

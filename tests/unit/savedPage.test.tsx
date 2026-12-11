@@ -463,7 +463,9 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
       ],
     })
 
-    const rowA = screen.getByRole('button', { name: /^kubectl 命令/ }).closest('.row') as HTMLElement
+    const rowA = screen
+      .getByRole('button', { name: /^kubectl 命令/ })
+      .closest('.row') as HTMLElement
     expect([...rowA.querySelectorAll('.row-tag')].map((el) => el.textContent)).toEqual([
       '#k3s',
       '#集群',

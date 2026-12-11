@@ -362,7 +362,7 @@ export function SavedPage({
 
   const tagOptions = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const entry of entries) {
+    for (const entry of collectionEntries) {
       for (const tag of entry.tags ?? []) {
         counts.set(tag, (counts.get(tag) ?? 0) + 1)
       }
@@ -370,7 +370,7 @@ export function SavedPage({
     return [...counts.entries()]
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-Hans-CN'))
-  }, [entries])
+  }, [collectionEntries])
 
   // 选中的标签被删光 / 改名后按「全部标签」处理（不额外渲染一轮）
   const activeTag =
@@ -420,8 +420,7 @@ export function SavedPage({
   }
   // 桌面右侧预览的条目：选中的那条；没选过、或它被搜索 / 筛选筛掉时，预览列表里的第一条
   // （路由不动：切回原筛选时预览自动回到原来那条；与 activeRowId 的回退保持一致）
-  const selectedEntry =
-    detailId !== null ? (ordered.find((e) => e.id === detailId) ?? null) : null
+  const selectedEntry = detailId !== null ? (ordered.find((e) => e.id === detailId) ?? null) : null
   const previewEntry = selectedEntry ?? (isDesktop ? (ordered[0] ?? null) : null)
 
   /**
