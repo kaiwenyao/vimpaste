@@ -9,17 +9,38 @@ export function CloudGate() {
   const [session, setSession] = useState<CloudSession | null>(null)
   const [collections, setCollections] = useState<ApiCollection[] | undefined>(undefined)
   const [restoring, setRestoring] = useState(true)
+  /** 断网 / 超时 / 5xx：服务端会话未知，不能当成「未登录」 */
+  const [restoreError, setRestoreError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+
+  const retry = () => {
+    setRestoring(true)
+    setRestoreError(null)
+    setAttempt((value) => value + 1)
+  }
 
   useEffect(() => {
     let disposed = false
-    void restoreSession().then((restored) => {
-      if (!disposed && restored) setSession(restored)
-      if (!disposed) setRestoring(false)
-    })
+    void restoreSession()
+      .then((restored) => {
+        if (!disposed) setSession(restored)
+      })
+      .catch((error: unknown) => {
+        if (!disposed) {
+          setRestoreError(
+            error instanceof Error && error.message !== ''
+              ? error.message
+              : '无法连接服务器，请检查网络后重试',
+          )
+        }
+      })
+      .finally(() => {
+        if (!disposed) setRestoring(false)
+      })
     return () => {
       disposed = true
     }
-  }, [])
+  }, [attempt])
 
   if (!session) {
     return (
@@ -27,6 +48,8 @@ export function CloudGate() {
         open
         fullPage
         checking={restoring}
+        restoreError={restoreError}
+        onRetry={retry}
         onClose={() => {}}
         session={null}
         onSessionReady={(nextSession, nextCollections) => {

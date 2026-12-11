@@ -1,7 +1,7 @@
 /**
  * 保存前的两道提醒（docs/ui-ux-optimization.md §4、§8）：
  *   1. 编辑已保存的命令、把占位符填成真实 token 后保存 → 先弹疑似凭据确认；
- *   2. 新片段第一次保存 → 按钮旁弹出轻量命名框（预填建议标题，回车 / Esc 都保存）。
+ *   2. 新片段第一次保存 → 按钮旁弹出轻量命名框（预填建议标题，回车保存、Esc 取消）。
  *
  * 两个项目（desktop / mobile）都会跑：窄屏的保存按钮在底部动作条，命名框从上方弹出。
  */
@@ -155,12 +155,23 @@ test.describe('首次保存的命名流程', () => {
     expect(history[0].titleAuto).toBe(false)
   })
 
-  test('Esc 也保存：用的是建议标题，并记为自动生成', async ({ page }) => {
+  test('Esc 取消命名：不生成片段，内容留在编辑器里', async ({ page }) => {
     await page.goto('/')
     await setDoc(page, K3S)
     await saveButton(page).click()
     await page.keyboard.press('Escape')
 
+    await expect(page.locator('.save-name-popover')).toHaveCount(0)
+    await expect.poll(async () => (await readHistory(page)).length).toBe(0)
+    expect(await getDoc(page)).toBe(K3S)
+    await expect(saveButton(page)).toBeEnabled()
+
+    // 回车仍然按建议标题直接保存
+    await saveButton(page).click()
+    await page
+      .locator('.save-name-popover')
+      .getByRole('textbox', { name: '片段标题' })
+      .press('Enter')
     await expect(page.getByRole('status')).toHaveText('已保存')
     const history = await readHistory(page)
     expect(history[0].title).toBe(K3S_TITLE)

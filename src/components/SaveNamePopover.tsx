@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } f
 import { SNIPPET_TITLE_MAX_CHARS } from '../storage/snippets'
 
 export interface SaveNamePopoverProps {
-  /** 建议标题（Esc 或没改就保存时用它，并记为自动生成） */
+  /** 建议标题（没改就保存时用它，并记为自动生成） */
   suggestedTitle: string
   /** 输入框的初值：属性面板里已经起过草稿标题就优先用它；默认同建议标题 */
   initialTitle?: string
@@ -21,8 +21,8 @@ export interface SaveNamePopoverProps {
  * 贴在保存按钮旁，不遮挡正文、不做必填弹窗。
  *
  * - 预填建议标题，打开即全选；
- * - 回车保存；Esc 也保存——用的是建议标题（不打断「存了就走」的节奏）；
- * - 点「取消」或点在框外：不保存，继续编辑。
+ * - 回车或「保存」：按输入框里的标题保存（没改过就是建议标题）；
+ * - Esc、点「取消」、点在框外：不保存，继续编辑。
  */
 export function SaveNamePopover({
   suggestedTitle,
@@ -112,7 +112,7 @@ export function SaveNamePopover({
         if (e.key !== 'Escape') return
         e.preventDefault()
         e.stopPropagation()
-        finish('save', suggestedTitle)
+        finish('cancel')
       }}
     >
       <label className="field-label" htmlFor="save-name-input">
@@ -135,14 +135,14 @@ export function SaveNamePopover({
             return
           }
           if (e.key === 'Escape') {
-            // Esc 也保存：用的是建议标题
+            // Esc 表示放弃：与点在外面、「取消」一致
             e.preventDefault()
             e.stopPropagation()
-            finish('save', suggestedTitle)
+            finish('cancel')
           }
         }}
       />
-      <p className="field-hint">回车保存 · Esc 用建议标题保存</p>
+      <p className="field-hint">回车保存 · Esc 取消</p>
 
       <div className="popover-actions">
         <button type="button" className="btn primary sm" onClick={() => finish('save', value)}>

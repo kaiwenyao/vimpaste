@@ -188,6 +188,7 @@
 
 .sort-field .select {
   height: 28px;
+  max-width: 180px;
   padding-top: 0;
   padding-bottom: 0;
   font-size: var(--fs-meta);
@@ -413,6 +414,15 @@ button.row-main:focus-visible {
   max-width: 160px;
   padding: 0 2px;
   background: transparent;
+}
+
+/* 行内的标签：只显示前两个，避免把元信息行挤满 */
+.tag.row-tag {
+  max-width: 120px;
+  padding: 0 4px;
+  background: transparent;
+  color: var(--text-2);
+  font-weight: var(--fw-regular);
 }
 
 .tag.danger {

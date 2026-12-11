@@ -110,7 +110,7 @@ type EditorSaveState = 'empty' | 'unsaved' | 'saved' | 'too-long' | 'saving'
 interface SaveRequest {
   /** 保存成功之后要继续的动作（「保存并继续」）；写失败时不会执行 */
   after: (() => void) | null
-  /** 建议标题（Esc 或没改就保存时用它，并记为自动生成） */
+  /** 建议标题（没改就保存时用它，并记为自动生成） */
   suggested: string
   /** 命名框的初值：属性面板里已经起过草稿标题就优先用它 */
   initial: string
@@ -221,6 +221,8 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
     setLegacyItems(readLegacySnippets(cloudUser.id))
   }
   const [library, setLibrary] = useState<Snippet[]>(() => alive(cloudLibrary.current()))
+  /** 片段库的后台加载状态：首屏不等全库，页面据此区分「加载中 / 空 / 失败」 */
+  const [libraryLoad, setLibraryLoad] = useState(() => cloudLibrary.loadState())
   /**
    * 当前正在编辑的片段 id；null = 编辑器里是「新片段」。
    * 不变量：只有显式动作会改它（清空编辑器 / 新建命令或 Prompt / 从片段库打开另一条 /
@@ -463,9 +465,15 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
       }
       activeEntryIdRef.current = null
       setActiveEntryId(null)
-      const nextSession = await startCloudSession(user)
+      // 会话与收藏夹并行：切换账号也要尽快回到可编辑状态
+      const [nextSession, nextCollections] = await Promise.all([
+        startCloudSession(user),
+        cloudApi.collections(),
+      ])
       setCloudSession(nextSession)
-      setCollections(await cloudApi.collections())
+      // 新会话的片段库是空的且正在后台加载：先同步状态，避免短暂显示「片段库是空的」
+      setLibraryLoad(nextSession.library.loadState())
+      setCollections(nextCollections)
       setActiveCollectionId(null)
       setServerTrash(null)
       setTrashError(null)
@@ -496,21 +504,38 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
     [cloudUser.id, requestReauth, switchAccount],
   )
 
+  const reloadLibrary = useCallback(async (): Promise<void> => {
+    try {
+      await runWithReauth(() => cloudLibrary.load())
+    } catch {
+      // 失败状态由 cloudLibrary 的 loadState 发布：片段库页显示重试入口，
+      // 订阅 effect 负责在编辑器里也提示一次。
+    }
+  }, [cloudLibrary, runWithReauth])
+
+  // 加载状态订阅：首屏不等全库，所以「加载中 / 失败」都要在这里发布给页面。
+  useEffect(() => {
+    return cloudLibrary.subscribeState((state) => {
+      setLibraryLoad(state)
+      if (state.status !== 'error') return
+      showNotice({
+        text: `片段库加载失败：${state.error ?? '请稍后重试'}`,
+        kind: 'err',
+        actions: [{ label: '重试', onClick: () => void reloadLibrary() }],
+      })
+    })
+  }, [cloudLibrary, reloadLibrary, showNotice])
+
   useEffect(() => {
     let lastLoad = Date.now()
     const refresh = () => {
       if (document.visibilityState !== 'visible' || Date.now() - lastLoad < 60_000) return
       lastLoad = Date.now()
-      void runWithReauth(() => cloudLibrary.load()).catch((error: unknown) => {
-        showNotice({
-          text: error instanceof Error ? error.message : '片段库刷新失败',
-          kind: 'err',
-        })
-      })
+      void reloadLibrary()
     }
     document.addEventListener('visibilitychange', refresh)
     return () => document.removeEventListener('visibilitychange', refresh)
-  }, [cloudLibrary, runWithReauth, showNotice])
+  }, [reloadLibrary])
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), [])
   useEffect(() => () => window.clearTimeout(copyTimer.current), [])
@@ -1205,23 +1230,57 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
         .filter((entry) => confirmed.has(entry.id))
         .map((entry) => entry.id)
       if (ids.length === 0) return
-      void (async () => {
-        try {
-          await runWithReauth(() => cloudLibrary.trash(ids))
-        } catch (error) {
-          showNotice({
-            text: error instanceof Error ? error.message : '清空失败，请重试',
-            kind: 'err',
-            sticky: true,
-          })
-          return
-        }
+      // 进度不必每条都刷新：几百条时均匀取 20 个点即可
+      const step = Math.max(1, Math.ceil(ids.length / 20))
+      let deleted = 0
+      const finishLocally = () => {
         if (activeEntryIdRef.current !== null && ids.includes(activeEntryIdRef.current)) {
           activeEntryIdRef.current = null
           setActiveEntryId(null)
           resetNewMeta()
         }
         void refreshTrash()
+      }
+      void (async () => {
+        showNotice({
+          text: `正在移入回收站：0 / ${ids.length}`,
+          kind: 'info',
+          sticky: true,
+          keepOnNavigate: true,
+        })
+        try {
+          await runWithReauth(() =>
+            cloudLibrary.trash(ids, (done, total) => {
+              deleted = done
+              if (done === total || done % step === 0) {
+                showNotice({
+                  text: `正在移入回收站：${done} / ${total}`,
+                  kind: 'info',
+                  sticky: true,
+                  keepOnNavigate: true,
+                })
+              }
+            }),
+          )
+        } catch (error) {
+          // 如实说明已完成的数量：已删的条目确实进了回收站
+          showNotice({
+            text:
+              deleted === 0
+                ? error instanceof Error
+                  ? error.message
+                  : '清空失败，请重试'
+                : `已移入回收站 ${deleted} / ${ids.length} 条；${
+                    error instanceof Error ? error.message : '其余未处理，请重试'
+                  }`,
+            kind: 'err',
+            sticky: true,
+            keepOnNavigate: true,
+          })
+          if (deleted > 0) finishLocally()
+          return
+        }
+        finishLocally()
         showNotice({
           text: `已把 ${ids.length} 条片段移入回收站`,
           kind: 'info',
@@ -1395,9 +1454,16 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
   const handleTogglePin = useCallback(
     (id: string) => {
       const entry = libraryRef.current.find((item) => item.id === id)
-      if (entry) void commitPatch(id, { pinned: !entry.pinned })
+      if (!entry) return
+      // 乐观翻转 + 失败回滚：置顶不等一个往返，连点也不会自撞 409
+      void cloudLibrary.setPinned(id, !entry.pinned).catch((error: unknown) => {
+        showNotice({
+          text: error instanceof Error ? error.message : '置顶失败，请重试',
+          kind: 'err',
+        })
+      })
     },
-    [commitPatch],
+    [cloudLibrary, showNotice],
   )
 
   const handleTitleChange = useCallback(
@@ -1488,6 +1554,8 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
   /** 导出前重新读取服务端全量，确保文件包含最新版本。 */
   const handleExport = useCallback(() => {
     void (async () => {
+      // 先把「正在读取」告诉用户：读全量与下载都要时间，静默等待会让人以为没反应
+      showNotice({ text: '正在从服务器读取最新内容…', kind: 'info', sticky: true })
       try {
         await runWithReauth(() => cloudLibrary.load())
         const data = cloudLibrary.current().map((snippet) => ({
@@ -1523,38 +1591,51 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
    * 「从 JSON 导入」：文件只在本机解析，确认后把条目上传服务器。
    * 导入前先给出预览（新增几条、跳过几条重复、超出上限会怎么处理），确认后才落库。
    */
-  const handleImportFile = useCallback(async (file: File) => {
-    let text: string
-    try {
-      text = await file.text()
-    } catch {
-      setImportState({ status: 'error', fileName: file.name, error: '读取文件失败，请重试' })
-      return
-    }
-    const parsed = parseImportJson(text)
-    if (!parsed.ok) {
-      setImportState({ status: 'error', fileName: file.name, error: parsed.error })
-      return
-    }
-    if (parsed.entries.length > 500) {
-      setImportState({
-        status: 'error',
-        fileName: file.name,
-        error: '每次最多导入 500 条，请拆分文件后重试',
-      })
-      return
-    }
-    const plan = planImport(libraryRef.current, parsed.entries, parsed.invalid)
-    setImportState({ status: 'ready', fileName: file.name, plan })
-  }, [])
+  const handleImportFile = useCallback(
+    async (file: File) => {
+      if (cloudLibrary.loadState().status === 'loading') {
+        setImportState({
+          status: 'error',
+          fileName: file.name,
+          error: '片段库还在加载，加载完成后再导入，才能正确识别重复条目',
+        })
+        return
+      }
+      let text: string
+      try {
+        text = await file.text()
+      } catch {
+        setImportState({ status: 'error', fileName: file.name, error: '读取文件失败，请重试' })
+        return
+      }
+      const parsed = parseImportJson(text)
+      if (!parsed.ok) {
+        setImportState({ status: 'error', fileName: file.name, error: parsed.error })
+        return
+      }
+      if (parsed.entries.length > 500) {
+        setImportState({
+          status: 'error',
+          fileName: file.name,
+          error: '每次最多导入 500 条，请拆分文件后重试',
+        })
+        return
+      }
+      const plan = planImport(libraryRef.current, parsed.entries, parsed.invalid)
+      setImportState({ status: 'ready', fileName: file.name, plan })
+    },
+    [cloudLibrary],
+  )
 
   const confirmImport = useCallback(() => {
     const state = importState
-    setImportState(null)
-    if (state === null || state.status !== 'ready') return
+    if (state === null || (state.status !== 'ready' && state.status !== 'failed')) return
+    // 写入期间保留对话框：上传没有反馈时用户会以为没点上
+    setImportState({ status: 'importing', fileName: state.fileName, plan: state.plan })
     void (async () => {
       try {
         const result = await runWithReauth(() => cloudLibrary.importMany(state.plan.added))
+        setImportState(null)
         showNotice({
           text: `已导入 ${result.created.length} 条`,
           kind: 'ok',
@@ -1564,10 +1645,11 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
               : undefined,
         })
       } catch (error) {
-        showNotice({
-          text: error instanceof Error ? `${error.message}；整批未导入` : '整批未导入',
-          kind: 'err',
-          sticky: true,
+        setImportState({
+          status: 'failed',
+          fileName: state.fileName,
+          plan: state.plan,
+          error: error instanceof Error ? `${error.message}；整批未导入` : '整批未导入',
         })
       }
     })()
@@ -2478,6 +2560,9 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
             onOpenTrash={() => navigate(TRASH_PATH)}
             onOpenEditor={() => navigate('/')}
             trashCount={trashEntries.length}
+            loading={libraryLoad.status === 'loading'}
+            loadError={libraryLoad.status === 'error' ? libraryLoad.error : null}
+            onRetryLoad={() => void reloadLibrary()}
             onExport={handleExport}
             onImport={() => importInputRef.current?.click()}
             onOpenFill={(entry) => setFillEntry(entry)}
@@ -2624,7 +2709,8 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
         />
       )}
 
-      {legacyItems.length > 0 && (
+      {/* 去重依赖已有片段：片段库加载完成后再问 */}
+      {legacyItems.length > 0 && libraryLoad.status === 'ready' && (
         <LegacyMigrationDialog
           key={cloudUser.id}
           userId={cloudUser.id}
