@@ -567,6 +567,40 @@ test.describe('手动保存与片段库', () => {
     await expect(page.getByRole('article')).toBeVisible()
     expect(await detailText(page)).toBe(K3S)
   })
+
+  test('切换类别后预览自动显示第一条；切回「全部」回到原来选中的那条', async ({ page }) => {
+    test.skip(isNarrow(page), '窄屏没有右侧预览区')
+    const PROMPT = '请总结下面这段话'
+    await page.goto('/')
+    await setDoc(page, DOCKER)
+    await saveViaToolbar(page)
+    await startNew(page, '命令')
+    await setDoc(page, 'kubectl get pods -A')
+    await saveViaToolbar(page)
+    await startNew(page, 'Prompt')
+    await setDoc(page, PROMPT)
+    await saveViaToolbar(page)
+
+    await openLibrary(page)
+    // 选中 Prompt：路由带上它的 id，预览显示它
+    await openDetail(page, new RegExp(`^${PROMPT}`))
+    await expect(page.locator('.library-preview .detail-title')).toHaveText(PROMPT)
+    const urlBefore = page.url()
+    expect(urlBefore).toContain('#/saved/')
+
+    // 切到「命令」：选中的 Prompt 被筛掉，预览自动显示列表第一条（与高亮的那一行一致）
+    const kinds = page.getByRole('group', { name: '类型筛选' })
+    await kinds.getByRole('button', { name: '命令' }).click()
+    await expect(page.locator('.library-preview .detail-title')).toHaveText('kubectl get pods')
+    await expect(page.locator('.library-preview')).not.toContainText('选择一条片段预览')
+    await expect(page.locator('.row.selected .row-title')).toHaveText('kubectl get pods')
+    // 路由不动：只是预览临时回退
+    expect(page.url()).toBe(urlBefore)
+
+    // 切回「全部」：预览回到原先选中的 Prompt
+    await kinds.getByRole('button', { name: '全部' }).click()
+    await expect(page.locator('.library-preview .detail-title')).toHaveText(PROMPT)
+  })
 })
 
 test.describe('片段标题与备注；编辑身份在上下文栏显示一次', () => {

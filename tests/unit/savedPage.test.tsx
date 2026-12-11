@@ -241,6 +241,79 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
     expect(screen.getByTestId('detail-pane')).toHaveTextContent('预览：第二条')
   })
 
+  it('切换类别把选中项筛掉时，预览自动显示列表第一条；切回后回到原来那条', () => {
+    const { props, view } = renderSavedPage({
+      detailId: 'p',
+      entries: [
+        snippet({ id: 'c1', title: '第一条命令', updatedAt: NOW - 10_000 }),
+        snippet({ id: 'c2', title: '第二条命令', updatedAt: NOW - 20_000 }),
+        snippet({
+          id: 'p',
+          title: '一条提示',
+          kind: 'prompt',
+          langId: 'plaintext',
+          updatedAt: NOW - 5_000,
+        }),
+      ],
+    })
+    expect(screen.getByTestId('detail-pane')).toHaveTextContent('预览：一条提示')
+
+    // 切到「命令」：选中的 Prompt 被筛掉，预览区显示列表第一条，而不是「选择一条片段预览」
+    view.rerender(<SavedPage {...props} kindFilter="command" />)
+    expect(screen.getByTestId('detail-pane')).toHaveTextContent('预览：第一条命令')
+    expect(screen.queryByText('选择一条片段预览')).not.toBeInTheDocument()
+    // 高亮与预览是同一条
+    expect(document.querySelector('.row.selected .row-title')).toHaveTextContent('第一条命令')
+
+    // 切回「全部」：路由没动，预览回到原先选中的 Prompt
+    view.rerender(<SavedPage {...props} kindFilter="all" />)
+    expect(screen.getByTestId('detail-pane')).toHaveTextContent('预览：一条提示')
+  })
+
+  it('搜索把选中项筛掉时，预览自动显示第一条匹配项', async () => {
+    const user = userEvent.setup()
+    renderSavedPage({
+      detailId: 'a',
+      entries: [
+        snippet({ id: 'a', title: 'kubectl 命令', content: 'kubectl get nodes' }),
+        snippet({
+          id: 'b',
+          title: 'docker ps',
+          content: 'docker ps',
+          updatedAt: NOW - 60_000,
+        }),
+      ],
+    })
+    expect(screen.getByTestId('detail-pane')).toHaveTextContent('预览：kubectl 命令')
+
+    // 过滤用 deferred 查询：等预览真的换成匹配项
+    await user.type(screen.getByRole('searchbox', { name: '搜索片段' }), 'docker')
+    await waitFor(() =>
+      expect(screen.getByTestId('detail-pane')).toHaveTextContent('预览：docker ps'),
+    )
+    expect(screen.queryByText('选择一条片段预览')).not.toBeInTheDocument()
+  })
+
+  it('选中项被筛掉且列表为空时仍如实说明；不存在的条目不被回退掩盖', () => {
+    // 条目还在（detailEntry 找得到）但被类别筛空：没有可预览的
+    renderSavedPage({
+      detailId: 'p',
+      kindFilter: 'command',
+      entries: [snippet({ id: 'p', title: '一条提示', kind: 'prompt', langId: 'plaintext' })],
+    })
+    expect(screen.getByText('没有可预览的片段')).toBeInTheDocument()
+    expect(screen.queryByTestId('detail-pane')).not.toBeInTheDocument()
+
+    // 路由指向不存在的条目：即使列表里还有别的，也只说「不存在或已经被删除」
+    cleanup()
+    renderSavedPage({
+      detailId: 'missing',
+      entries: [snippet({ id: 'c1', title: '第一条命令' })],
+    })
+    expect(screen.getByText('这条片段不存在或已经被删除')).toBeInTheDocument()
+    expect(screen.queryByTestId('detail-pane')).not.toBeInTheDocument()
+  })
+
   it('行菜单：在编辑器中打开 / 复制内容 / 置顶 各自触发回调', async () => {
     const user = userEvent.setup()
     const { props } = renderSavedPage()

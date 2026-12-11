@@ -392,14 +392,16 @@ export function SavedPage({
     setKbdId(id)
     onOpenDetail(id)
   }
-  // 桌面右侧预览的条目：选中的那条；没选时预览列表里的第一条
-  const selectedId = detailId ?? (isDesktop ? (ordered[0]?.id ?? null) : null)
-  const previewEntry =
-    selectedId !== null ? (ordered.find((e) => e.id === selectedId) ?? null) : null
+  // 桌面右侧预览的条目：选中的那条；没选过、或它被搜索 / 筛选筛掉时，预览列表里的第一条
+  // （路由不动：切回原筛选时预览自动回到原来那条；与 activeRowId 的回退保持一致）
+  const selectedEntry =
+    detailId !== null ? (ordered.find((e) => e.id === detailId) ?? null) : null
+  const previewEntry = selectedEntry ?? (isDesktop ? (ordered[0] ?? null) : null)
 
   /**
    * 键盘与读屏眼里的「当前这一行」：键盘选中优先，其次是路由里的 detailId，最后落到列表第一条。
-   * 它只决定高亮、焦点与 aria-current；桌面右侧预览仍跟随 detailId（Enter / 点击才会改它）。
+   * 它只决定高亮、焦点与 aria-current；桌面右侧预览仍跟随 detailId（Enter / 点击才会改它），
+   * 只有 detailId 被筛掉时才回退到第一条——高亮与预览因此始终是同一条。
    */
   const activeRowId =
     (kbdId !== null ? ordered.find((e) => e.id === kbdId)?.id : undefined) ??
