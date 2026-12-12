@@ -1,6 +1,6 @@
 /* 设计令牌 —— 冷色、低装饰的编辑工作台（docs/ui-ux-redesign.md）。
-   石墨深色 / 雾灰浅色 / 高对比三套主题共用同一套语义变量：换主题只换取值，
-   字阶、间距、圆角、焦点环与各处动作位置在三套主题里完全一致。
+   石墨深色 / 雾灰浅色 / 高对比与 T3 Code 的 Grove / Ocean / Ember / Iris 共七套主题
+   共用同一套语义变量：换主题只换取值，字阶、间距、圆角、焦点环与各处动作位置完全一致。
 
    颜色角色：
    - 淡青（--accent）只给主操作与键盘焦点；琥珀（--pending）给待处理的占位符；绿色（--success）留给成功状态。
@@ -264,6 +264,278 @@
   --syn-invalid: #ffa8b5;
 
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 24 16'%3E%3Cpath d='M4 4l8 8 8-8' fill='none' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* ---------- T3 Code · Grove 翠绿（dark）----------
+   来源：T3 Code grove dark 的 canonical OKLCH；离线转换为 sRGB。
+   次级文字仅在原角色上提亮，保证所有控件表面的对比度 ≥ 4.5∶1。 */
+[data-theme='grove'] {
+  color-scheme: dark;
+  --bg-app: #1b2821;
+  --bg-chrome: #21362b;
+  --bg-surface: #28342e;
+  --bg-raised: #36413c;
+  --bg-control: #253e31;
+  --bg-hover: #2a4b39;
+  --border: #415f4f;
+  --border-strong: #919595;
+  --text: #fffaff;
+  --text-2: #b0b1b2;
+  --text-3: #a9abab;
+
+  --accent: #69d69a;
+  --accent-hover: #9ee4be;
+  --on-accent: #241523;
+  --accent-ink: #9ee4be;
+  --accent-soft: rgba(105, 214, 154, 0.12);
+  --focus: #69d69a;
+
+  --pending: #f0c181;
+  --pending-bg: rgba(240, 193, 129, 0.16);
+  --pending-line: rgba(240, 193, 129, 0.6);
+  --pending-line-strong: #f0c181;
+  --success: #77d3a6;
+  --success-bg: rgba(119, 211, 166, 0.14);
+  --danger: #f5a3ad;
+  --danger-bg: rgba(245, 163, 173, 0.14);
+  --danger-border: rgba(245, 163, 173, 0.6);
+  --visual: #e3b34e;
+  --visual-bg: rgba(227, 179, 78, 0.18);
+
+  --backdrop: rgba(27, 40, 33, 0.78);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.55);
+
+  --sel: rgba(105, 214, 154, 0.26);
+  --active-line: rgba(255, 250, 255, 0.045);
+  --active-line-gutter: rgba(255, 250, 255, 0.07);
+  --search: rgba(240, 193, 129, 0.28);
+  --search-active: rgba(240, 193, 129, 0.55);
+  --bracket-bg: rgba(105, 214, 154, 0.16);
+  --bracket-border: rgba(105, 214, 154, 0.6);
+
+  --syn-keyword: #9ee4be;
+  --syn-control: #e3b34e;
+  --syn-string: #77d3a6;
+  --syn-number: #f0c181;
+  --syn-comment: #a9abab;
+  --syn-variable: #fffaff;
+  --syn-func: #9ee4be;
+  --syn-operator: #b0b1b2;
+  --syn-def: #f0c181;
+  --syn-tag: #e3b34e;
+  --syn-attr: #9ee4be;
+  --syn-meta: #b0b1b2;
+  --syn-link: #9ee4be;
+  --syn-heading: #fffaff;
+  --syn-invalid: #f5a3ad;
+
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 24 16'%3E%3Cpath d='M4 4l8 8 8-8' fill='none' stroke='%23b0b1b2' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* ---------- T3 Code · Ocean 海蓝（dark）----------
+   来源：T3 Code ocean dark 的 canonical OKLCH；离线转换为 sRGB。
+   次级文字仅在原角色上提亮，保证所有控件表面的对比度 ≥ 4.5∶1。 */
+[data-theme='ocean'] {
+  color-scheme: dark;
+  --bg-app: #17212b;
+  --bg-chrome: #1e2d3b;
+  --bg-surface: #252e38;
+  --bg-raised: #333b45;
+  --bg-control: #233544;
+  --bg-hover: #293f52;
+  --border: #405567;
+  --border-strong: #8d8f97;
+  --text: #fffaff;
+  --text-2: #ababb3;
+  --text-3: #a4a4ac;
+
+  --accent: #70b9ee;
+  --accent-hover: #a2d2f4;
+  --on-accent: #241523;
+  --accent-ink: #a2d2f4;
+  --accent-soft: rgba(112, 185, 238, 0.12);
+  --focus: #70b9ee;
+
+  --pending: #f0c181;
+  --pending-bg: rgba(240, 193, 129, 0.16);
+  --pending-line: rgba(240, 193, 129, 0.6);
+  --pending-line-strong: #f0c181;
+  --success: #77d3a6;
+  --success-bg: rgba(119, 211, 166, 0.14);
+  --danger: #f5a3ad;
+  --danger-bg: rgba(245, 163, 173, 0.14);
+  --danger-border: rgba(245, 163, 173, 0.6);
+  --visual: #5bd0d6;
+  --visual-bg: rgba(91, 208, 214, 0.18);
+
+  --backdrop: rgba(23, 33, 43, 0.78);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.55);
+
+  --sel: rgba(112, 185, 238, 0.26);
+  --active-line: rgba(255, 250, 255, 0.045);
+  --active-line-gutter: rgba(255, 250, 255, 0.07);
+  --search: rgba(240, 193, 129, 0.28);
+  --search-active: rgba(240, 193, 129, 0.55);
+  --bracket-bg: rgba(112, 185, 238, 0.16);
+  --bracket-border: rgba(112, 185, 238, 0.6);
+
+  --syn-keyword: #a2d2f4;
+  --syn-control: #5bd0d6;
+  --syn-string: #77d3a6;
+  --syn-number: #f0c181;
+  --syn-comment: #a4a4ac;
+  --syn-variable: #fffaff;
+  --syn-func: #a2d2f4;
+  --syn-operator: #ababb3;
+  --syn-def: #f0c181;
+  --syn-tag: #5bd0d6;
+  --syn-attr: #a2d2f4;
+  --syn-meta: #ababb3;
+  --syn-link: #a2d2f4;
+  --syn-heading: #fffaff;
+  --syn-invalid: #f5a3ad;
+
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 24 16'%3E%3Cpath d='M4 4l8 8 8-8' fill='none' stroke='%23ababb3' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* ---------- T3 Code · Ember 暖橙（dark）----------
+   来源：T3 Code ember dark 的 canonical OKLCH；离线转换为 sRGB。
+   次级文字与可视模式色仅提亮，保证对应表面的对比度 ≥ 4.5∶1。 */
+[data-theme='ember'] {
+  color-scheme: dark;
+  --bg-app: #291e1a;
+  --bg-chrome: #39281f;
+  --bg-surface: #362b27;
+  --bg-raised: #433835;
+  --bg-control: #432e23;
+  --bg-hover: #513728;
+  --border: #664c3f;
+  --border-strong: #968e8f;
+  --text: #fffaff;
+  --text-2: #b2aaac;
+  --text-3: #aba3a5;
+
+  --accent: #f09a64;
+  --accent-hover: #f5bd9a;
+  --on-accent: #241523;
+  --accent-ink: #f5bd9a;
+  --accent-soft: rgba(240, 154, 100, 0.12);
+  --focus: #f09a64;
+
+  --pending: #f0c181;
+  --pending-bg: rgba(240, 193, 129, 0.16);
+  --pending-line: rgba(240, 193, 129, 0.6);
+  --pending-line-strong: #f0c181;
+  --success: #77d3a6;
+  --success-bg: rgba(119, 211, 166, 0.14);
+  --danger: #f5a3ad;
+  --danger-bg: rgba(245, 163, 173, 0.14);
+  --danger-border: rgba(245, 163, 173, 0.6);
+  --visual: #f89e91;
+  --visual-bg: rgba(247, 138, 122, 0.18);
+
+  --backdrop: rgba(41, 30, 26, 0.78);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.55);
+
+  --sel: rgba(240, 154, 100, 0.26);
+  --active-line: rgba(255, 250, 255, 0.045);
+  --active-line-gutter: rgba(255, 250, 255, 0.07);
+  --search: rgba(240, 193, 129, 0.28);
+  --search-active: rgba(240, 193, 129, 0.55);
+  --bracket-bg: rgba(240, 154, 100, 0.16);
+  --bracket-border: rgba(240, 154, 100, 0.6);
+
+  --syn-keyword: #f5bd9a;
+  --syn-control: #f78a7a;
+  --syn-string: #77d3a6;
+  --syn-number: #f0c181;
+  --syn-comment: #aba3a5;
+  --syn-variable: #fffaff;
+  --syn-func: #f5bd9a;
+  --syn-operator: #b2aaac;
+  --syn-def: #f0c181;
+  --syn-tag: #f78a7a;
+  --syn-attr: #f5bd9a;
+  --syn-meta: #b2aaac;
+  --syn-link: #f5bd9a;
+  --syn-heading: #fffaff;
+  --syn-invalid: #f5a3ad;
+
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 24 16'%3E%3Cpath d='M4 4l8 8 8-8' fill='none' stroke='%23b2aaac' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* ---------- T3 Code · Iris 鸢尾紫（dark）----------
+   来源：T3 Code iris dark 的 canonical OKLCH；离线转换为 sRGB。
+   次级文字仅在原角色上提亮，保证所有控件表面的对比度 ≥ 4.5∶1。 */
+[data-theme='iris'] {
+  color-scheme: dark;
+  --bg-app: #1d1929;
+  --bg-chrome: #272139;
+  --bg-surface: #2a2736;
+  --bg-raised: #383443;
+  --bg-control: #2d2643;
+  --bg-hover: #362d51;
+  --border: #4d4366;
+  --border-strong: #8e8a95;
+  --text: #fffaff;
+  --text-2: #a9a5af;
+  --text-3: #a29ea8;
+
+  --accent: #9d7df2;
+  --accent-hover: #bfabf7;
+  --on-accent: #241523;
+  --accent-ink: #bfabf7;
+  --accent-soft: rgba(157, 125, 242, 0.12);
+  --focus: #9d7df2;
+
+  --pending: #f0c181;
+  --pending-bg: rgba(240, 193, 129, 0.16);
+  --pending-line: rgba(240, 193, 129, 0.6);
+  --pending-line-strong: #f0c181;
+  --success: #77d3a6;
+  --success-bg: rgba(119, 211, 166, 0.14);
+  --danger: #f5a3ad;
+  --danger-bg: rgba(245, 163, 173, 0.14);
+  --danger-border: rgba(245, 163, 173, 0.6);
+  --visual: #f099d8;
+  --visual-bg: rgba(240, 153, 216, 0.18);
+
+  --backdrop: rgba(29, 25, 41, 0.78);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.55);
+
+  --sel: rgba(157, 125, 242, 0.26);
+  --active-line: rgba(255, 250, 255, 0.045);
+  --active-line-gutter: rgba(255, 250, 255, 0.07);
+  --search: rgba(240, 193, 129, 0.28);
+  --search-active: rgba(240, 193, 129, 0.55);
+  --bracket-bg: rgba(157, 125, 242, 0.16);
+  --bracket-border: rgba(157, 125, 242, 0.6);
+
+  --syn-keyword: #bfabf7;
+  --syn-control: #f099d8;
+  --syn-string: #77d3a6;
+  --syn-number: #f0c181;
+  --syn-comment: #a29ea8;
+  --syn-variable: #fffaff;
+  --syn-func: #bfabf7;
+  --syn-operator: #a9a5af;
+  --syn-def: #f0c181;
+  --syn-tag: #f099d8;
+  --syn-attr: #bfabf7;
+  --syn-meta: #a9a5af;
+  --syn-link: #bfabf7;
+  --syn-heading: #fffaff;
+  --syn-invalid: #f5a3ad;
+
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 24 16'%3E%3Cpath d='M4 4l8 8 8-8' fill='none' stroke='%23a9a5af' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 /* ---------- 窄屏：单行导航、紧凑上下文行、固定底部操作条 ---------- */

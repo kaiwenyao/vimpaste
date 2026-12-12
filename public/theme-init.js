@@ -8,12 +8,28 @@
     var stored = JSON.parse(localStorage.getItem('vimpaste.prefs.v1') || 'null')
     var theme = stored && stored.theme
     // 'system' / 缺失 / 非法值一律按「跟随系统」处理
-    if (theme !== 'dark' && theme !== 'light' && theme !== 'contrast') {
+    if (
+      theme !== 'dark' &&
+      theme !== 'light' &&
+      theme !== 'contrast' &&
+      theme !== 'grove' &&
+      theme !== 'ocean' &&
+      theme !== 'ember' &&
+      theme !== 'iris'
+    ) {
       theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
     }
     document.documentElement.dataset.theme = theme
     // 地址栏 / 状态栏的底色跟着首帧主题走（与 src/theme/themes.ts 的 THEME_COLORS 一致）
-    var colors = { dark: '#11161b', light: '#f0f3f6', contrast: '#000000' }
+    var colors = {
+      dark: '#11161b',
+      light: '#f0f3f6',
+      contrast: '#000000',
+      grove: '#1b2821',
+      ocean: '#17212b',
+      ember: '#291e1a',
+      iris: '#1d1929',
+    }
     var meta = document.querySelector('meta[name="theme-color"]')
     if (meta) meta.setAttribute('content', colors[theme] || colors.dark)
   } catch {

@@ -1,7 +1,7 @@
 /** 颜色主题：非敏感偏好，保存在 localStorage（见 storage/prefs.ts）。 */
 
-/** 实际写到 <html data-theme> 上的三套配色 */
-export const THEME_IDS = ['dark', 'light', 'contrast'] as const
+/** 实际写到 <html data-theme> 上的七套配色 */
+export const THEME_IDS = ['dark', 'light', 'contrast', 'grove', 'ocean', 'ember', 'iris'] as const
 
 export type ThemeId = (typeof THEME_IDS)[number]
 
@@ -20,6 +20,10 @@ export const THEMES: ThemeInfo[] = [
   { id: 'dark', label: '石墨深色' },
   { id: 'light', label: '雾灰浅色' },
   { id: 'contrast', label: '高对比' },
+  { id: 'grove', label: 'Grove 翠绿' },
+  { id: 'ocean', label: 'Ocean 海蓝' },
+  { id: 'ember', label: 'Ember 暖橙' },
+  { id: 'iris', label: 'Iris 鸢尾紫' },
 ]
 
 /** 没有保存过主题时的默认偏好：跟随系统的明暗设置 */
@@ -30,6 +34,10 @@ export const THEME_COLORS: Record<ThemeId, string> = {
   dark: '#11161b',
   light: '#f0f3f6',
   contrast: '#000000',
+  grove: '#1b2821',
+  ocean: '#17212b',
+  ember: '#291e1a',
+  iris: '#1d1929',
 }
 
 /** 同步 <meta name="theme-color">，让移动浏览器的地址栏跟随主题（首帧由 theme-init.js 负责） */
