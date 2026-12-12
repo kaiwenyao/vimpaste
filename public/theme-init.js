@@ -22,8 +22,8 @@
     document.documentElement.dataset.theme = theme
     // 地址栏 / 状态栏的底色跟着首帧主题走（与 src/theme/themes.ts 的 THEME_COLORS 一致）
     var colors = {
-      dark: '#11161b',
-      light: '#f0f3f6',
+      dark: '#000000',
+      light: '#fcfcfc',
       contrast: '#000000',
       grove: '#1b2821',
       ocean: '#17212b',

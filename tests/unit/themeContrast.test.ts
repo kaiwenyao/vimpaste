@@ -109,6 +109,10 @@ const TEXT_PAIRS: [string, string, number, string][] = [
   ['--accent-ink', '--bg-chrome', 4.5, '主色文字 / 导航与操作栏'],
   ['--accent-ink', '--bg-surface', 4.5, '主色文字 / 编辑与预览表面'],
   ['--accent-ink', '--accent-soft', 4.5, '主色文字 / 选中行底'],
+  ['--accent-ink-hover', '--bg-app', 4.5, '链接悬停文字 / 应用背景'],
+  ['--accent-ink-hover', '--bg-chrome', 4.5, '链接悬停文字 / 导航与操作栏'],
+  ['--accent-ink-hover', '--bg-surface', 4.5, '链接悬停文字 / 编辑与预览表面'],
+  ['--accent-ink-hover', '--accent-soft', 4.5, '链接悬停文字 / 选中行底'],
   ['--on-accent', '--accent', 4.5, '主按钮字 / 主操作底'],
   ['--on-accent', '--accent-hover', 4.5, '主按钮字 / 主操作悬停'],
   ['--pending', '--bg-surface', 4.5, '待处理文字 / 编辑表面'],
@@ -174,8 +178,8 @@ describe.for(Object.entries(THEMES))('主题 %s 的对比度', ([name, theme]) =
 
   it('主按钮对比度与主题基准一致', () => {
     const expected: Record<string, number> = {
-      light: 7.79,
-      dark: 9.63,
+      light: 6.71,
+      dark: 4.65,
       contrast: 17.25,
       grove: 9.69,
       ocean: 8.17,

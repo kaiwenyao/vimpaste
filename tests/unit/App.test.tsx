@@ -279,7 +279,7 @@ describe('App 基础渲染与可访问性', () => {
     expect(systemRadio).toBeChecked()
     expect(document.documentElement.dataset.theme).toBe('dark')
 
-    await user.click(within(dialog).getByRole('radio', { name: '雾灰浅色' }))
+    await user.click(within(dialog).getByRole('radio', { name: '浅色' }))
     expect(document.documentElement.dataset.theme).toBe('light')
     expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').theme).toBe('light')
 
@@ -291,7 +291,7 @@ describe('App 基础渲染与可访问性', () => {
     unmount()
     renderApp()
     dialog = await openSettings(user)
-    expect(within(dialog).getByRole('radio', { name: '雾灰浅色' })).toBeChecked()
+    expect(within(dialog).getByRole('radio', { name: '浅色' })).toBeChecked()
     expect(document.documentElement.dataset.theme).toBe('light')
     await user.click(within(dialog).getByRole('radio', { name: '高对比' }))
     expect(document.documentElement.dataset.theme).toBe('contrast')
@@ -305,7 +305,7 @@ describe('App 基础渲染与可访问性', () => {
     themeColor.remove()
   })
 
-  it('没有保存过主题时跟随系统明暗：系统是浅色就用雾灰浅色', () => {
+  it('没有保存过主题时跟随系统明暗：系统是浅色就用浅色', () => {
     const original = window.matchMedia
     window.matchMedia = ((query: string) => ({
       matches: /prefers-color-scheme: light/.test(query),

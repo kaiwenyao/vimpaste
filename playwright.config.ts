@@ -24,7 +24,7 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : [['list']],
   use: {
     baseURL: 'http://localhost:4173',
-    // 默认主题是石墨深色；浅色 / 高对比由测试自己切换
+    // 默认主题是深色；浅色 / 高对比由测试自己切换
     colorScheme: 'dark',
     // 测试里关掉动效与视图过渡：断言稳定；motion.spec 单独用 no-preference 覆盖
     contextOptions: { reducedMotion: 'reduce' },

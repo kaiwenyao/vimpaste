@@ -11,10 +11,10 @@ test.describe('颜色主题切换', () => {
     await expect(systemRadio).toBeChecked()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 
-    await dialog.getByRole('radio', { name: '雾灰浅色' }).click()
+    await dialog.getByRole('radio', { name: '浅色' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
-    // 背景色确实变化（CSS 变量驱动）：石墨深色 → 雾灰浅色
-    const darkBg = 'rgb(17, 22, 27)'
+    // 背景色确实变化（CSS 变量驱动）：深色 → 浅色
+    const darkBg = 'rgb(0, 0, 0)'
     // 样式重算是异步的：轮询到背景真的变化为止
     await expect
       .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
@@ -50,8 +50,8 @@ test.describe('颜色主题切换', () => {
       status: document.querySelector('.statusbar')?.getBoundingClientRect().height,
     }))
     const themeLabels = {
-      light: '雾灰浅色',
-      dark: '石墨深色',
+      light: '浅色',
+      dark: '深色',
       contrast: '高对比',
       grove: 'Grove 翠绿',
       ocean: 'Ocean 海蓝',
