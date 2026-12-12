@@ -52,6 +52,10 @@ export interface SnippetDetailPageProps {
   autoTitle?: boolean
   /** 改标题（立即入库）；留空 = 恢复自动标题 */
   onTitleChange?: (id: string, title: string) => void
+  /** 列表「⋯ → 重命名」的请求序号：变化（且 > 0）时直接进入标题编辑 */
+  renameRequest?: number
+  /** 重命名请求已处理：上层据此清掉请求，避免详情重新挂载时再次进入编辑 */
+  onRenameHandled?: () => void
 }
 
 /**
@@ -80,6 +84,8 @@ export function SnippetDetailPage({
   onKindChange,
   autoTitle = false,
   onTitleChange,
+  renameRequest = 0,
+  onRenameHandled,
 }: SnippetDetailPageProps) {
   const [pendingDelete, setPendingDelete] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
@@ -92,11 +98,30 @@ export function SnippetDetailPage({
   const [localStrategy, setLocalStrategy] = useState<UnfilledStrategy>('keep')
   const activeStrategy = unfilledStrategy ?? localStrategy
   const changeStrategy = onUnfilledStrategyChange ?? setLocalStrategy
-  /** 自动标题：点一下就地补一个标题（回车 / 失焦提交，Esc 放弃） */
+  /** 标题就地编辑：点标题或「⋯ → 重命名」（回车 / 失焦提交，Esc 放弃；留空恢复自动标题） */
   const [renaming, setRenaming] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
   const cancelRename = useRef(false)
-  const canRename = autoTitle && onTitleChange !== undefined
+  const canRename = onTitleChange !== undefined
+  const startRename = () => {
+    setTitleDraft(entry.title)
+    setRenaming(true)
+  }
+  // 换条目时收起未提交的编辑，避免把上一条的草稿写到下一条
+  const [renameEntryId, setRenameEntryId] = useState(entry.id)
+  if (renameEntryId !== entry.id) {
+    setRenameEntryId(entry.id)
+    setRenaming(false)
+  }
+  // 列表里的「重命名」：每次请求序号变化都进入编辑
+  const handledRename = useRef(0)
+  useEffect(() => {
+    if (!canRename || renameRequest <= 0 || renameRequest === handledRename.current) return
+    handledRename.current = renameRequest
+    setTitleDraft(entry.title)
+    setRenaming(true)
+    onRenameHandled?.()
+  }, [canRename, renameRequest, entry.title, onRenameHandled])
   /** 窄屏详情是独立页面：进入后把焦点交给标题，读屏会先播报这是哪一条 */
   const titleRef = useRef<HTMLElement | null>(null)
   useEffect(() => {
@@ -154,6 +179,7 @@ export function SnippetDetailPage({
   }
 
   const menuEntries: MenuEntry[] = [
+    ...(canRename ? [{ type: 'item' as const, label: '重命名', onSelect: startRename }] : []),
     {
       type: 'item',
       label: entry.pinned === true ? '取消置顶' : '置顶',
@@ -241,16 +267,13 @@ export function SnippetDetailPage({
           ) : canRename ? (
             <button
               type="button"
-              className="detail-title auto"
-              title="点击补一个标题"
-              aria-label={`点击补一个标题：${entry.title}`}
+              className={`detail-title editable${autoTitle ? ' auto' : ''}`}
+              title={autoTitle ? '点击补一个标题' : '点击修改标题'}
+              aria-label={`${autoTitle ? '点击补一个标题' : '点击修改标题'}：${entry.title}`}
               ref={(el) => {
                 titleRef.current = el
               }}
-              onClick={() => {
-                setTitleDraft(entry.title)
-                setRenaming(true)
-              }}
+              onClick={startRename}
             >
               {entry.title}
             </button>

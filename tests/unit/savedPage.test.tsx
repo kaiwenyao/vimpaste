@@ -33,7 +33,7 @@ type SavedPageProps = Parameters<typeof SavedPage>[0]
 
 /** 预览区 / 详情页的替身：只记下传入的条目与 embedded 标记 */
 function fakeRenderDetail() {
-  return vi.fn((entry: Snippet, embedded: boolean) => (
+  return vi.fn((entry: Snippet, embedded: boolean, _rename: number, _onHandled: () => void) => (
     <div data-testid="detail-pane">
       {embedded ? '预览' : '详情'}：{entry.title}
     </div>
@@ -224,7 +224,12 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
 
     // 没有选中任何一条时，预览区显示列表里的第一条
     expect(screen.getByTestId('detail-pane')).toHaveTextContent(`预览：${TITLE}`)
-    expect(props.renderDetail).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1' }), true)
+    expect(props.renderDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'e1' }),
+      true,
+      0,
+      expect.any(Function),
+    )
 
     await user.click(screen.getByRole('button', { name: /^第二条/ }))
     expect(props.onOpenDetail).toHaveBeenCalledWith('e2')
@@ -331,6 +336,52 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
     menu = await openRowMenu(user)
     await user.click(within(menu).getByRole('menuitem', { name: '置顶' }))
     expect(props.onTogglePin).toHaveBeenCalledWith('e1')
+  })
+
+  it('行菜单「重命名」：打开这一条的详情，并把递增的重命名请求交给 renderDetail', async () => {
+    const user = userEvent.setup()
+    const renderDetail = fakeRenderDetail()
+    const { props, view } = renderSavedPage({ canRename: true, renderDetail })
+
+    const menu = await openRowMenu(user)
+    await user.click(within(menu).getByRole('menuitem', { name: '重命名' }))
+    expect(props.onOpenDetail).toHaveBeenCalledWith('e1')
+    expect(renderDetail).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'e1' }),
+      true,
+      1,
+      expect.any(Function),
+    )
+
+    // 再点一次也要生效：序号继续递增
+    await user.click(within(await openRowMenu(user)).getByRole('menuitem', { name: '重命名' }))
+    expect(renderDetail).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'e1' }),
+      true,
+      2,
+      expect.any(Function),
+    )
+
+    view.rerender(<SavedPage {...props} canRename={false} />)
+    const plain = await openRowMenu(user)
+    expect(within(plain).queryByRole('menuitem', { name: '重命名' })).not.toBeInTheDocument()
+  })
+
+  it('详情处理完重命名请求后清掉它：详情重新挂载（如窄屏返回列表再进来）不会再次进入编辑', async () => {
+    const user = userEvent.setup()
+    const renderDetail = fakeRenderDetail()
+    const { props, view } = renderSavedPage({ canRename: true, renderDetail })
+
+    const menu = await openRowMenu(user)
+    await user.click(within(menu).getByRole('menuitem', { name: '重命名' }))
+    view.rerender(<SavedPage {...props} detailId="e1" />)
+    const call = renderDetail.mock.calls.at(-1)!
+    expect(call[2]).toBe(1)
+    // 详情进入编辑后回调：之后（比如返回列表再进来）传下去的就是 0
+    act(() => call[3]())
+    view.rerender(<SavedPage {...props} detailId={null} />)
+    view.rerender(<SavedPage {...props} detailId="e1" />)
+    expect(renderDetail.mock.calls.at(-1)![2]).toBe(0)
   })
 
   it('删除走确认框：打开与取消都不删，确认后才回调', async () => {
@@ -612,7 +663,12 @@ describe('SavedPage（窄屏：单列，点行进详情）', () => {
 
     view.rerender(<SavedPage {...props} detailId="e1" />)
     expect(screen.getByTestId('detail-pane')).toHaveTextContent(`详情：${TITLE}`)
-    expect(props.renderDetail).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1' }), false)
+    expect(props.renderDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'e1' }),
+      false,
+      0,
+      expect.any(Function),
+    )
     expect(screen.queryByRole('searchbox', { name: '搜索片段' })).toBeNull()
 
     view.rerender(<SavedPage {...props} detailId="missing" />)
@@ -955,6 +1011,70 @@ describe('SnippetDetailPage（片段详情 / 预览）', () => {
     await user.click(screen.getByRole('button', { name: `片段操作：「${title}」` }))
     return screen.getByRole('menu', { name: `片段操作：「${title}」` })
   }
+
+  it('已命名的标题也能点击修改：回车提交，Esc 放弃', async () => {
+    const user = userEvent.setup()
+    const onTitleChange = vi.fn()
+    renderDetail({ autoTitle: false, onTitleChange })
+
+    const title = screen.getByRole('button', { name: `点击修改标题：${TITLE}` })
+    expect(title).not.toHaveClass('auto')
+    await user.click(title)
+    const input = screen.getByRole('textbox', { name: '片段标题' })
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue(TITLE)
+    await user.clear(input)
+    await user.type(input, '安装 k3s{Enter}')
+    expect(onTitleChange).toHaveBeenCalledWith('e1', '安装 k3s')
+
+    await user.click(screen.getByRole('button', { name: `点击修改标题：${TITLE}` }))
+    await user.type(screen.getByRole('textbox', { name: '片段标题' }), '不要{Escape}')
+    expect(onTitleChange).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('textbox', { name: '片段标题' })).not.toBeInTheDocument()
+  })
+
+  it('自动标题保持次要色样式与「补一个标题」提示', () => {
+    renderDetail({ autoTitle: true, onTitleChange: vi.fn() })
+    expect(screen.getByRole('button', { name: `点击补一个标题：${TITLE}` })).toHaveClass('auto')
+  })
+
+  it('「⋯ → 重命名」进入标题编辑；不支持改标题时没有这一项', async () => {
+    const user = userEvent.setup()
+    const onTitleChange = vi.fn()
+    const { view, props } = renderDetail({ onTitleChange })
+
+    await user.click(within(await openDetailMenu(user)).getByRole('menuitem', { name: '重命名' }))
+    const input = screen.getByRole('textbox', { name: '片段标题' })
+    expect(input).toHaveFocus()
+    await user.clear(input)
+    await user.type(input, '新标题{Enter}')
+    expect(onTitleChange).toHaveBeenCalledWith('e1', '新标题')
+
+    view.rerender(<SnippetDetailPage {...props} onTitleChange={undefined} />)
+    const menu = await openDetailMenu(user)
+    expect(within(menu).queryByRole('menuitem', { name: '重命名' })).not.toBeInTheDocument()
+  })
+
+  it('列表发来的重命名请求直接进入标题编辑，同一序号只处理一次', async () => {
+    const onTitleChange = vi.fn()
+    const { view, props } = renderDetail({ onTitleChange, renameRequest: 1 })
+    const input = await screen.findByRole('textbox', { name: '片段标题' })
+    expect(input).toHaveValue(TITLE)
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('textbox', { name: '片段标题' })).not.toBeInTheDocument()
+
+    view.rerender(<SnippetDetailPage {...props} renameRequest={1} />)
+    expect(screen.queryByRole('textbox', { name: '片段标题' })).not.toBeInTheDocument()
+    view.rerender(<SnippetDetailPage {...props} renameRequest={2} />)
+    expect(await screen.findByRole('textbox', { name: '片段标题' })).toBeInTheDocument()
+  })
+
+  it('进入编辑后通知上层请求已处理', async () => {
+    const onRenameHandled = vi.fn()
+    renderDetail({ onTitleChange: vi.fn(), renameRequest: 1, onRenameHandled })
+    await screen.findByRole('textbox', { name: '片段标题' })
+    expect(onRenameHandled).toHaveBeenCalledTimes(1)
+  })
 
   it('展示标题、类型、元信息与逐字的正文', () => {
     freezeClock()

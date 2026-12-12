@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -48,7 +49,18 @@ export interface SavedPageProps {
   /** 回收站保留天数：删除确认里如实说明（取自部署配置） */
   retentionDays: number
   /** 渲染一条条目的详情；embedded=true 时是桌面右侧的预览区 */
-  renderDetail: (entry: Snippet, embedded: boolean) => ReactNode
+  /**
+   * renameRequest > 0 表示「⋯ → 重命名」待处理；详情进入编辑后调用 onRenameHandled 清掉，
+   * 否则窄屏返回列表再进详情（详情重新挂载）会再次进入编辑。
+   */
+  renderDetail: (
+    entry: Snippet,
+    embedded: boolean,
+    renameRequest: number,
+    onRenameHandled: () => void,
+  ) => ReactNode
+  /** 行菜单里显示「重命名」：打开详情并进入标题编辑（详情需要支持改标题） */
+  canRename?: boolean
   /** 点击条目行：桌面选中并预览，窄屏进入详情页 */
   onOpenDetail: (id: string) => void
   /** 窄屏详情页的「返回片段列表」 */
@@ -297,6 +309,7 @@ export function SavedPage({
   isDesktop,
   retentionDays,
   renderDetail,
+  canRename = false,
   onOpenDetail,
   onShowList,
   onOpenInEditor,
@@ -342,6 +355,14 @@ export function SavedPage({
   const [pendingClear, setPendingClear] = useState<readonly string[] | null>(null)
   /** 行内「新建收藏夹…」：创建成功后把这条片段移进新收藏夹 */
   const [createForEntry, setCreateForEntry] = useState<string | null>(null)
+  /** 「⋯ → 重命名」：打开该条详情，并让详情进入标题编辑（n 递增，重复点击也生效） */
+  const [renameRequest, setRenameRequest] = useState<{ id: string; n: number }>({ id: '', n: 0 })
+  const renameNonce = (id: string) => (renameRequest.id === id ? renameRequest.n : 0)
+  // 只清 id、保留序号：下一次请求仍然递增，不会与已处理的序号撞上
+  const clearRenameRequest = useCallback(
+    () => setRenameRequest((prev) => (prev.id === '' ? prev : { id: '', n: prev.n })),
+    [],
+  )
   const rootRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLUListElement | null>(null)
   const listColRef = useRef<HTMLElement | null>(null)
@@ -551,6 +572,18 @@ export function SavedPage({
   const rowMenu = (entry: Snippet): MenuEntry[] => [
     { type: 'item', label: '在编辑器中打开', onSelect: () => onOpenInEditor(entry.id) },
     { type: 'item', label: '复制内容', onSelect: () => onCopy(entry) },
+    ...(canRename
+      ? [
+          {
+            type: 'item' as const,
+            label: '重命名',
+            onSelect: () => {
+              setRenameRequest((prev) => ({ id: entry.id, n: prev.n + 1 }))
+              onOpenDetail(entry.id)
+            },
+          },
+        ]
+      : []),
     {
       type: 'item',
       label: entry.pinned === true ? '取消置顶' : '置顶',
@@ -718,7 +751,7 @@ export function SavedPage({
       </div>
     )
   } else if (previewEntry) {
-    previewBody = renderDetail(previewEntry, true)
+    previewBody = renderDetail(previewEntry, true, renameNonce(previewEntry.id), clearRenameRequest)
   } else {
     // 搜索 / 筛选把列表筛空了：预览区不能还写着「选择一条片段预览」——没有可选的
     const nothingToPreview = collectionEntries.length > 0 && ordered.length === 0
@@ -750,7 +783,7 @@ export function SavedPage({
       {mobileDetail ? (
         <div className="library-detail-pane">
           {detailEntry ? (
-            renderDetail(detailEntry, false)
+            renderDetail(detailEntry, false, renameNonce(detailEntry.id), clearRenameRequest)
           ) : (
             <div className="page-padding">
               <button
