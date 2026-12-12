@@ -103,6 +103,8 @@ const TEXT_PAIRS: [string, string, number, string][] = [
   ['--text-3', '--bg-chrome', 4.5, '行号与计数 / 导航与操作栏'],
   ['--text-3', '--bg-surface', 4.5, '行号与计数 / 编辑与预览表面'],
   ['--text-3', '--bg-raised', 4.5, '行号与计数 / 浮层（变量面板里的说明文字）'],
+  // 悬停行（片段库行、收藏夹行）：元信息的颜色不随悬停底色掉到门槛以下
+  ['--text-3', '--bg-hover', 4.5, '行号与计数 / 悬停底'],
   ['--accent-ink', '--bg-app', 4.5, '主色文字 / 应用背景'],
   ['--accent-ink', '--bg-chrome', 4.5, '主色文字 / 导航与操作栏'],
   ['--accent-ink', '--bg-surface', 4.5, '主色文字 / 编辑与预览表面'],
@@ -142,6 +144,8 @@ const BOUNDARY_PAIRS: [string, string, number, string][] = [
   ['--border-strong', '--bg-surface', 3, '可操作边界 / 编辑表面'],
   ['--border-strong', '--bg-control', 3, '可操作边界 / 控件底'],
   ['--border-strong', '--bg-raised', 3, '可操作边界 / 悬停'],
+  // 悬停底上的描边按钮（.btn.outline:hover）：边界不能因底色变亮/变暗而失效
+  ['--border-strong', '--bg-hover', 3, '可操作边界 / 悬停底'],
 ]
 
 /** 解析一对颜色并算对比度：带透明度的背景先叠在编辑表面上，带透明度的前景再叠上去 */
