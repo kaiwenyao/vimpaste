@@ -1,5 +1,5 @@
 /**
- * 三套主题的对比度守护（设计文档「配色、字体和控件」的验收目标）：
+ * 七套主题的对比度守护（设计文档「配色、字体和控件」的验收目标）：
  *   正文、说明、语法注释 ≥ 4.5∶1；可操作边界与焦点指示 ≥ 3∶1。
  * 直接解析 src/styles/tokens.css 的实际取值来算，改了色值而没达标时这里会红。
  */
@@ -59,6 +59,10 @@ const THEMES: Record<string, Record<string, string>> = {
   dark: block(':root'),
   light: block("[data-theme='light']"),
   contrast: block("[data-theme='contrast']"),
+  grove: block("[data-theme='grove']"),
+  ocean: block("[data-theme='ocean']"),
+  ember: block("[data-theme='ember']"),
+  iris: block("[data-theme='iris']"),
 }
 
 const SYNTAX = [
@@ -99,6 +103,8 @@ const TEXT_PAIRS: [string, string, number, string][] = [
   ['--text-3', '--bg-chrome', 4.5, '行号与计数 / 导航与操作栏'],
   ['--text-3', '--bg-surface', 4.5, '行号与计数 / 编辑与预览表面'],
   ['--text-3', '--bg-raised', 4.5, '行号与计数 / 浮层（变量面板里的说明文字）'],
+  // 悬停行（片段库行、收藏夹行）：元信息的颜色不随悬停底色掉到门槛以下
+  ['--text-3', '--bg-hover', 4.5, '行号与计数 / 悬停底'],
   ['--accent-ink', '--bg-app', 4.5, '主色文字 / 应用背景'],
   ['--accent-ink', '--bg-chrome', 4.5, '主色文字 / 导航与操作栏'],
   ['--accent-ink', '--bg-surface', 4.5, '主色文字 / 编辑与预览表面'],
@@ -138,6 +144,8 @@ const BOUNDARY_PAIRS: [string, string, number, string][] = [
   ['--border-strong', '--bg-surface', 3, '可操作边界 / 编辑表面'],
   ['--border-strong', '--bg-control', 3, '可操作边界 / 控件底'],
   ['--border-strong', '--bg-raised', 3, '可操作边界 / 悬停'],
+  // 悬停底上的描边按钮（.btn.outline:hover）：边界不能因底色变亮/变暗而失效
+  ['--border-strong', '--bg-hover', 3, '可操作边界 / 悬停底'],
 ]
 
 /** 解析一对颜色并算对比度：带透明度的背景先叠在编辑表面上，带透明度的前景再叠上去 */
@@ -164,13 +172,21 @@ describe.for(Object.entries(THEMES))('主题 %s 的对比度', ([name, theme]) =
     expect(failing).toEqual([])
   })
 
-  it('设计文档给出的主按钮对比度与实算一致', () => {
-    const expected = name === 'light' ? 7.79 : name === 'dark' ? 9.63 : 17.25
-    expect(ratio(theme, '--on-accent', '--accent')).toBeCloseTo(expected, 1)
+  it('主按钮对比度与主题基准一致', () => {
+    const expected: Record<string, number> = {
+      light: 7.79,
+      dark: 9.63,
+      contrast: 17.25,
+      grove: 9.69,
+      ocean: 8.17,
+      ember: 7.88,
+      iris: 5.51,
+    }
+    expect(ratio(theme, '--on-accent', '--accent')).toBeCloseTo(expected[name], 1)
   })
 })
 
-describe('三套主题用同一套语义变量', () => {
+describe('七套主题用同一套语义变量', () => {
   it('每个主题块都定义了界面用到的全部颜色令牌（缺一个就会有地方不随主题变）', () => {
     const required = [
       ...new Set(

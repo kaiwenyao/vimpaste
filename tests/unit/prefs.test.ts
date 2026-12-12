@@ -92,6 +92,13 @@ describe('prefs（非敏感偏好）', () => {
     expect(resolveTheme('light')).toBe('light')
     expect(resolveTheme('contrast')).toBe('contrast')
 
+    // T3 Code 配色是显式的固定主题：白名单接受并原样保留，不受系统明暗影响
+    for (const theme of ['grove', 'ocean', 'ember', 'iris'] as const) {
+      expect(resolveTheme(theme)).toBe(theme)
+      savePrefs({ ...DEFAULT_PREFS, theme })
+      expect(loadPrefs().theme).toBe(theme)
+    }
+
     // 已经选过主题的用户：偏好原样保留
     savePrefs({ ...DEFAULT_PREFS, theme: 'contrast' })
     expect(loadPrefs().theme).toBe('contrast')

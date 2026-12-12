@@ -30,19 +30,35 @@ test.describe('颜色主题切换', () => {
     await dialog.getByRole('radio', { name: '高对比' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'contrast')
 
-    // 刷新后主题保留（首帧由 theme-init.js 应用，不等应用脚本）
+    await dialog.getByRole('radio', { name: 'Grove 翠绿' }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'grove')
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#1b2821')
+    await expect
+      .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
+      .toBe('rgb(27, 40, 33)')
+
+    // 刷新后新主题保留（首帧由 theme-init.js 应用，不等应用脚本）
     await closeSettings(page)
     await page.reload()
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'contrast')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'grove')
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#1b2821')
 
-    // 三个主题用同一套骨架：导航、上下文栏与状态栏高度不随主题变化
+    // 七个主题用同一套骨架：导航、上下文栏与状态栏高度不随主题变化
     const heights = await page.evaluate(() => ({
       nav: document.querySelector('.app-nav')?.getBoundingClientRect().height,
       bar: document.querySelector('.context-bar')?.getBoundingClientRect().height,
       status: document.querySelector('.statusbar')?.getBoundingClientRect().height,
     }))
-    const themeLabels = { light: '雾灰浅色', dark: '石墨深色', contrast: '高对比' } as const
-    for (const theme of ['light', 'dark', 'contrast'] as const) {
+    const themeLabels = {
+      light: '雾灰浅色',
+      dark: '石墨深色',
+      contrast: '高对比',
+      grove: 'Grove 翠绿',
+      ocean: 'Ocean 海蓝',
+      ember: 'Ember 暖橙',
+      iris: 'Iris 鸢尾紫',
+    } as const
+    for (const theme of ['light', 'dark', 'contrast', 'grove', 'ocean', 'ember', 'iris'] as const) {
       dialog = await openSettings(page)
       await dialog.getByRole('radio', { name: themeLabels[theme] }).click()
       await closeSettings(page)

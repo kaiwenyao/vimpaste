@@ -295,6 +295,14 @@ describe('App 基础渲染与可访问性', () => {
     expect(document.documentElement.dataset.theme).toBe('light')
     await user.click(within(dialog).getByRole('radio', { name: '高对比' }))
     expect(document.documentElement.dataset.theme).toBe('contrast')
+    const themeColor = document.createElement('meta')
+    themeColor.name = 'theme-color'
+    document.head.append(themeColor)
+    await user.click(within(dialog).getByRole('radio', { name: 'Grove 翠绿' }))
+    expect(document.documentElement.dataset.theme).toBe('grove')
+    expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').theme).toBe('grove')
+    expect(themeColor).toHaveAttribute('content', '#1b2821')
+    themeColor.remove()
   })
 
   it('没有保存过主题时跟随系统明暗：系统是浅色就用雾灰浅色', () => {
