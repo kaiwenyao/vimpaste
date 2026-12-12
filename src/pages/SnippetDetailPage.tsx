@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { languageLabel } from '../detection/language'
+import { languageForKind, languageLabel } from '../detection/language'
 import { collectFillFields, fillTemplate } from '../detection/variables'
 import type { UnfilledStrategy } from '../detection/variables'
 import type { ApiCollection } from '../cloud/api'
@@ -106,6 +106,8 @@ export function SnippetDetailPage({
 
   const kind = entry.kind ?? 'command'
   const isPrompt = kind === 'prompt'
+  // 历史 / 导入数据里 Prompt 可能残留命令语言：显示与预览都使用同一份归一化结果
+  const lang = languageForKind(kind, entry.langId)
   const kindWord = isPrompt ? 'Prompt' : '命令'
   // 行数与预览一致：只读实例如实保留正文，尾随换行就是多出一个空行（与编辑器相同）
   const lineCount = useMemo(
@@ -306,8 +308,8 @@ export function SnippetDetailPage({
           </div>
         </div>
         <p className="detail-meta">
-          {formatRelativeTime(entry.updatedAt)} · {languageLabel(entry.langId)} ·{' '}
-          {entry.content.length} 字符 · {lineCount} 行
+          {formatRelativeTime(entry.updatedAt)} · {languageLabel(lang)} · {entry.content.length}{' '}
+          字符 · {lineCount} 行
         </p>
         {(pendingCount > 0 || entry.pinned === true) && (
           <div className="detail-tags">
@@ -333,7 +335,7 @@ export function SnippetDetailPage({
           <SnippetPreview
             content={entry.content}
             kind={kind}
-            langId={entry.langId}
+            langId={lang}
             wrap={lineWrap ?? !isDesktop}
           />
         </div>
@@ -349,7 +351,7 @@ export function SnippetDetailPage({
           </div>
           <div>
             <dt>语言</dt>
-            <dd>{languageLabel(entry.langId)}</dd>
+            <dd>{languageLabel(lang)}</dd>
           </div>
           {cloudMode && (
             <div>

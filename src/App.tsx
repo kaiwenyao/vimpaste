@@ -35,7 +35,12 @@ import {
   IconWrap,
 } from './components/icons'
 import type { LangId } from './detection/language'
-import { detectLanguage } from './detection/language'
+import {
+  DEFAULT_PROMPT_LANG_ID,
+  PROMPT_LANGUAGE_IDS,
+  detectLanguage,
+  languageForKind,
+} from './detection/language'
 import { LANGUAGES } from './detection/language'
 import { collectFillFields, fillProgress, fillTemplate } from './detection/variables'
 import type { UnfilledStrategy } from './detection/variables'
@@ -99,8 +104,6 @@ const BASE_TITLE = 'VimPaste — 支持 Vim 的临时代码编辑器'
 /** 未保存标记：浏览器标签页上提示「这里还有没入库的内容」 */
 const DIRTY_MARK = '●'
 const KIND_LABEL: Record<SnippetKind, string> = { command: '命令', prompt: 'Prompt' }
-/** Prompt 的语言只有这两种（其余语言对 Prompt 没有意义），在「属性」面板里选 */
-const PROMPT_LANGUAGE_IDS: LangId[] = ['plaintext', 'markdown']
 
 type EditorPanel = 'props' | 'vars'
 
@@ -300,6 +303,11 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
   const libraryRef = useRef(library)
   const contentRef = useRef(content)
   const langIdRef = useRef(langId)
+  const manualOverrideRef = useRef(manualOverride)
+  /** 每次手动选语言都递增：只有最后一次请求的失败才能回滚界面，旧请求晚到不能覆盖新选择 */
+  const languageSaveSeq = useRef(0)
+  /** 任何一次语言状态变化都递增：正文保存结束时不覆盖保存期间用户/自动检测改过的新语言 */
+  const languageStateSeq = useRef(0)
   const activeEntryIdRef = useRef<string | null>(activeEntryId)
   const editorKindRef = useRef(editorKind)
   const newTitleRef = useRef('')
@@ -323,6 +331,9 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
     langIdRef.current = langId
   }, [langId])
   useEffect(() => {
+    manualOverrideRef.current = manualOverride
+  }, [manualOverride])
+  useEffect(() => {
     activeEntryIdRef.current = activeEntryId
   }, [activeEntryId])
   useEffect(() => {
@@ -344,6 +355,18 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
   const applySnippets = useCallback((list: Snippet[]) => {
     libraryRef.current = alive(list)
     setLibrary(libraryRef.current)
+  }, [])
+
+  /** 语言状态与 ref 同步落地：事件处理里读到的永远是最新选择，而不是上一次渲染的值 */
+  const applyLanguage = useCallback((next: LangId, trackIntent = true) => {
+    if (langIdRef.current !== next && trackIntent) languageStateSeq.current += 1
+    langIdRef.current = next
+    setLangId(next)
+  }, [])
+
+  const applyManualOverride = useCallback((next: boolean) => {
+    manualOverrideRef.current = next
+    setManualOverride(next)
   }, [])
 
   useEffect(() => {
@@ -579,24 +602,35 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
   // 语言自动检测：防抖；用户手动选择后本次内容不再自动覆盖；prompt 类型关闭识别（§8）
   useEffect(() => {
     if (manualOverride || editorKind === 'prompt') return
+    let cancelled = false
     const timer = window.setTimeout(() => {
-      void detectLanguage(content).then((id) => setLangId(id))
+      const requested = content
+      void detectLanguage(requested).then((id) => {
+        // 检测是异步的：期间用户可能已手动选语言、切换类型或继续输入。
+        // 任何一项变化都让这次结果作废，不能覆盖用户的最新选择。
+        if (cancelled || manualOverrideRef.current) return
+        if (editorKindRef.current === 'prompt' || contentRef.current !== requested) return
+        applyLanguage(id)
+      })
     }, DETECT_DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
-  }, [content, manualOverride, editorKind])
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [applyLanguage, content, manualOverride, editorKind])
 
   // 编辑器类型（command / prompt）切换到编辑器实例
   useEffect(() => {
-    void editorRef.current?.setKind(editorKind)
+    editorRef.current?.setKind(editorKind)
     // 换了字体（等宽 / 无衬线）要重新量字宽，否则光标与折行会错位
     editorRef.current?.view.requestMeasure()
   }, [editorKind])
 
-  // 语法高亮跟随语言：识别或手动选择变化时把对应语言包装进编辑器
-  // （prompt 形态由 setKind 固定轻高亮；须声明在 setKind 之后，语言包晚于类型重配置落地）
+  // 语法高亮跟随语言：识别或手动选择变化时把对应语言包装进编辑器。
+  // 类型变化也要重算：命令的 shell 语言包与 Prompt 的 Markdown 轻高亮不是同一套规则。
   useEffect(() => {
     void editorRef.current?.setLanguage(langId)
-  }, [langId])
+  }, [editorKind, langId])
 
   // 长行折行跟随偏好（prompt 始终折行，编辑器内部按类型处理）
   useEffect(() => {
@@ -747,10 +781,103 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
     setFillCopy({ state: 'idle' })
   }, [])
 
-  const handleLanguageChange = useCallback((id: LangId) => {
-    setLangId(id)
-    setManualOverride(true)
-  }, [])
+  /**
+   * 已保存片段的语言立即独立提交：只带 langId，不连带未提交的正文。
+   * 每次调用都排一次写：A→B→A 时最后那次 A 必须排在 B 之后，否则 B 的成功响应会把界面翻回 B。
+   * CloudLibrary 对同一 id 的写按顺序执行；只有最后一次请求的结果能改界面。
+   */
+  const persistLanguage = useCallback(
+    (
+      entryId: string,
+      next: LangId,
+      kind: SnippetKind,
+      rollback: { language: LangId; manual: boolean },
+    ) => {
+      const seq = ++languageSaveSeq.current
+      // 自动识别模式下，请求期间识别可能又给出了新语言（例如恢复自动识别后继续改正文）：
+      // 界面以最新识别为准，这次响应不能把它改回旧内容的识别结果。
+      // 手动模式下的新选择已由 seq 作废；重新载入同一条时手动标记为真，仍以服务端结果为准。
+      const languageState = languageStateSeq.current
+      const supersededByDetection = () =>
+        !manualOverrideRef.current && languageStateSeq.current !== languageState
+      void (async () => {
+        try {
+          const saved = await runWithReauth(() => cloudLibrary.update(entryId, { langId: next }))
+          if (seq !== languageSaveSeq.current || activeEntryIdRef.current !== entryId) return
+          if (supersededByDetection()) return
+          // 服务端是权威值；若用户在这次请求期间又选了别的语言，上面的 seq 已让本次作废。
+          // 即使期间重新载入了同一条，也以这条成功写入的语言为准。
+          applyLanguage(languageForKind(saved.kind ?? kind, saved.langId))
+        } catch (error) {
+          if (seq !== languageSaveSeq.current || activeEntryIdRef.current !== entryId) return
+          const reason = error instanceof Error ? error.message : '请求未完成，请重试'
+          if (supersededByDetection()) {
+            // 界面停在最新识别结果上，正文也已改动：保存正文时会一并提交当前语言
+            showNotice({
+              text: `语言保存失败：${reason}；保存正文时会一并提交当前语言`,
+              kind: 'err',
+            })
+            return
+          }
+          const latest = libraryRef.current.find((item) => item.id === entryId)
+          const fallback = latest
+            ? languageForKind(latest.kind ?? kind, latest.langId)
+            : rollback.language
+          // 这是失败回滚，不是新的语言意图：若同一时间还有正文保存携带了这次选择，
+          // 正文保存成功后会以服务端确认值把它同步回来。
+          applyLanguage(fallback, false)
+          applyManualOverride(rollback.manual)
+          showNotice({
+            text: `语言保存失败：${reason}；已恢复为上次保存的语言`,
+            kind: 'err',
+          })
+        }
+      })()
+    },
+    [applyLanguage, applyManualOverride, cloudLibrary, runWithReauth, showNotice],
+  )
+
+  const handleLanguageChange = useCallback(
+    (rawId: LangId) => {
+      const kind = editorKindRef.current
+      const next = languageForKind(kind, rawId)
+      const rollback = { language: langIdRef.current, manual: manualOverrideRef.current }
+      applyManualOverride(true)
+      applyLanguage(next)
+
+      // 草稿不写服务端；已保存片段手动改语言立即独立提交
+      const entryId = activeEntryIdRef.current
+      if (entryId === null) return
+      if (!libraryRef.current.some((item) => item.id === entryId)) return
+      persistLanguage(entryId, next, kind, rollback)
+    },
+    [applyLanguage, applyManualOverride, persistLanguage],
+  )
+
+  /**
+   * 恢复自动识别（只有命令类型有入口）：让待处理的手动语言请求失效，识别重新接管。
+   * 已保存片段还要把识别结果写回服务端，否则界面显示新语言、保存按钮却仍是「已保存」，
+   * 重新打开又回到旧值。识别期间用户手动选了语言、切了类型、改了正文或换了条目，本次结果作废。
+   */
+  const handleLanguageAuto = useCallback(() => {
+    const seq = ++languageSaveSeq.current
+    const rollback = { language: langIdRef.current, manual: manualOverrideRef.current }
+    applyManualOverride(false)
+
+    const entryId = activeEntryIdRef.current
+    if (entryId === null || editorKindRef.current !== 'command') return
+    if (!libraryRef.current.some((item) => item.id === entryId)) return
+    const requested = contentRef.current
+    void detectLanguage(requested).then((detected) => {
+      if (seq !== languageSaveSeq.current || activeEntryIdRef.current !== entryId) return
+      if (manualOverrideRef.current || editorKindRef.current !== 'command') return
+      if (contentRef.current !== requested) return
+      applyLanguage(detected)
+      // 即使与本地记录的语言相同也照样提交：此前的手动语言请求可能还在队列里，
+      // 这次写必须排在它后面，服务端最终才会是识别结果。
+      persistLanguage(entryId, detected, 'command', rollback)
+    })
+  }, [applyLanguage, applyManualOverride, persistLanguage])
 
   const handleEditorModeChange = useCallback((mode: EditorMode) => {
     if (isEditorMode(mode)) setEditorMode(mode)
@@ -795,12 +922,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
   } => {
     const text = contentRef.current
     const kind = editorKindRef.current
-    const langForKind: LangId =
-      kind === 'prompt'
-        ? langIdRef.current === 'markdown'
-          ? 'markdown'
-          : 'plaintext'
-        : langIdRef.current
+    const langForKind = languageForKind(kind, langIdRef.current)
     const previousId = activeEntryIdRef.current
     const existing = previousId
       ? (libraryRef.current.find((entry) => entry.id === previousId) ?? null)
@@ -839,11 +961,16 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
   }, [])
 
   const acceptSaved = useCallback(
-    (saved: Snippet, created: boolean, after: (() => void) | null) => {
+    (saved: Snippet, created: boolean, after: (() => void) | null, languageState: number) => {
       activeEntryIdRef.current = saved.id
       setActiveEntryId(saved.id)
       if (created) resetNewMeta()
       setSaveFailure(null)
+      // 正文保存也会携带语言。只要保存期间语言状态没有发生新变化，
+      // 就以这次服务端确认的语言为准，避免「语言请求失败 + 正文保存成功」后界面停在旧值。
+      if (languageStateSeq.current === languageState) {
+        applyLanguage(languageForKind(saved.kind ?? 'command', saved.langId))
+      }
       const stillDirty = contentRef.current !== saved.content
       showNotice({
         text: stillDirty
@@ -855,7 +982,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
       })
       if (!stillDirty) after?.()
     },
-    [resetNewMeta, showNotice],
+    [applyLanguage, resetNewMeta, showNotice],
   )
 
   /** 服务端确认后才接纳返回行；正文在失败或保存中继续编辑时始终保留。 */
@@ -867,6 +994,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
         return
       }
       const attempt = buildSaveAttempt()
+      const languageState = languageStateSeq.current
       setSaving(true)
       setSaveFailure(null)
       try {
@@ -877,7 +1005,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
             : cloudLibrary.create(attempt.draft)
         }
         const saved = await runWithReauth(operation)
-        acceptSaved(saved, attempt.existing === null, after)
+        acceptSaved(saved, attempt.existing === null, after, languageState)
       } catch (error) {
         if (
           attempt.existing &&
@@ -975,11 +1103,12 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
     const current = conflict
     if (!current) return
     const draft = { ...current.draft, id: createHistoryId() }
+    const languageState = languageStateSeq.current
     setSaving(true)
     void (async () => {
       try {
         const saved = await runWithReauth(() => cloudLibrary.create(draft))
-        acceptSaved(saved, true, current.after)
+        acceptSaved(saved, true, current.after, languageState)
         setConflict(null)
       } catch (error) {
         handleSaveFailure(error, current.after !== null)
@@ -993,13 +1122,14 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
   const handleConflictOverwrite = useCallback(() => {
     const current = conflict
     if (!current) return
+    const languageState = languageStateSeq.current
     setSaving(true)
     void (async () => {
       try {
         const saved = await runWithReauth(() =>
           cloudLibrary.update(current.id, current.patch, current.server.updatedAt),
         )
-        acceptSaved(saved, false, current.after)
+        acceptSaved(saved, false, current.after, languageState)
         setConflict(null)
       } catch (error) {
         handleSaveFailure(error, current.after !== null)
@@ -1016,16 +1146,21 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
     activeEntryIdRef.current = current.server.id
     setActiveEntryId(current.server.id)
     contentRef.current = current.server.content
-    editorRef.current?.setDoc(current.server.content)
     const kind = current.server.kind ?? 'command'
+    const nextLanguage = languageForKind(kind, current.server.langId)
     editorKindRef.current = kind
     setEditorKind(kind)
-    setLangId(current.server.langId)
+    applyLanguage(nextLanguage)
+    applyManualOverride(true)
+    // 与载入片段相同：先切类型、撤旧语言扩展，再换正文
+    editorRef.current?.setKind(kind)
+    editorRef.current?.setLanguage(nextLanguage)
+    editorRef.current?.setDoc(current.server.content)
     setSaveFailure(null)
     setConflict(null)
     showNotice({ text: '已载入服务端版本', kind: 'info' })
     current.after?.()
-  }, [conflict, showNotice])
+  }, [applyLanguage, applyManualOverride, conflict, showNotice])
 
   /** 疑似凭据确认：仍然保存（照原样入库） */
   const confirmRiskSave = useCallback(() => {
@@ -1140,15 +1275,22 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
       const entryKind = entry.kind ?? 'command'
       editorKindRef.current = entryKind
       setEditorKind(entryKind)
-      setLangId(entryKind === 'prompt' && entry.langId !== 'markdown' ? 'plaintext' : entry.langId)
-      setManualOverride(true)
+      // 已保存 Prompt 的明确选择必须尊重：markdown 保持高亮，plaintext 保持纯文本；
+      // 历史/导入异常语言值由 languageForKind 归一为纯文本。
+      const nextLanguage = languageForKind(entryKind, entry.langId)
+      applyLanguage(nextLanguage)
+      applyManualOverride(true)
+      // 先撤掉上一条的语言扩展，再换正文：快速切换不同片段时旧高亮不会套在新内容上。
+      // 随后的 React effect 会再按最新类型确认一次，多次调用由编辑器内部的请求序号保证最后一次生效。
+      editorRef.current?.setKind(entryKind)
+      editorRef.current?.setLanguage(nextLanguage)
       editorRef.current?.setDoc(entry.content)
       setPanel(null)
       setSaveFailure(null)
       pendingFocusRef.current = true
       navigate('/')
     },
-    [resetNewMeta],
+    [applyLanguage, applyManualOverride, resetNewMeta],
   )
 
   const handleOpenEntry = useCallback(
@@ -1346,13 +1488,12 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
         editorKindRef.current = kind
         setEditorKind(kind)
         if (kind === 'prompt') {
-          langIdRef.current = 'markdown'
-          setLangId('markdown')
-          setManualOverride(true)
+          applyLanguage(DEFAULT_PROMPT_LANG_ID)
+          applyManualOverride(true)
         } else {
           // 命令形态：解除手动覆盖，语言识别重新接管（内容为空时归位纯文本）
-          setManualOverride(false)
-          setLangId((prev) => (prev === 'markdown' ? 'plaintext' : prev))
+          applyManualOverride(false)
+          applyLanguage(langIdRef.current === 'markdown' ? 'plaintext' : langIdRef.current)
         }
         editorRef.current?.setDoc('')
         setPanel(null)
@@ -1361,26 +1502,28 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
         navigate('/')
       })
     },
-    [guardUnsaved, resetNewMeta],
+    [applyLanguage, applyManualOverride, guardUnsaved, resetNewMeta],
   )
 
   /**
    * 草稿阶段切换类型：正文原样保留，只换编辑器形态
    * （命令 ↔ Prompt 的差别是折行与占位符规则，不是内容）。
    */
-  const switchDraftKind = useCallback((kind: SnippetKind) => {
-    if (editorKindRef.current === kind) return
-    editorKindRef.current = kind
-    setEditorKind(kind)
-    if (kind === 'prompt') {
-      langIdRef.current = 'markdown'
-      setLangId('markdown')
-      setManualOverride(true)
-    } else {
-      // 识别 effect 依赖 manualOverride：这里从 true 变回 false，识别立刻重新接管
-      setManualOverride(false)
-    }
-  }, [])
+  const switchDraftKind = useCallback(
+    (kind: SnippetKind) => {
+      if (editorKindRef.current === kind) return
+      editorKindRef.current = kind
+      setEditorKind(kind)
+      if (kind === 'prompt') {
+        applyLanguage(DEFAULT_PROMPT_LANG_ID)
+        applyManualOverride(true)
+      } else {
+        // 识别 effect 依赖 manualOverride：这里从 true 变回 false，识别立刻重新接管
+        applyManualOverride(false)
+      }
+    },
+    [applyLanguage, applyManualOverride],
+  )
 
   /** 未保存确认对话框的三个去向：保存并继续 / 放弃修改 / 继续编辑 */
   /** 继续编辑：回到编辑器（对话框可能是在片段库里点「在编辑器中打开」时弹出的） */
@@ -1522,36 +1665,40 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
       const editing = activeEntryIdRef.current === id
       void (async () => {
         if (kind === 'prompt') {
-          const langId: LangId = entry.langId === 'markdown' ? 'markdown' : 'plaintext'
+          // 命令转 Prompt 统一从 Markdown 开始：命令的语言（shell / plaintext…）对 Prompt 没有意义。
+          // 已保存 Prompt 自己的明确选择只在重新打开时尊重，不在这里猜测。
+          const langId = DEFAULT_PROMPT_LANG_ID
           const updated = await commitPatch(id, { kind, langId })
           if (!updated) return
-          if (editing) {
+          if (editing && activeEntryIdRef.current === id) {
             editorKindRef.current = 'prompt'
             setEditorKind('prompt')
-            langIdRef.current = langId
-            setLangId(langId)
-            setManualOverride(true)
+            applyLanguage(langId)
+            applyManualOverride(true)
           }
           return
         }
         const updated = await commitPatch(id, { kind: 'command' })
         if (!updated) return
-        if (editing) {
+        if (editing && activeEntryIdRef.current === id) {
           editorKindRef.current = 'command'
           setEditorKind('command')
-          setManualOverride(false)
+          applyManualOverride(false)
         }
         const detected = await detectLanguage(updated.content)
         const latest = libraryRef.current.find((item) => item.id === id)
         if (!latest || (latest.kind ?? 'command') !== 'command') return
         if (activeEntryIdRef.current === id) {
-          langIdRef.current = detected
-          setLangId(detected)
+          // 识别期间用户在编辑器里手动选了语言：那次选择已独立提交，识别结果不能覆盖它。
+          // 手动标记属于编辑器里正在编辑的条目，只对这一条有意义；
+          // 从片段库转换别的条目时不受编辑器状态影响，照常按内容识别并保存。
+          if (manualOverrideRef.current) return
+          applyLanguage(detected)
         }
         if (latest.langId !== detected) await commitPatch(id, { langId: detected })
       })()
     },
-    [commitPatch],
+    [applyLanguage, applyManualOverride, commitPatch],
   )
 
   /** 导出前重新读取服务端全量，确保文件包含最新版本。 */
@@ -2052,7 +2199,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
         languageIds={isPrompt ? PROMPT_LANGUAGE_IDS : undefined}
         manualLanguage={manualOverride}
         onLanguageChange={handleLanguageChange}
-        onLanguageAuto={isPrompt ? undefined : () => setManualOverride(false)}
+        onLanguageAuto={isPrompt ? undefined : handleLanguageAuto}
         contentChars={content.length}
         overLimit={overLimit}
         evictionNote={evictionNote}
@@ -2341,7 +2488,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
                           <button
                             type="button"
                             className="btn ghost sm lang-auto"
-                            onClick={() => setManualOverride(false)}
+                            onClick={handleLanguageAuto}
                           >
                             恢复自动识别
                           </button>

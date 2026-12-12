@@ -1,4 +1,4 @@
-import { isLangId } from '../detection/language'
+import { isLangId, languageForKind } from '../detection/language'
 import type { Snippet } from '../storage/snippets'
 import {
   cloudApi,
@@ -52,14 +52,16 @@ export interface CloudLibraryTransport {
 }
 
 export function apiToSnippet(api: ApiSnippet): Snippet {
+  const kind = api.kind === 'prompt' ? 'prompt' : 'command'
   return {
     id: api.id,
-    kind: api.kind,
+    kind,
     title: api.title,
     ...(api.titleAuto !== null ? { titleAuto: api.titleAuto } : {}),
     content: api.content,
     ...(api.note ? { note: api.note } : {}),
-    langId: isLangId(api.langId) ? api.langId : 'plaintext',
+    // 服务端历史行可能带着命令时代的语言；Prompt 只保留 Markdown / 纯文本。
+    langId: languageForKind(kind, isLangId(api.langId) ? api.langId : 'plaintext'),
     pinned: api.pinned,
     collectionId: api.collectionId,
     tags: api.tags,
