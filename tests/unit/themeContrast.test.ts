@@ -109,6 +109,8 @@ const TEXT_PAIRS: [string, string, number, string][] = [
   ['--text-3', '--bg-raised', 4.5, '行号与计数 / 浮层（变量面板里的说明文字）'],
   // 悬停行（片段库行、收藏夹行）：元信息的颜色不随悬停底色掉到门槛以下
   ['--text-3', '--bg-hover', 4.5, '行号与计数 / 悬停底'],
+  // 当前行的行号：--text-2 叠在当前行槽位底上（src/editor/theme.ts 的 .cm-activeLineGutter）
+  ['--text-2', '--active-line-gutter', 4.5, '当前行号 / 当前行槽位'],
   ['--accent-ink', '--bg-app', 4.5, '主色文字 / 应用背景'],
   ['--accent-ink', '--bg-chrome', 4.5, '主色文字 / 导航与操作栏'],
   ['--accent-ink', '--bg-surface', 4.5, '主色文字 / 编辑与预览表面'],
