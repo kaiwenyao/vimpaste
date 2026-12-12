@@ -16,7 +16,8 @@ import { search, searchKeymap } from '@codemirror/search'
 import { vim } from '@replit/codemirror-vim'
 import type { Extension } from '@codemirror/state'
 import type { LangId } from '../detection/language'
-import { loadCmLanguage } from './cmLanguage'
+import { languageForKind } from '../detection/language'
+import { loadLanguageExtension } from './cmLanguage'
 import { type EditorMode } from './editorMode'
 import {
   editorKindFacet,
@@ -27,7 +28,6 @@ import {
   placeholderRanges,
   setFocusedField,
 } from './placeholderField'
-import { markdownLite } from './markdownLite'
 import { vimpasteSyntax, vimpasteTheme } from './theme'
 import { attachVimModeTracking, registerPlaceholderNavigation } from './vimSetup'
 import type { SnippetKind } from '../storage/snippets'
@@ -43,8 +43,8 @@ export interface EditorApi {
   view: EditorView
   setEditorMode(mode: EditorMode): void
   setLanguage(id: LangId): Promise<void>
-  /** 切换 command / prompt：prompt 开软换行、固定 markdown 轻高亮、占位符走 {{变量}} 规则 */
-  setKind(kind: SnippetKind): Promise<void>
+  /** 切换 command / prompt：prompt 开软换行、占位符走 {{变量}} 规则；语言由 setLanguage 统一重配 */
+  setKind(kind: SnippetKind): void
   /** 命令的长行折行：默认横向滚动（内容不变）；prompt 始终折行，不受这里影响 */
   setLineWrap(wrap: boolean): void
   /** 「填充变量」面板聚焦的字段：正文里它的所有出现位置一起高亮；null = 取消高亮 */
@@ -60,14 +60,7 @@ function editorModeExtensions(mode: EditorMode): Extension[] {
   return []
 }
 
-/** prompt 类型固定 markdown 轻高亮；command 类型按识别结果动态加载语言包 */
-async function languageExtensionFor(kind: SnippetKind, id: LangId): Promise<Extension | null> {
-  if (kind === 'prompt') return id === 'plaintext' ? null : markdownLite
-  return loadCmLanguage(id)
-}
-
-/**
- * 创建编辑器实例。
+/** 创建编辑器实例。
  * - command 类型不启用 lineWrapping：长行横向滚动，绝不改变命令内容；
  * - prompt 类型启用 lineWrapping（散文横向滚动无法阅读，§8）；
  * - 不启用 closeBrackets / autocompletion / 自动缩进：粘贴什么就是什么；
@@ -138,6 +131,26 @@ export function createEditor(
   let currentMode: EditorMode = options.editorMode
   let currentKind: SnippetKind = initialKind
   let currentLangId: LangId = 'plaintext'
+  /** 已经装进 languageCompartment 的语言；null = 当前没有语言扩展 */
+  let appliedLanguage: LangId | null = null
+  /** 每次语言重配的序号：晚到的旧语言包不能覆盖最新选择 */
+  let languageRequest = 0
+
+  const setLanguage = (id: LangId): Promise<void> => {
+    currentLangId = id
+    const request = ++languageRequest
+    const effective = languageForKind(currentKind, id)
+    // 目标语言变了就先撤掉旧扩展：语言包还在下载时，不能把上一份规则留在新正文上
+    if (appliedLanguage !== effective) {
+      appliedLanguage = null
+      view.dispatch({ effects: languageCompartment.reconfigure([]) })
+    }
+    return loadLanguageExtension(currentKind, effective).then((ext) => {
+      if (request !== languageRequest || !view.dom.isConnected) return
+      appliedLanguage = effective
+      view.dispatch({ effects: languageCompartment.reconfigure(ext ? [ext] : []) })
+    })
+  }
 
   return {
     view,
@@ -151,35 +164,22 @@ export function createEditor(
         callbacks.onVimMode(null)
       }
     },
-    async setLanguage(id) {
-      currentLangId = id
-      const ext = await languageExtensionFor(currentKind, id)
-      if (!view.dom.isConnected) return
-      view.dispatch({ effects: languageCompartment.reconfigure(ext ? [ext] : []) })
-    },
-    async setKind(kind) {
+    setLanguage,
+    setKind(kind) {
       if (kind === currentKind) return
       currentKind = kind
-      // prompt 固定 plaintext/markdown；command 回到当前识别语言
-      const langForKind: LangId =
-        kind === 'prompt'
-          ? currentLangId === 'markdown'
-            ? 'markdown'
-            : 'plaintext'
-          : currentLangId
-      const ext = await languageExtensionFor(kind, langForKind)
-      if (!view.dom.isConnected) return
+      // 类型先同步生效；语言扩展统一走 setLanguage，避免语言包加载顺序盖掉类型切换
       view.dispatch({
         effects: [
           kindCompartment.reconfigure(editorKindFacet.of(kind)),
           wrapCompartment.reconfigure(
             kind === 'prompt' || currentLineWrap ? EditorView.lineWrapping : [],
           ),
-          languageCompartment.reconfigure(ext ? [ext] : []),
         ],
       })
       // 类型切换会更换占位符规则（facet 已重算），重新上报计数给工具栏
       callbacks.onPlaceholderCount(placeholderRanges(view.state).length)
+      void setLanguage(currentLangId)
     },
     setLineWrap(wrap) {
       if (wrap === currentLineWrap) return

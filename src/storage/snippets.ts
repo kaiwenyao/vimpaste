@@ -1,5 +1,5 @@
 /** 片段类型与字段校验；本模块不包含任何浏览器持久化。 */
-import { isLangId } from '../detection/language'
+import { isLangId, languageForKind } from '../detection/language'
 import type { LangId } from '../detection/language'
 import { deriveTitle } from '../utils/suggestTitle'
 
@@ -64,6 +64,8 @@ export function sanitizeSnippet(raw: unknown): Snippet | null {
   if (typeof source.content !== 'string') return null
   if (source.content === '' || source.content.length > SNIPPET_MAX_CHARS) return null
   const note = sanitizeNote(source.note)
+  const kind: SnippetKind = source.kind === 'prompt' ? 'prompt' : 'command'
+  const langId = languageForKind(kind, isLangId(source.langId) ? source.langId : 'plaintext')
   return {
     id: source.id,
     title:
@@ -72,10 +74,10 @@ export function sanitizeSnippet(raw: unknown): Snippet | null {
         : deriveTitle(source.content),
     content: source.content,
     ...(note !== undefined ? { note } : {}),
-    langId: isLangId(source.langId) ? source.langId : 'plaintext',
+    langId,
     createdAt: toTime(source.createdAt),
     updatedAt: toTime(source.updatedAt),
-    kind: source.kind === 'prompt' ? 'prompt' : 'command',
+    kind,
     pinned: source.pinned === true,
     collectionId: typeof source.collectionId === 'number' ? source.collectionId : null,
     tags: sanitizeTags(source.tags),

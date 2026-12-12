@@ -53,6 +53,29 @@ export function isLangId(value: unknown): value is LangId {
   return typeof value === 'string' && LANGUAGES.some((l) => l.id === value)
 }
 
+/** Prompt 只有两种语言：Markdown 源码轻高亮与纯文本。 */
+export const PROMPT_LANGUAGE_IDS: readonly LangId[] = ['plaintext', 'markdown']
+
+/** 新建 Prompt、命令转 Prompt 时的默认语言。 */
+export const DEFAULT_PROMPT_LANG_ID: LangId = 'markdown'
+
+/**
+ * Prompt 的语言只可能是 Markdown 或纯文本。
+ * 历史记录 / 导入数据里可能残留命令时代的语言（如 shell），
+ * 这些值不能猜成 Markdown，一律按纯文本处理；明确的 markdown 则保留。
+ */
+export function normalizePromptLangId(value: unknown): LangId {
+  return value === 'markdown' ? 'markdown' : 'plaintext'
+}
+
+/**
+ * 编辑器和只读预览共用的「类型 + 语言」归一化规则：
+ * Prompt 只保留 Markdown / 纯文本，命令保留已识别的语言。
+ */
+export function languageForKind(kind: 'command' | 'prompt', id: LangId): LangId {
+  return kind === 'prompt' ? normalizePromptLangId(id) : id
+}
+
 const SHELL_COMMANDS =
   /\b(?:curl|wget|sudo|apt|apt-get|yum|dnf|brew|git|docker|kubectl|helm|systemctl|service|journalctl|ssh|scp|rsync|tar|gzip|gunzip|chmod|chown|export|source|cd|ls|cp|mv|rm|mkdir|touch|cat|echo|grep|sed|awk|find|xargs|env|printenv|alias|which|ping|ifconfig|ip|netstat|nc|df|du|ps|kill|head|tail|less|nano|bash|sh|zsh|make|cargo|npm|pnpm|yarn|pip3?|python3?|uname|reboot|mount|swapon)\b/
 

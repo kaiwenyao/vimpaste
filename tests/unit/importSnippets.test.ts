@@ -84,6 +84,20 @@ describe('JSON 导入解析', () => {
     expect(JSON.stringify(entry)).not.toContain('secret')
   })
 
+  it('导入 Prompt 时语言只保留 Markdown / 纯文本；历史 shell 不猜成 Markdown', () => {
+    const prompt = (langId: string | undefined) =>
+      parseImportEntry({ id: 'p', content: '## 标题', kind: 'prompt', langId }, NOW)
+    expect(prompt('shell')?.langId).toBe('plaintext')
+    expect(prompt(undefined)?.langId).toBe('plaintext')
+    expect(prompt('plaintext')?.langId).toBe('plaintext')
+    expect(prompt('markdown')?.langId).toBe('markdown')
+    // 命令的识别语言保持原值
+    expect(
+      parseImportEntry({ id: 'c', content: 'echo hi', kind: 'command', langId: 'shell' }, NOW)
+        ?.langId,
+    ).toBe('shell')
+  })
+
   it('ISO 与数字时间可导入，非法创建时间回落到当前时间', () => {
     const iso = parseImportEntry(
       { id: 'x', content: 'c', createdAt: '2026-01-02T03:04:05.000Z' },

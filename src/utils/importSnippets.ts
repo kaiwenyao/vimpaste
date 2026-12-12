@@ -1,5 +1,5 @@
 /** JSON 在本机解析与校验；确认后由 CloudLibrary 整批写入服务端。 */
-import { isLangId } from '../detection/language'
+import { isLangId, languageForKind } from '../detection/language'
 import type { LangId } from '../detection/language'
 import { deriveTitle } from './suggestTitle'
 import type { Snippet, SnippetKind } from '../storage/snippets'
@@ -56,13 +56,15 @@ export function parseImportEntry(raw: unknown, now = Date.now()): Snippet | null
       ? source.note.trim().slice(0, SNIPPET_NOTE_MAX_CHARS).trim()
       : ''
   const tags = sanitizeTags(source.tags)
+  const rawLangId: LangId = isLangId(source.langId) ? source.langId : 'plaintext'
   return {
     id: source.id,
     title,
     ...(typeof source.titleAuto === 'boolean' ? { titleAuto: source.titleAuto } : {}),
     content: source.content,
     ...(note !== '' ? { note } : {}),
-    langId: (isLangId(source.langId) ? source.langId : 'plaintext') as LangId,
+    // Prompt 只接受 Markdown / 纯文本；历史导出里的其他语言按纯文本处理，不猜成 Markdown。
+    langId: languageForKind(kind, rawLangId),
     createdAt,
     updatedAt: toTime(source.updatedAt, createdAt),
     kind,

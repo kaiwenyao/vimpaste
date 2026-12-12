@@ -18,17 +18,20 @@ export const markdownLite = StreamLanguage.define<MdLiteState>({
   },
   token(stream, state) {
     if (stream.sol()) {
-      if (stream.match(/^```/)) {
+      if (stream.match(/^\s{0,3}```/)) {
         state.inCodeFence = !state.inCodeFence
+        // 围栏后的语言标记（```ts）也归入代码行，避免在围栏行上混入普通 markdown 规则
+        stream.skipToEnd()
+        return 'monospace'
+      }
+      // 围栏内部是原样代码：即使代码行以 # / - / > 开头，也不能按标题、列表或引用高亮
+      if (state.inCodeFence) {
+        stream.skipToEnd()
         return 'monospace'
       }
       if (stream.match(/^#{1,6}\s.*$/)) return 'heading'
       if (stream.match(/^\s*(?:[-*+]|\d+[.)])\s/)) return 'meta'
       if (stream.match(/^>\s?.*$/)) return 'quote'
-    }
-    if (state.inCodeFence) {
-      stream.skipToEnd()
-      return 'monospace'
     }
     if (stream.match(/`[^`\n]+`/)) return 'monospace'
     if (stream.match(/\*\*[^*\n]+\*\*/)) return 'strong'

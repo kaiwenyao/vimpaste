@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { cloudApi, CloudApiError, type ShareResult } from '../cloud/api'
 import { ReadOnlySnippet } from '../components/ReadOnlySnippet'
 import { IconCopy } from '../components/icons'
-import { isLangId, languageLabel } from '../detection/language'
+import { isLangId, languageForKind, languageLabel } from '../detection/language'
 import { copyText } from '../utils/clipboard'
 
 function subscribe(onChange: () => void) {
@@ -74,7 +74,8 @@ function ShareReader({ token, retry }: { token: string; retry: () => void }) {
   )
   if (result && !result.locked) {
     const { title, content, kind, langId } = result.snippet
-    const lang = isLangId(langId) ? langId : 'plaintext'
+    const effectiveKind = kind === 'prompt' ? 'prompt' : 'command'
+    const lang = languageForKind(effectiveKind, isLangId(langId) ? langId : 'plaintext')
     return (
       <main className="share-page">
         {brand}
