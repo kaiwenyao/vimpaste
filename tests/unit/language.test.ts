@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { detectLanguage, heuristicDetect, languageLabel } from '../../src/detection/language'
+import {
+  detectLanguage,
+  heuristicDetect,
+  languageForKind,
+  languageLabel,
+  normalizePromptLangId,
+  PROMPT_LANGUAGE_IDS,
+} from '../../src/detection/language'
 
 const K3S = [
   "curl -sfL https://get.k3s.io | K3S_TOKEN='YOUR_TOKEN' sh -s - server \\",
@@ -92,5 +99,22 @@ describe('languageLabel', () => {
   it('展示名称完整', () => {
     expect(languageLabel('shell')).toBe('Shell / Bash')
     expect(languageLabel('plaintext')).toBe('纯文本')
+  })
+})
+
+describe('Prompt 语言归一化', () => {
+  it('Prompt 只保留 Markdown / 纯文本，其他历史语言按纯文本处理', () => {
+    expect(PROMPT_LANGUAGE_IDS).toEqual(['plaintext', 'markdown'])
+    expect(normalizePromptLangId('markdown')).toBe('markdown')
+    expect(normalizePromptLangId('plaintext')).toBe('plaintext')
+    expect(normalizePromptLangId('shell')).toBe('plaintext')
+    expect(normalizePromptLangId(undefined)).toBe('plaintext')
+  })
+
+  it('命令保留已识别的语言', () => {
+    expect(languageForKind('command', 'shell')).toBe('shell')
+    expect(languageForKind('command', 'markdown')).toBe('markdown')
+    expect(languageForKind('prompt', 'shell')).toBe('plaintext')
+    expect(languageForKind('prompt', 'markdown')).toBe('markdown')
   })
 })

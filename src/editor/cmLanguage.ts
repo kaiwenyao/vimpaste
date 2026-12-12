@@ -1,6 +1,9 @@
 import { StreamLanguage } from '@codemirror/language'
 import type { Extension } from '@codemirror/state'
+import { languageForKind } from '../detection/language'
 import type { LangId } from '../detection/language'
+import type { SnippetKind } from '../storage/snippets'
+import { markdownLite } from './markdownLite'
 
 /**
  * CodeMirror 语言扩展按需动态加载：
@@ -8,6 +11,8 @@ import type { LangId } from '../detection/language'
  */
 async function importLanguage(id: LangId): Promise<Extension | null> {
   switch (id) {
+    case 'markdown':
+      return markdownLite
     case 'shell': {
       const m = await import('@codemirror/legacy-modes/mode/shell')
       return StreamLanguage.define(m.shell)
@@ -50,4 +55,15 @@ export function loadCmLanguage(id: LangId): Promise<Extension | null> {
     cache.set(id, p)
   }
   return p
+}
+
+/**
+ * 编辑器与只读预览共用的唯一语言→扩展规则。
+ * Prompt 先按 languageForKind 归一化（Markdown / 纯文本），command 按所选语言加载；
+ * markdown 无论出现在哪种类型里都使用同一套源码轻高亮。
+ */
+export function loadLanguageExtension(kind: SnippetKind, id: LangId): Promise<Extension | null> {
+  const effective = languageForKind(kind, id)
+  if (effective === 'plaintext') return Promise.resolve(null)
+  return loadCmLanguage(effective)
 }
