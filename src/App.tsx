@@ -794,15 +794,31 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
       rollback: { language: LangId; manual: boolean },
     ) => {
       const seq = ++languageSaveSeq.current
+      // 自动识别模式下，请求期间识别可能又给出了新语言（例如恢复自动识别后继续改正文）：
+      // 界面以最新识别为准，这次响应不能把它改回旧内容的识别结果。
+      // 手动模式下的新选择已由 seq 作废；重新载入同一条时手动标记为真，仍以服务端结果为准。
+      const languageState = languageStateSeq.current
+      const supersededByDetection = () =>
+        !manualOverrideRef.current && languageStateSeq.current !== languageState
       void (async () => {
         try {
           const saved = await runWithReauth(() => cloudLibrary.update(entryId, { langId: next }))
           if (seq !== languageSaveSeq.current || activeEntryIdRef.current !== entryId) return
+          if (supersededByDetection()) return
           // 服务端是权威值；若用户在这次请求期间又选了别的语言，上面的 seq 已让本次作废。
           // 即使期间重新载入了同一条，也以这条成功写入的语言为准。
           applyLanguage(languageForKind(saved.kind ?? kind, saved.langId))
         } catch (error) {
           if (seq !== languageSaveSeq.current || activeEntryIdRef.current !== entryId) return
+          const reason = error instanceof Error ? error.message : '请求未完成，请重试'
+          if (supersededByDetection()) {
+            // 界面停在最新识别结果上，正文也已改动：保存正文时会一并提交当前语言
+            showNotice({
+              text: `语言保存失败：${reason}；保存正文时会一并提交当前语言`,
+              kind: 'err',
+            })
+            return
+          }
           const latest = libraryRef.current.find((item) => item.id === entryId)
           const fallback = latest
             ? languageForKind(latest.kind ?? kind, latest.langId)
@@ -812,7 +828,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
           applyLanguage(fallback, false)
           applyManualOverride(rollback.manual)
           showNotice({
-            text: `语言保存失败：${error instanceof Error ? error.message : '请求未完成，请重试'}；已恢复为上次保存的语言`,
+            text: `语言保存失败：${reason}；已恢复为上次保存的语言`,
             kind: 'err',
           })
         }

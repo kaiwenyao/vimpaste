@@ -427,6 +427,83 @@ describe('命令的语言识别', () => {
   })
 })
 
+describe('恢复自动识别后继续改正文', () => {
+  const PYTHON = 'import os\n\ndef main():\n    print(os.name)\n'
+  // 不带占位符：换成 Python 后保存不会触发「占位符被填值」的确认
+  const INSTALL = 'curl -sfL https://get.k3s.io | sh -s -'
+
+  /** 让语言 PATCH 停在半路，直到测试手动放行 */
+  function holdUpdates(fail = false) {
+    const original = transport.updateSnippet.bind(transport)
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.spyOn(transport, 'updateSnippet').mockImplementation(async (id, patch) => {
+      await gate
+      if (fail) throw new CloudApiError(500, 'INTERNAL', '服务器开小差了')
+      return original(id, patch)
+    })
+    return () => release()
+  }
+
+  async function restoreAutoThenEdit(user: User) {
+    await openInEditor(user, '安装命令', INSTALL)
+    const panel = await openProps(user)
+    const lang = panel.getByRole('combobox', { name: '语言' })
+    await user.click(panel.getByRole('button', { name: '恢复自动识别' }))
+    await waitFor(() => expect(lang).toHaveValue('shell'))
+    // 语言 PATCH 还没返回时改正文：防抖后的识别给出新语言
+    setDoc(PYTHON)
+    await waitFor(() => expect(lang).toHaveValue('python'), { timeout: 3000 })
+    return lang
+  }
+
+  const seed = () =>
+    renderApp([
+      makeApiSnippet({
+        id: 'c1',
+        kind: 'command',
+        title: '安装命令',
+        content: INSTALL,
+        langId: 'plaintext',
+      }),
+    ])
+
+  it('晚到的成功响应不把新内容的识别结果改回旧值，随后保存正文提交的是新语言', async () => {
+    const user = userEvent.setup()
+    seed()
+    const release = holdUpdates()
+    const lang = await restoreAutoThenEdit(user)
+
+    release()
+    await waitFor(() => expect(transport.rows[0].langId).toBe('shell'))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await expect(lang).toHaveValue('python')
+    expect(transport.rows[0].content).toBe(INSTALL)
+
+    await user.click(screen.getByRole('button', { name: /^保存修改/ }))
+    await waitFor(() => expect(transport.rows[0].content).toBe(PYTHON))
+    expect(transport.rows[0].langId).toBe('python')
+    await expect(lang).toHaveValue('python')
+  })
+
+  it('晚到的失败响应只提示，不把界面回滚到旧语言', async () => {
+    const user = userEvent.setup()
+    seed()
+    const release = holdUpdates(true)
+    const lang = await restoreAutoThenEdit(user)
+
+    release()
+    const notice = await screen.findByRole('status')
+    expect(notice).toHaveTextContent(/语言保存失败/)
+    expect(notice).toHaveTextContent(/保存正文时会一并提交当前语言/)
+    await expect(lang).toHaveValue('python')
+    expect(transport.rows[0].langId).toBe('plaintext')
+    expect(getDoc()).toBe(PYTHON)
+  })
+})
+
 describe('切换片段与历史语言', () => {
   it('快速在 Markdown Prompt 与纯文本 Prompt 之间切换：高亮不残留，正文不变', async () => {
     const user = userEvent.setup()
