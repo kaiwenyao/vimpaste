@@ -25,6 +25,8 @@ RUN npm run build
 FROM nginx:1.29-alpine
 
 COPY --from=build /app/dist /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# 官方 nginx 入口替换模板变量。默认不信任任何 TCP 来源的转发头。
+ENV NGINX_TRUSTED_INGRESS=unix:
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 
 EXPOSE 80

@@ -11,7 +11,7 @@ import { fail } from '../envelope.js'
 import { resolveSession, setSessionCookie } from './session.js'
 import type { PrismaClient } from '@prisma/client'
 
-/** 判定 Origin 与请求 Host 是否同源；X-Forwarded-Host 优先（nginx 反代场景） */
+/** 判定 Origin 与请求 Host 是否同源 */
 export function originMatchesHost(
   origin: string,
   hostHeader: string | string[] | undefined,
@@ -41,8 +41,7 @@ export function registerSecurityHooks(
     if (!request.url.startsWith('/api/') || isSafeMethod(request.method)) return
     const origin = request.headers.origin
     if (!origin) return // 非浏览器客户端（curl / 服务间调用）不带 Origin，交由会话与限流兜底
-    const host = request.headers['x-forwarded-host'] ?? request.headers.host
-    if (!originMatchesHost(origin, host)) {
+    if (!originMatchesHost(origin, request.host)) {
       void reply.code(403).send(fail(403, 'FORBIDDEN_ORIGIN', 'Origin 校验失败'))
     }
   })

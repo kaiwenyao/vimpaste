@@ -1,7 +1,9 @@
 # VimPaste 自托管指南
 
-VimPaste 只有一种自托管形态：未登录只显示登录页，登录后使用 Postgres 中的账号与片段库。
+VimPaste 的私人工作区需要登录，分享链接可以免登录阅读。
 服务端是唯一片段数据源，浏览器只保存界面偏好。
+
+分享功能要求 `/share` 回退到前端 `index.html`，并允许匿名访问 `POST /api/shares/read`。随附的 nginx 配置已支持这两条路径。若在应用外加了统一登录，还需允许收件人访问分享页、静态资源和公开读取接口。生成的链接使用当前站点地址，请从收件人可访问的域名打开应用。数据库升级和回退见[分享链接方案](share-links.md)。
 
 ## 快速起步（docker compose）
 
@@ -12,7 +14,7 @@ docker compose up -d          # 一把起 postgres:17 + web(nginx) + api(fastify
 ```
 
 - Web：<http://localhost:8080>（compose 里 web 服务映射 80 端口，按需调整）
-- API 健康检查：`curl http://localhost:3000/api/healthz`
+- API 健康检查：`curl http://localhost:8080/api/healthz`（通过 nginx，Compose 不再对外发布 3000 端口）
 - 本地 compose 默认开放注册（`DISABLE_REGISTRATION=false`），直接在页面右上角「登录 → 注册」创建账号。
 
 > **登录需要 HTTPS（localhost 除外）**：会话 Cookie 带 `Secure` 属性，浏览器只在
@@ -52,7 +54,15 @@ npm run create-user -- --email me@example.com --password '至少8位'
 | `MAX_CONTENT_CHARS`        | `100000` | 单条内容上限，与前端常量保持一致                                                |
 | `TOMBSTONE_RETENTION_DAYS` | `30`     | 回收站保留天数：软删除墓碑到期由每日任务硬删；客户端 UI 的「剩余 N 天」取自该值 |
 | `PORT`                     | `3000`   | 监听端口                                                                        |
-| `TRUST_PROXY`              | `true`   | 信任反向代理的 `X-Forwarded-*`（nginx / k3s ingress 场景保持开启）              |
+| `TRUST_PROXY`              | `false`  | 可信直连代理的 IP 或 CIDR，多个来源以逗号分隔。只信任一跳                      |
+
+## 反向代理与限流
+
+直接启动 API 时默认按 TCP 来源地址限流。旧配置 `TRUST_PROXY=true` 和单独的正整数跳数会被启动校验拒绝。升级时请移除旧配置，或改成 nginx 的实际 IP 或网段。API 对登录、注册和分享使用相同的客户端地址判定规则。参见 [Fastify 代理信任说明](https://fastify.dev/docs/latest/Reference/Server/#trustproxy)。
+
+- **Compose** 只通过 nginx 公开应用入口。API 使用 `uniquelocal` 信任私网直连代理，仅适用于受控的容器网络。不要再发布 API 端口或将不受信任的容器接入此网络。
+- **nginx** 使用官方镜像启动时渲染配置模板，默认 `NGINX_TRUSTED_INGRESS=unix:`，TCP 入口忽略客户端自带的地址头。若前置一个 Ingress，将此变量设为 Ingress 的 IP 或 CIDR。nginx 只取可信入口写入的最后一个地址，向 API 发送单个客户端 IP。入口必须根据实际连接写入地址。参见 [nginx realip 模块](https://nginx.org/en/docs/http/ngx_http_realip_module.html)。
+- **K3s** 的 Traefik、nginx 和 API 设置见[部署参考](../deploy/k3s/README.md)。遗漏代理配置会使不同访客共用上游地址的限流额度。
 
 ## 数据可靠性：请务必阅读
 

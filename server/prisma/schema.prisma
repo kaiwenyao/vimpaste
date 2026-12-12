@@ -96,6 +96,7 @@ model Snippet {
   syncedAt  DateTime  @default(now())
   /// 软删除墓碑：同步端据此在其它设备上执行删除，30 天后由定时任务硬删
   deletedAt DateTime?
+  share     SnippetShare?
 
   @@index([ownerId, updatedAt])
   @@index([ownerId, syncedAt])
@@ -112,4 +113,17 @@ model Tag {
 
   @@unique([name, ownerId])
   @@index([ownerId])
+}
+
+/// 只读快照。每条原文最多一个有效链接，所有权由 Snippet 决定。
+model SnippetShare {
+  snippetId    String      @id @db.Uuid
+  snippet      Snippet     @relation(fields: [snippetId], references: [id], onDelete: Cascade)
+  token        String      @unique
+  passwordHash String?
+  createdAt    DateTime    @default(now())
+  title        String
+  content      String
+  kind         SnippetKind
+  langId       String
 }

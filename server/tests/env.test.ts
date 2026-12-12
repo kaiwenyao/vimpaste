@@ -35,6 +35,18 @@ describe('env.ts（启动即失败）', () => {
     expect(open.DISABLE_REGISTRATION).toBe(false)
   })
 
+  it('代理默认关闭，只接受明确来源，拒绝无条件信任和单独的跳数', () => {
+    expect(loadEnv(base).TRUST_PROXY).toEqual([])
+    expect(loadEnv({ ...base, TRUST_PROXY: 'false' }).TRUST_PROXY).toEqual([])
+    expect(loadEnv({ ...base, TRUST_PROXY: '10.42.0.0/16, ::1' }).TRUST_PROXY).toEqual([
+      '10.42.0.0/16',
+      '::1',
+    ])
+    for (const value of ['true', '1', 'invalid', '0.0.0.0/0', '::/0']) {
+      expect(() => loadEnv({ ...base, TRUST_PROXY: value })).toThrow(/TRUST_PROXY/)
+    }
+  })
+
   it('formatEnvIssues 不回显输入值', () => {
     const parsed = z
       .object({ SECRET: z.string().min(100) })

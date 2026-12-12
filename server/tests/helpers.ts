@@ -24,7 +24,7 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
     MAX_CONTENT_CHARS: 100_000,
     TOMBSTONE_RETENTION_DAYS: 30,
     PORT: 3000,
-    TRUST_PROXY: true,
+    TRUST_PROXY: [],
     ...overrides,
   }
 }

@@ -14,6 +14,7 @@ import type { FillCopyState } from './components/EditorPanels'
 import { Notice, SaveAlert } from './components/Notice'
 import type { NoticeState, SaveFailure } from './components/Notice'
 import { SaveNamePopover } from './components/SaveNamePopover'
+import { ShareDialog } from './components/ShareDialog'
 import { SaveRiskDialog } from './components/SaveRiskDialog'
 import { HelpDialog } from './components/HelpDialog'
 import { ImportDialog } from './components/ImportDialog'
@@ -253,6 +254,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
   const [saveFailure, setSaveFailure] = useState<SaveFailure | null>(null)
   /** 按需打开的面板：属性 / 填充变量 */
   const [panel, setPanel] = useState<EditorPanel | null>(null)
+  const [shareEntry, setShareEntry] = useState<Snippet | null>(null)
   const [saveRequest, setSaveRequest] = useState<SaveRequest | null>(null)
   const [saving, setSaving] = useState(false)
   const [online, setOnline] = useState(() => navigator.onLine !== false)
@@ -471,6 +473,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
         cloudApi.collections(),
       ])
       setCloudSession(nextSession)
+      setShareEntry(null)
       // 新会话的片段库是空的且正在后台加载：先同步状态，避免短暂显示「片段库是空的」
       setLibraryLoad(nextSession.library.loadState())
       setCollections(nextCollections)
@@ -2120,9 +2123,23 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
       </span>
     ) : null
 
+  const shareLabel = dirty ? '保存并分享' : '分享'
+  const canShare = online && (saveState === 'saved' || saveState === 'unsaved')
+  const shareEditor = () => {
+    if (activeEntry && savedMatch) {
+      setShareEntry(activeEntry)
+      return
+    }
+    requestSave(() => {
+      const saved = libraryRef.current.find((entry) => entry.id === activeEntryIdRef.current)
+      if (saved && saved.content === contentRef.current) setShareEntry(saved)
+    })
+  }
+
   /** 窄屏上下文行「⋯」里的入口：属性、变量、折行、清空（保存与复制在底部动作条） */
   const mobileMenu: MenuEntry[] = [
     { type: 'item', label: '属性', onSelect: () => setPanel('props') },
+    ...(canShare ? [{ type: 'item' as const, label: shareLabel, onSelect: shareEditor }] : []),
     ...(hasFillFields
       ? [{ type: 'item' as const, label: '填充变量', onSelect: () => setPanel('vars') }]
       : []),
@@ -2205,6 +2222,14 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
                     放弃修改
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={!canShare}
+                  onClick={shareEditor}
+                >
+                  {shareLabel}
+                </button>
                 <span className="save-anchor" ref={saveAnchorRef}>
                   <button
                     type="button"
@@ -2515,6 +2540,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
             retentionDays={trashRetentionDays}
             onOpenDetail={(id) => navigate(`${SAVED_PATH}/${encodeURIComponent(id)}`)}
             onShowList={() => navigate(SAVED_PATH)}
+            onShare={setShareEntry}
             onCopy={(snippet) => void handleCopyEntry(snippet)}
             onFillAndCopy={(snippet) => setFillEntry(snippet)}
             onTogglePin={handleTogglePin}
@@ -2522,6 +2548,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
               <SnippetDetailPage
                 entry={entry}
                 embedded={embedded}
+                onShare={setShareEntry}
                 collections={collections}
                 retentionDays={trashRetentionDays}
                 lineWrap={lineWrap}
@@ -2587,6 +2614,13 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
 
       {notice && <Notice notice={notice} onDismiss={dismissNotice} />}
 
+      {shareEntry && (
+        <ShareDialog
+          entry={shareEntry}
+          runWithReauth={runWithReauth}
+          onClose={() => setShareEntry(null)}
+        />
+      )}
       <SettingsDialog
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

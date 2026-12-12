@@ -310,12 +310,15 @@ export function registerSnippetRoutes(app: FastifyInstance, prisma: PrismaClient
       }
       if (!existing.deletedAt) {
         const now = new Date()
-        await prisma.snippet.update({
-          where: { id },
-          // 墓碑必须同步推进 updatedAt / syncedAt：增量拉取按这两个游标过滤，
-          // 不推进的话游标较新的设备永远收不到这条删除
-          data: { deletedAt: now, updatedAt: now, syncedAt: now },
-        })
+        await prisma.$transaction([
+          prisma.snippet.update({
+            where: { id },
+            // 墓碑必须同步推进 updatedAt / syncedAt：增量拉取按这两个游标过滤，
+            // 不推进的话游标较新的设备永远收不到这条删除
+            data: { deletedAt: now, updatedAt: now, syncedAt: now },
+          }),
+          prisma.snippetShare.deleteMany({ where: { snippetId: id } }),
+        ])
       }
       return reply.send(ok({ id, deleted: true }))
     },

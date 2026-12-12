@@ -39,6 +39,7 @@ export interface SnippetDetailPageProps {
   onUnfilledStrategyChange?: (strategy: UnfilledStrategy) => void
   onBack?: () => void
   onOpenInEditor: (id: string) => void
+  onShare?: (entry: Snippet) => void
   onCopy: (entry: Snippet) => void
   /** 复制成功后记录一次使用（本地 +1，登录版再通知服务端） */
   onUsed?: (id: string) => void
@@ -69,6 +70,7 @@ export function SnippetDetailPage({
   onUnfilledStrategyChange,
   onBack,
   onOpenInEditor,
+  onShare,
   onCopy,
   onUsed,
   onTogglePin,
@@ -155,6 +157,7 @@ export function SnippetDetailPage({
       label: entry.pinned === true ? '取消置顶' : '置顶',
       onSelect: () => onTogglePin?.(entry.id),
     },
+    ...(onShare ? [{ type: 'item' as const, label: '分享', onSelect: () => onShare(entry) }] : []),
     ...(onKindChange
       ? [
           {
@@ -425,7 +428,7 @@ export function SnippetDetailPage({
       {pendingDelete && (
         <ConfirmDialog
           title={`删除「${entry.title}」？`}
-          message={`这条${isPrompt ? ' Prompt ' : '命令'}会移入回收站，${retentionDays} 天内仍可恢复。`}
+          message={`这条${isPrompt ? ' Prompt ' : '命令'}会移入回收站，${retentionDays} 天内仍可恢复。已有分享链接会永久失效。`}
           confirmLabel="移入回收站"
           confirmAriaLabel={`确认删除「${entry.title}」`}
           onConfirm={() => {

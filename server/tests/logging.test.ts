@@ -54,6 +54,33 @@ describe.skipIf(!dbUp)('日志脱敏', () => {
     expect(all).not.toContain('SUPER-SECRET-TOKEN')
   })
 
+  it('分享令牌、密码和快照不进日志', async () => {
+    const { cookie } = await createUserAndLogin(ctx, 'share@example.test')
+    const content = 'PRIVATE-SNAPSHOT-TEXT'
+    const password = 'PRIVATE-SHARE-PASSWORD'
+    const saved = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/snippets',
+      headers: { cookie },
+      payload: snippetPayload({ content }),
+    })
+    const { id, updatedAt } = saved.json().data
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/snippets/${id}/share`,
+      headers: { cookie },
+      payload: { baseUpdatedAt: updatedAt, password },
+    })
+    const { token } = created.json().data
+    const result = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/shares/read',
+      payload: { token, password },
+    })
+    expect(result.statusCode).toBe(200)
+    for (const secret of [token, content, password]) expect(captured.join('')).not.toContain(secret)
+  })
+
   it('Set-Cookie 响应头与会话 Cookie 不进日志', async () => {
     await ctx.app.inject({
       method: 'POST',

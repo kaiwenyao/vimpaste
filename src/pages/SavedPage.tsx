@@ -55,6 +55,7 @@ export interface SavedPageProps {
   onShowList: () => void
   onOpenInEditor: (id: string) => void
   onCopy: (entry: Snippet) => void
+  onShare?: (entry: Snippet) => void
   /** 有可填占位符时 y 走「填充并复制」；不传则一律直接复制原文 */
   onFillAndCopy?: (entry: Snippet) => void
   onTogglePin: (id: string) => void
@@ -300,6 +301,7 @@ export function SavedPage({
   onShowList,
   onOpenInEditor,
   onCopy,
+  onShare,
   onFillAndCopy,
   onTogglePin,
   onDeleteEntry,
@@ -554,6 +556,7 @@ export function SavedPage({
       label: entry.pinned === true ? '取消置顶' : '置顶',
       onSelect: () => onTogglePin(entry.id),
     },
+    ...(onShare ? [{ type: 'item' as const, label: '分享', onSelect: () => onShare(entry) }] : []),
     ...(canMoveEntries
       ? [
           { type: 'separator' as const },
@@ -923,7 +926,7 @@ export function SavedPage({
       {pendingDelete !== null && (
         <ConfirmDialog
           title={`删除「${pendingDelete.title}」？`}
-          message={`这条${pendingDelete.kind === 'prompt' ? ' Prompt ' : '命令'}会移入回收站，${retentionDays} 天内仍可恢复。`}
+          message={`这条${pendingDelete.kind === 'prompt' ? ' Prompt ' : '命令'}会移入回收站，${retentionDays} 天内仍可恢复。已有分享链接会永久失效。`}
           confirmLabel="移入回收站"
           confirmAriaLabel={`确认删除「${pendingDelete.title}」`}
           onConfirm={confirmDelete}
@@ -936,7 +939,7 @@ export function SavedPage({
       {pendingClear !== null && (
         <ConfirmDialog
           title="清空片段库？"
-          message={`会把 ${pendingClear.length} 条片段全部移入回收站，${retentionDays} 天内仍可恢复。${activeCollectionId !== null ? '范围包括所有收藏夹。' : ''}`}
+          message={`会把 ${pendingClear.length} 条片段全部移入回收站，${retentionDays} 天内仍可恢复。已有分享链接会永久失效。${activeCollectionId !== null ? '范围包括所有收藏夹。' : ''}`}
           confirmLabel="全部移入回收站"
           confirmAriaLabel={`确认把 ${pendingClear.length} 条片段全部移入回收站`}
           onConfirm={() => {

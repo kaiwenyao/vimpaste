@@ -30,6 +30,9 @@ spec:
             - containerPort: 3000
               name: http
           env:
+            # 仅信任直连的 nginx。按实际 Pod 网段调整，并用网络策略限制 API 来源。
+            - name: TRUST_PROXY
+              value: "10.42.0.0/16"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

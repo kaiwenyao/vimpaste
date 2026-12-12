@@ -27,8 +27,11 @@ services:
       SESSION_SECRET: local-dev-secret-0123456789abcdef0123456789abcdef
       DISABLE_REGISTRATION: 'false'
       PORT: '3000'
-    ports:
-      - '3000:3000'
+      # API 不发布到宿主机。只有同一 Compose 网络的 nginx 可以从外部转发请求。
+      TRUST_PROXY: 'uniquelocal'
+    networks:
+      default:
+        aliases: [vimpaste-api]
     depends_on:
       postgres:
         condition: service_healthy

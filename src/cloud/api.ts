@@ -28,6 +28,17 @@ export interface ApiSnippet {
   deletedAt: number | null
 }
 
+export interface ShareLink {
+  token: string
+  hasPassword: boolean
+  createdAt: number
+  current: boolean
+}
+
+export type ShareResult =
+  | { locked: true }
+  | { locked: false; snippet: Pick<ApiSnippet, 'title' | 'content' | 'kind' | 'langId'> }
+
 export interface SnippetWritePayload {
   id: string
   kind: 'command' | 'prompt'
@@ -144,6 +155,34 @@ async function request<T>(
 }
 
 export const cloudApi = {
+  async share(id: string): Promise<ShareLink | null> {
+    return (await request<ShareLink | null>(`/api/snippets/${id}/share`)).data
+  },
+
+  async createShare(id: string, baseUpdatedAt: number, password?: string): Promise<ShareLink> {
+    const { data } = await request<ShareLink>(`/api/snippets/${id}/share`, {
+      method: 'POST',
+      body: JSON.stringify({ baseUpdatedAt, password }),
+    })
+    return data
+  },
+
+  async revokeShare(id: string, token: string): Promise<void> {
+    await request(`/api/snippets/${id}/share`, {
+      method: 'DELETE',
+      body: JSON.stringify({ token }),
+    })
+  },
+
+  async readShare(token: string, password?: string): Promise<ShareResult> {
+    const { data } = await request<ShareResult>('/api/shares/read', {
+      method: 'POST',
+      credentials: 'omit',
+      body: JSON.stringify({ token, password }),
+    })
+    return data
+  },
+
   async me(): Promise<CloudUser | null> {
     try {
       const { data } = await request<{ user: CloudUser }>('/api/auth/me')

@@ -1,5 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { SharedPage } from './pages/SharedPage'
 import { CloudGate } from './cloud/CloudGate'
 import { loadPrefs } from './storage/prefs'
 import { applyThemeColor, resolveTheme } from './theme/themes'
@@ -21,7 +22,5 @@ const root = document.getElementById('root')
 if (!root) throw new Error('missing #root')
 
 createRoot(root).render(
-  <StrictMode>
-    <CloudGate />
-  </StrictMode>,
+  <StrictMode>{location.pathname === '/share' ? <SharedPage /> : <CloudGate />}</StrictMode>,
 )

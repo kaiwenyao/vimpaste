@@ -15,6 +15,23 @@ const booleanString = (defaultValue: boolean) =>
     return undefined
   }, z.boolean().default(defaultValue))
 
+// 只接受明确的可信来源。禁止把旧版 true 或纯跳数当作 IP 地址。
+const proxySource = z.union([
+  z.string().ip(),
+  z
+    .string()
+    .cidr()
+    .refine((value) => !value.endsWith('/0')),
+  z.literal('uniquelocal'),
+])
+const trustedProxies = z
+  .string()
+  .default('false')
+  .transform((value) =>
+    value === 'false' || value === '0' ? [] : value.split(',').map((s) => s.trim()),
+  )
+  .pipe(z.array(proxySource))
+
 const EnvSchema = z.object({
   /** Postgres 连接串 */
   DATABASE_URL: z
@@ -32,8 +49,8 @@ const EnvSchema = z.object({
   /** 软删除墓碑保留天数：超过后由定时任务硬删 */
   TOMBSTONE_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
-  /** 信任反向代理（nginx / k3s ingress）的 X-Forwarded-* 头，用于取真实客户端 IP */
-  TRUST_PROXY: booleanString(true),
+  /** 直连默认不信任转发头。部署在 nginx 后时，只列出直接代理的地址或网段。 */
+  TRUST_PROXY: trustedProxies,
 })
 
 export type Env = z.infer<typeof EnvSchema>

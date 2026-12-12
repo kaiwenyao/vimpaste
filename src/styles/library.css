@@ -971,3 +971,40 @@ h1.detail-title:focus {
     display: none;
   }
 }
+
+/* 公开快照沿用详情预览，长标题或横屏时允许整页向下滚动。 */
+.share-page {
+  display: flex;
+  flex-direction: column;
+  max-width: 1040px;
+  height: 100dvh;
+  margin-inline: auto;
+  padding: var(--space-6) var(--space-4);
+}
+
+.share-page .detail {
+  overflow: visible;
+}
+
+.share-page .detail-head {
+  padding: var(--space-6) 0 var(--space-3);
+}
+
+.share-page .detail-actions {
+  flex-basis: auto;
+  margin-top: 0;
+}
+
+.share-page .detail-body-wrap {
+  min-height: 40dvh;
+  margin: 0;
+}
+
+.share-gate {
+  width: min(100%, 400px);
+}
+
+.share-gate h1 {
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+}

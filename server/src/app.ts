@@ -4,6 +4,7 @@
  */
 import Fastify, { type FastifyInstance } from 'fastify'
 import cookie from '@fastify/cookie'
+import proxyAddr from '@fastify/proxy-addr'
 import rateLimit from '@fastify/rate-limit'
 import type { PrismaClient } from '@prisma/client'
 import { ZodError } from 'zod'
@@ -11,6 +12,7 @@ import type { Env } from './env.js'
 import { ApiError } from './envelope.js'
 import { registerSecurityHooks } from './auth/plugin.js'
 import { registerAuthRoutes } from './routes/auth.js'
+import { registerShareRoutes } from './routes/shares.js'
 import { registerSnippetRoutes } from './routes/snippets.js'
 import { registerCollectionRoutes } from './routes/collections.js'
 import { registerTagRoutes } from './routes/tagList.js'
@@ -36,11 +38,14 @@ export interface AppOptions {
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const { env, prisma } = options
 
-  // 日志红线（§10 风险 2）：编辑内容与凭据绝不进日志；
-  // 集成测试会断言日志流中不出现请求体 content。
+  // nginx 已将转发链收敛为单一地址。即使客户端也属于内网，也不能继续向左取值。
+  const trustedPeer = proxyAddr.compile(env.TRUST_PROXY)
   const app = Fastify({
     bodyLimit: BODY_LIMIT_BYTES,
-    trustProxy: env.TRUST_PROXY,
+    trustProxy: env.TRUST_PROXY.length
+      ? (address, hop) => hop === 0 && trustedPeer(address, hop)
+      : false,
+    // 日志红线：编辑内容与凭据绝不进日志。
     logger: {
       level: options.logLevel ?? (process.env.NODE_ENV === 'test' ? 'warn' : 'info'),
       redact: {
@@ -48,6 +53,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           'req.headers.cookie',
           'req.body.content',
           'req.body.password',
+          'req.body.token',
           'res.headers["set-cookie"]',
         ],
         censor: '[redacted]',
@@ -141,6 +147,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   app.register(async (scope) => registerCollectionRoutes(scope, prisma), {
     prefix: '/api/collections',
   })
+  app.register(async (scope) => registerShareRoutes(scope, prisma), { prefix: '/api' })
   app.register(async (scope) => registerTagRoutes(scope, prisma), { prefix: '/api/tags' })
   app.register(async (scope) => registerHealthRoutes(scope, prisma), { prefix: '/api' })
 

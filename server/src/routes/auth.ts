@@ -11,7 +11,7 @@ import { ApiError, fail, ok } from '../envelope.js'
 import type { Env } from '../env.js'
 import { authCredentialsSchema } from '../schemas/auth.js'
 import { hashPassword, verifyPassword } from '../auth/password.js'
-import { clearFailures, blockedFor, recordFailure } from '../auth/backoff.js'
+import { createBackoff } from '../auth/backoff.js'
 import {
   clearSessionCookie,
   createSession,
@@ -34,6 +34,7 @@ export function registerAuthRoutes(
   env: Env,
   rateLimit: RateLimitConfig = DEFAULT_AUTH_RATE_LIMIT,
 ): void {
+  const attempts = createBackoff()
   app.post(
     '/register',
     { config: { rateLimit } },
@@ -75,8 +76,8 @@ export function registerAuthRoutes(
       }
       const { email, password } = parsed.data
 
-      const blockedMs = blockedFor(email)
-      if (blockedMs !== null) {
+      const blockedMs = attempts.blockedFor(email)
+      if (blockedMs > 0) {
         throw new ApiError(
           429,
           'TOO_MANY_ATTEMPTS',
@@ -84,14 +85,14 @@ export function registerAuthRoutes(
         )
       }
 
+      const clearFailures = attempts.reserve(email)
       const user = await prisma.user.findUnique({ where: { email } })
       const passwordOk = user ? await verifyPassword(user.passwordHash, password) : false
       if (!user || !passwordOk) {
         // 统一 401 文案，不泄露账号是否存在；账号维度再叠加指数退避（backoff.ts）
-        recordFailure(email)
         throw fail(401, 'AUTH_FAILED', '邮箱或密码错误')
       }
-      clearFailures(email)
+      clearFailures()
       const { token } = await createSession(
         prisma,
         user.id,

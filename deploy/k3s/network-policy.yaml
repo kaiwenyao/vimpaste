@@ -1,0 +1,41 @@
+# 限制能够提供客户端 IP 的上游。需集群启用 NetworkPolicy，并核对 Traefik 标签。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vimpaste-web-ingress
+  namespace: dev
+spec:
+  podSelector:
+    matchLabels:
+      app: vimpaste
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vimpaste-api-ingress
+  namespace: dev
+spec:
+  podSelector:
+    matchLabels:
+      app: vimpaste-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: vimpaste
+      ports:
+        - protocol: TCP
+          port: 3000
