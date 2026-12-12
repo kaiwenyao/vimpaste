@@ -17,8 +17,8 @@ export interface ThemeInfo {
 
 export const THEMES: ThemeInfo[] = [
   { id: 'system', label: '跟随系统' },
-  { id: 'dark', label: '石墨深色' },
-  { id: 'light', label: '雾灰浅色' },
+  { id: 'dark', label: '深色' },
+  { id: 'light', label: '浅色' },
   { id: 'contrast', label: '高对比' },
   { id: 'grove', label: 'Grove 翠绿' },
   { id: 'ocean', label: 'Ocean 海蓝' },
@@ -31,8 +31,8 @@ export const DEFAULT_THEME: ThemePreference = 'system'
 
 /** 浏览器地址栏 / 状态栏用的底色：与 tokens.css 的 --bg-app 一致 */
 export const THEME_COLORS: Record<ThemeId, string> = {
-  dark: '#11161b',
-  light: '#f0f3f6',
+  dark: '#000000',
+  light: '#fcfcfc',
   contrast: '#000000',
   grove: '#1b2821',
   ocean: '#17212b',
@@ -47,7 +47,7 @@ export function applyThemeColor(theme: ThemeId): void {
   if (meta) meta.content = THEME_COLORS[theme]
 }
 
-/** 跟随系统时监听的媒体查询：命中即浅色，否则石墨深色 */
+/** 跟随系统时监听的媒体查询：命中即浅色，否则深色 */
 export const SYSTEM_THEME_QUERY = '(prefers-color-scheme: light)'
 
 export function isThemeId(value: unknown): value is ThemeId {

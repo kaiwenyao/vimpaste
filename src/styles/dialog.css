@@ -579,15 +579,15 @@
 }
 
 .theme-option[data-preview='dark'] {
-  --sw-bg: #11161b;
-  --sw-surface: #191f26;
-  --sw-accent: #79cbd5;
+  --sw-bg: #000000;
+  --sw-surface: #111111;
+  --sw-accent: #346bf1;
 }
 
 .theme-option[data-preview='light'] {
-  --sw-bg: #f0f3f6;
+  --sw-bg: #fcfcfc;
   --sw-surface: #ffffff;
-  --sw-accent: #005b68;
+  --sw-accent: #1b4ed8;
 }
 
 .theme-option[data-preview='contrast'] {
@@ -634,7 +634,7 @@
 
 /* 跟随系统：一半深色、一半浅色，说明它不是一个固定配色 */
 .theme-option[data-preview='system'] .theme-swatches {
-  background: linear-gradient(90deg, #11161b 0 50%, #f0f3f6 50% 100%);
+  background: linear-gradient(90deg, #000000 0 50%, #fcfcfc 50% 100%);
 }
 
 .theme-option[data-preview='system'] .theme-swatch {

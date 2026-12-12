@@ -174,8 +174,8 @@ describe.for(Object.entries(THEMES))('主题 %s 的对比度', ([name, theme]) =
 
   it('主按钮对比度与主题基准一致', () => {
     const expected: Record<string, number> = {
-      light: 7.79,
-      dark: 9.63,
+      light: 6.71,
+      dark: 4.65,
       contrast: 17.25,
       grove: 9.69,
       ocean: 8.17,

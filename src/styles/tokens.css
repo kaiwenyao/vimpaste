@@ -1,9 +1,9 @@
 /* 设计令牌 —— 冷色、低装饰的编辑工作台（docs/ui-ux-redesign.md）。
-   石墨深色 / 雾灰浅色 / 高对比与 T3 Code 的 Grove / Ocean / Ember / Iris 共七套主题
+   默认深色 / 浅色对齐 T3 Code 的默认主题；高对比与 Grove / Ocean / Ember / Iris 共七套
    共用同一套语义变量：换主题只换取值，字阶、间距、圆角、焦点环与各处动作位置完全一致。
 
    颜色角色：
-   - 淡青（--accent）只给主操作与键盘焦点；琥珀（--pending）给待处理的占位符；绿色（--success）留给成功状态。
+   - 蓝（--accent）只给主操作与键盘焦点；琥珀（--pending）给待处理的占位符；绿色（--success）留给成功状态。
    - 表面只分四级：应用背景 → 导航与操作栏 → 编辑/预览表面 → 悬停与浮起，亮度集中在阅读区。
    - 对比度目标：正文、说明、语法注释 ≥ 4.5∶1；可操作边界与焦点指示 ≥ 3∶1（tests/unit/themeContrast.test.ts 守护）。 */
 
@@ -66,137 +66,140 @@
   --side-panel-w: 320px;
   --row-h: 56px;
 
-  /* ---------- 石墨深色（默认）----------
-     应用背景最暗，导航与操作栏提亮一级，编辑表面再亮一级——亮度集中在正文区。 */
+  /* ---------- 深色（默认，对齐 T3 Code）----------
+     画布与导航是纯黑，编辑表面是卡片色 #111111，浮层再提亮到消息面。主操作是蓝。
+     色值来自 T3 Code stock dark：canvas #000、card、primary #346bf1、文字蓝 #51a2ff。
+     可操作边界比 8% 白线更深一档，说明文字用 neutral-400，保证对比度门槛。 */
   color-scheme: dark;
-  --bg-app: #11161b;
-  --bg-chrome: #151b21;
-  --bg-surface: #191f26;
-  --bg-raised: #1f2730;
-  --bg-control: #222b35;
-  --bg-hover: #27323d;
-  --border: #303d49;
-  --border-strong: #6b7c90;
-  --text: #e9eef5;
-  --text-2: #a5b1c1;
-  --text-3: #8f9dae;
+  --bg-app: #000000;
+  --bg-chrome: #000000;
+  --bg-surface: #111111;
+  --bg-raised: #1e1e1e;
+  --bg-control: #111111;
+  --bg-hover: #191a1d;
+  --border: #141414;
+  --border-strong: #717171;
+  --text: #f5f5f5;
+  --text-2: #a1a1a1;
+  --text-3: #a1a1a1;
 
-  --accent: #79cbd5;
-  --accent-hover: #93d8e0;
-  --on-accent: #111820;
-  --accent-ink: #79cbd5;
-  --accent-soft: rgba(121, 203, 213, 0.12);
-  --focus: #79cbd5;
+  --accent: #346bf1;
+  --accent-hover: #2f60d9;
+  --on-accent: #ffffff;
+  --accent-ink: #51a2ff;
+  --accent-soft: rgba(52, 107, 241, 0.12);
+  --focus: #346bf1;
 
-  --pending: #f0c181;
-  --pending-bg: rgba(240, 193, 129, 0.16);
-  --pending-line: rgba(240, 193, 129, 0.6);
-  --pending-line-strong: #f0c181;
-  --success: #77d3a6;
-  --success-bg: rgba(119, 211, 166, 0.14);
-  --danger: #f5a3ad;
-  --danger-bg: rgba(245, 163, 173, 0.14);
-  --danger-border: rgba(245, 163, 173, 0.6);
-  --visual: #c7a6f0;
-  --visual-bg: rgba(199, 166, 240, 0.18);
+  --pending: #ffb900;
+  --pending-bg: rgba(255, 185, 0, 0.16);
+  --pending-line: rgba(255, 185, 0, 0.6);
+  --pending-line-strong: #ffb900;
+  --success: #00d492;
+  --success-bg: rgba(0, 212, 146, 0.14);
+  --danger: #ff6467;
+  --danger-bg: rgba(255, 100, 103, 0.16);
+  --danger-border: rgba(255, 100, 103, 0.6);
+  --visual: #c7b5ff;
+  --visual-bg: rgba(199, 181, 255, 0.18);
 
-  --backdrop: rgba(5, 8, 11, 0.72);
+  --backdrop: rgba(0, 0, 0, 0.72);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.55);
 
-  --sel: rgba(121, 203, 213, 0.26);
-  --active-line: rgba(233, 238, 245, 0.045);
-  --active-line-gutter: rgba(233, 238, 245, 0.07);
-  --search: rgba(240, 193, 129, 0.28);
-  --search-active: rgba(240, 193, 129, 0.55);
-  --bracket-bg: rgba(121, 203, 213, 0.16);
-  --bracket-border: rgba(121, 203, 213, 0.6);
+  --sel: rgba(52, 107, 241, 0.26);
+  --active-line: rgba(245, 245, 245, 0.045);
+  --active-line-gutter: rgba(245, 245, 245, 0.07);
+  --search: rgba(255, 185, 0, 0.28);
+  --search-active: rgba(255, 185, 0, 0.55);
+  --bracket-bg: rgba(52, 107, 241, 0.16);
+  --bracket-border: rgba(81, 162, 255, 0.6);
 
-  --syn-keyword: #8cb6f0;
-  --syn-control: #c7a6f0;
-  --syn-string: #86d3a2;
-  --syn-number: #f0c181;
-  --syn-comment: #8a99ab;
-  --syn-variable: #e9eef5;
-  --syn-func: #79cbd5;
-  --syn-operator: #b7c3d1;
-  --syn-def: #f0c181;
-  --syn-tag: #c7a6f0;
-  --syn-attr: #8cb6f0;
-  --syn-meta: #a5b1c1;
-  --syn-link: #79cbd5;
-  --syn-heading: #e9eef5;
-  --syn-invalid: #f5a3ad;
+  --syn-keyword: #51a2ff;
+  --syn-control: #c7b5ff;
+  --syn-string: #00d492;
+  --syn-number: #ffb900;
+  --syn-comment: #a1a1a1;
+  --syn-variable: #f5f5f5;
+  --syn-func: #51a2ff;
+  --syn-operator: #d4d4d4;
+  --syn-def: #ffb900;
+  --syn-tag: #c7b5ff;
+  --syn-attr: #51a2ff;
+  --syn-meta: #b5b5b5;
+  --syn-link: #51a2ff;
+  --syn-heading: #f5f5f5;
+  --syn-invalid: #ff6467;
 
-  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 24 16'%3E%3Cpath d='M4 4l8 8 8-8' fill='none' stroke='%23a5b1c1' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 24 16'%3E%3Cpath d='M4 4l8 8 8-8' fill='none' stroke='%23a1a1a1' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
-/* ---------- 雾灰浅色 ----------
-   雾灰外层 + 白色正文，亮度集中在阅读区。 */
+/* ---------- 浅色（对齐 T3 Code）----------
+   近白画布（zinc-25）和白色阅读表面，分隔靠细边，不靠压暗的灰底。主操作是蓝 #1b4ed8。
+   说明文字比 zinc-500 略深，待处理底更淡，才能在悬停底和浅色块上仍 ≥ 4.5∶1。 */
 [data-theme='light'] {
   color-scheme: light;
-  --bg-app: #f0f3f6;
-  --bg-chrome: #e7ecf1;
+  --bg-app: #fcfcfc;
+  --bg-chrome: #fcfcfc;
   --bg-surface: #ffffff;
-  --bg-raised: #f4f7fa;
-  --bg-control: #e9eef3;
-  --bg-hover: #dfe6ec;
-  --border: #d8e0e7;
-  --border-strong: #758395;
-  --text: #17232d;
-  --text-2: #4f5d6a;
-  --text-3: #566571;
+  --bg-raised: #fafafa;
+  --bg-control: #ffffff;
+  --bg-hover: #f4f4f5;
+  --border: #e4e4e7;
+  --border-strong: #8b8b91;
+  --text: #18181b;
+  --text-2: #6f6f7a;
+  --text-3: #6f6f7a;
 
-  --accent: #005b68;
-  --accent-hover: #004b56;
+  --accent: #1b4ed8;
+  --accent-hover: #325fdc;
   --on-accent: #ffffff;
-  --accent-ink: #005b68;
-  --accent-soft: rgba(0, 91, 104, 0.08);
-  --focus: #005b68;
+  --accent-ink: #1b4ed8;
+  --accent-soft: rgba(27, 78, 216, 0.08);
+  --focus: #1b4ed8;
 
-  --pending: #805409;
-  --pending-bg: rgba(128, 84, 9, 0.1);
-  --pending-line: rgba(128, 84, 9, 0.45);
-  --pending-line-strong: #805409;
-  --success: #0c6848;
-  --success-bg: rgba(12, 104, 72, 0.1);
-  --danger: #9d2d49;
-  --danger-bg: rgba(157, 45, 73, 0.08);
-  --danger-border: rgba(157, 45, 73, 0.5);
-  --visual: #6b3fa8;
-  --visual-bg: rgba(107, 63, 168, 0.1);
+  --pending: #bb4d00;
+  --pending-bg: rgba(187, 77, 0, 0.06);
+  --pending-line: rgba(187, 77, 0, 0.45);
+  --pending-line-strong: #bb4d00;
+  --success: #007a55;
+  --success-bg: rgba(0, 122, 85, 0.1);
+  --danger: #c10007;
+  --danger-bg: rgba(193, 0, 7, 0.08);
+  --danger-border: rgba(193, 0, 7, 0.5);
+  --visual: #765ebb;
+  --visual-bg: rgba(118, 94, 187, 0.08);
 
-  --backdrop: rgba(23, 35, 45, 0.42);
-  --shadow-sm: 0 1px 2px rgba(23, 35, 45, 0.12);
-  --shadow: 0 8px 24px rgba(23, 35, 45, 0.16);
-  --shadow-lg: 0 18px 48px rgba(23, 35, 45, 0.22);
+  --backdrop: rgba(24, 24, 27, 0.42);
+  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.08);
+  --shadow: 0 8px 24px rgba(24, 24, 27, 0.12);
+  --shadow-lg: 0 18px 48px rgba(24, 24, 27, 0.16);
 
-  --sel: rgba(0, 91, 104, 0.18);
-  --active-line: rgba(23, 35, 45, 0.04);
-  --active-line-gutter: rgba(23, 35, 45, 0.06);
-  --search: rgba(128, 84, 9, 0.2);
-  --search-active: rgba(128, 84, 9, 0.45);
-  --bracket-bg: rgba(0, 91, 104, 0.12);
-  --bracket-border: rgba(0, 91, 104, 0.55);
+  --sel: rgba(27, 78, 216, 0.16);
+  --active-line: rgba(24, 24, 27, 0.04);
+  --active-line-gutter: rgba(24, 24, 27, 0.06);
+  --search: rgba(187, 77, 0, 0.16);
+  --search-active: rgba(187, 77, 0, 0.36);
+  --bracket-bg: rgba(27, 78, 216, 0.1);
+  --bracket-border: rgba(27, 78, 216, 0.5);
 
-  --syn-keyword: #2a5da8;
-  --syn-control: #7a3fb8;
-  --syn-string: #0c6848;
-  --syn-number: #805409;
-  --syn-comment: #5f7080;
-  --syn-variable: #17232d;
-  --syn-func: #005b68;
-  --syn-operator: #4f5d6a;
-  --syn-def: #805409;
-  --syn-tag: #7a3fb8;
-  --syn-attr: #2a5da8;
-  --syn-meta: #4f5d6a;
-  --syn-link: #005b68;
-  --syn-heading: #17232d;
-  --syn-invalid: #9d2d49;
+  --syn-keyword: #1447e6;
+  --syn-control: #765ebb;
+  --syn-string: #007a55;
+  --syn-number: #bb4d00;
+  --syn-comment: #6f6f7a;
+  --syn-variable: #18181b;
+  --syn-func: #1b4ed8;
+  --syn-operator: #3f3f46;
+  --syn-def: #bb4d00;
+  --syn-tag: #765ebb;
+  --syn-attr: #1447e6;
+  --syn-meta: #6f6f7a;
+  --syn-link: #1b4ed8;
+  --syn-heading: #18181b;
+  --syn-invalid: #c10007;
 
-  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 24 16'%3E%3Cpath d='M4 4l8 8 8-8' fill='none' stroke='%234f5d6a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 24 16'%3E%3Cpath d='M4 4l8 8 8-8' fill='none' stroke='%236f6f7a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 /* ---------- 高对比 ----------
