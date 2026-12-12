@@ -16,6 +16,7 @@ import {
   isNarrow,
   openDetail,
   openLibrary,
+  openRowMenu,
   readHistory,
   row,
   saveButton,
@@ -200,5 +201,41 @@ test.describe('首次保存的命名流程', () => {
     await expect(row(page, /^重装 k3s/)).toBeVisible()
     await expect(row(page, /^重装 k3s/).locator('.row-title')).not.toHaveClass(/auto/)
     expect((await readHistory(page))[0].titleAuto).toBe(false)
+  })
+
+  test('已命名的片段仍可改名：点详情标题，或行菜单「重命名」', async ({ page }) => {
+    await page.goto('/')
+    await setDoc(page, K3S)
+    await saveViaToolbar(page)
+    await openLibrary(page)
+
+    const detail = await openDetail(page, K3S_ROW)
+    await detail.getByRole('button', { name: `点击补一个标题：${K3S_TITLE}` }).click()
+    let input = detail.getByRole('textbox', { name: '片段标题' })
+    await input.fill('重装 k3s')
+    await input.press('Enter')
+    await expect.poll(async () => (await readHistory(page))[0].title).toBe('重装 k3s')
+
+    // 已命名的标题：点击仍可改
+    await detail.getByRole('button', { name: '点击修改标题：重装 k3s' }).click()
+    input = detail.getByRole('textbox', { name: '片段标题' })
+    await expect(input).toBeFocused()
+    await input.fill('安装 k3s')
+    await input.press('Enter')
+    await expect.poll(async () => (await readHistory(page))[0].title).toBe('安装 k3s')
+    if (isNarrow(page)) await backToList(page)
+
+    // 行菜单「重命名」：打开详情并直接进入标题编辑
+    const menu = await openRowMenu(page, /^安装 k3s/)
+    await menu.getByRole('menuitem', { name: '重命名' }).click()
+    input = page.getByRole('article').getByRole('textbox', { name: '片段标题' })
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue('安装 k3s')
+    await input.fill('k3s 集群安装')
+    await input.press('Enter')
+    await expect.poll(async () => (await readHistory(page))[0].title).toBe('k3s 集群安装')
+    expect((await readHistory(page))[0].titleAuto).toBe(false)
+    if (isNarrow(page)) await backToList(page)
+    await expect(row(page, /^k3s 集群安装/)).toBeVisible()
   })
 })
