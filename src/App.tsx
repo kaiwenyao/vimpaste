@@ -2692,7 +2692,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
             onFillAndCopy={(snippet) => setFillEntry(snippet)}
             onTogglePin={handleTogglePin}
             canRename
-            renderDetail={(entry, embedded, renameRequest) => (
+            renderDetail={(entry, embedded, renameRequest, onRenameHandled) => (
               <SnippetDetailPage
                 entry={entry}
                 embedded={embedded}
@@ -2714,6 +2714,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
                 autoTitle={isAutoTitle(entry)}
                 onTitleChange={handleTitleChange}
                 renameRequest={renameRequest}
+                onRenameHandled={onRenameHandled}
               />
             )}
             onOpenInEditor={handleOpenEntry}

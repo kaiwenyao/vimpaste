@@ -54,6 +54,8 @@ export interface SnippetDetailPageProps {
   onTitleChange?: (id: string, title: string) => void
   /** 列表「⋯ → 重命名」的请求序号：变化（且 > 0）时直接进入标题编辑 */
   renameRequest?: number
+  /** 重命名请求已处理：上层据此清掉请求，避免详情重新挂载时再次进入编辑 */
+  onRenameHandled?: () => void
 }
 
 /**
@@ -83,6 +85,7 @@ export function SnippetDetailPage({
   autoTitle = false,
   onTitleChange,
   renameRequest = 0,
+  onRenameHandled,
 }: SnippetDetailPageProps) {
   const [pendingDelete, setPendingDelete] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
@@ -117,7 +120,8 @@ export function SnippetDetailPage({
     handledRename.current = renameRequest
     setTitleDraft(entry.title)
     setRenaming(true)
-  }, [canRename, renameRequest, entry.title])
+    onRenameHandled?.()
+  }, [canRename, renameRequest, entry.title, onRenameHandled])
   /** 窄屏详情是独立页面：进入后把焦点交给标题，读屏会先播报这是哪一条 */
   const titleRef = useRef<HTMLElement | null>(null)
   useEffect(() => {

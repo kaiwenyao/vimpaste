@@ -33,7 +33,7 @@ type SavedPageProps = Parameters<typeof SavedPage>[0]
 
 /** 预览区 / 详情页的替身：只记下传入的条目与 embedded 标记 */
 function fakeRenderDetail() {
-  return vi.fn((entry: Snippet, embedded: boolean) => (
+  return vi.fn((entry: Snippet, embedded: boolean, _rename: number, _onHandled: () => void) => (
     <div data-testid="detail-pane">
       {embedded ? '预览' : '详情'}：{entry.title}
     </div>
@@ -224,7 +224,12 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
 
     // 没有选中任何一条时，预览区显示列表里的第一条
     expect(screen.getByTestId('detail-pane')).toHaveTextContent(`预览：${TITLE}`)
-    expect(props.renderDetail).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1' }), true, 0)
+    expect(props.renderDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'e1' }),
+      true,
+      0,
+      expect.any(Function),
+    )
 
     await user.click(screen.getByRole('button', { name: /^第二条/ }))
     expect(props.onOpenDetail).toHaveBeenCalledWith('e2')
@@ -341,15 +346,42 @@ describe('SavedPage（片段库：列表 + 预览）', () => {
     const menu = await openRowMenu(user)
     await user.click(within(menu).getByRole('menuitem', { name: '重命名' }))
     expect(props.onOpenDetail).toHaveBeenCalledWith('e1')
-    expect(renderDetail).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'e1' }), true, 1)
+    expect(renderDetail).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'e1' }),
+      true,
+      1,
+      expect.any(Function),
+    )
 
     // 再点一次也要生效：序号继续递增
     await user.click(within(await openRowMenu(user)).getByRole('menuitem', { name: '重命名' }))
-    expect(renderDetail).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'e1' }), true, 2)
+    expect(renderDetail).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'e1' }),
+      true,
+      2,
+      expect.any(Function),
+    )
 
     view.rerender(<SavedPage {...props} canRename={false} />)
     const plain = await openRowMenu(user)
     expect(within(plain).queryByRole('menuitem', { name: '重命名' })).not.toBeInTheDocument()
+  })
+
+  it('详情处理完重命名请求后清掉它：详情重新挂载（如窄屏返回列表再进来）不会再次进入编辑', async () => {
+    const user = userEvent.setup()
+    const renderDetail = fakeRenderDetail()
+    const { props, view } = renderSavedPage({ canRename: true, renderDetail })
+
+    const menu = await openRowMenu(user)
+    await user.click(within(menu).getByRole('menuitem', { name: '重命名' }))
+    view.rerender(<SavedPage {...props} detailId="e1" />)
+    const call = renderDetail.mock.calls.at(-1)!
+    expect(call[2]).toBe(1)
+    // 详情进入编辑后回调：之后（比如返回列表再进来）传下去的就是 0
+    act(() => call[3]())
+    view.rerender(<SavedPage {...props} detailId={null} />)
+    view.rerender(<SavedPage {...props} detailId="e1" />)
+    expect(renderDetail.mock.calls.at(-1)![2]).toBe(0)
   })
 
   it('删除走确认框：打开与取消都不删，确认后才回调', async () => {
@@ -631,7 +663,12 @@ describe('SavedPage（窄屏：单列，点行进详情）', () => {
 
     view.rerender(<SavedPage {...props} detailId="e1" />)
     expect(screen.getByTestId('detail-pane')).toHaveTextContent(`详情：${TITLE}`)
-    expect(props.renderDetail).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1' }), false, 0)
+    expect(props.renderDetail).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'e1' }),
+      false,
+      0,
+      expect.any(Function),
+    )
     expect(screen.queryByRole('searchbox', { name: '搜索片段' })).toBeNull()
 
     view.rerender(<SavedPage {...props} detailId="missing" />)
@@ -1030,6 +1067,13 @@ describe('SnippetDetailPage（片段详情 / 预览）', () => {
     expect(screen.queryByRole('textbox', { name: '片段标题' })).not.toBeInTheDocument()
     view.rerender(<SnippetDetailPage {...props} renameRequest={2} />)
     expect(await screen.findByRole('textbox', { name: '片段标题' })).toBeInTheDocument()
+  })
+
+  it('进入编辑后通知上层请求已处理', async () => {
+    const onRenameHandled = vi.fn()
+    renderDetail({ onTitleChange: vi.fn(), renameRequest: 1, onRenameHandled })
+    await screen.findByRole('textbox', { name: '片段标题' })
+    expect(onRenameHandled).toHaveBeenCalledTimes(1)
   })
 
   it('展示标题、类型、元信息与逐字的正文', () => {
