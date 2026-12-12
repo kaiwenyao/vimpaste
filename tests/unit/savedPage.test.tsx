@@ -1089,6 +1089,20 @@ describe('SnippetDetailPage（片段详情 / 预览）', () => {
     expect(screen.getByText('重装 k3s 用的安装脚本')).toBeInTheDocument()
   })
 
+  it('分享在标题栏，不在 ⋯ 里；没有回调时不显示', async () => {
+    const user = userEvent.setup()
+    const onShare = vi.fn()
+    const { props } = renderDetail({ onShare })
+    await user.click(screen.getByRole('button', { name: '分享' }))
+    expect(onShare).toHaveBeenCalledWith(props.entry)
+    const menu = await openDetailMenu(user)
+    expect(within(menu).queryByRole('menuitem', { name: '分享' })).toBeNull()
+
+    cleanup()
+    renderDetail()
+    expect(screen.queryByRole('button', { name: '分享' })).toBeNull()
+  })
+
   it('动作：返回 / 在编辑器中打开 / 复制；⋯ 里是置顶与删除（二次确认）', async () => {
     const user = userEvent.setup()
     const { props } = renderDetail({ onBack: vi.fn() })

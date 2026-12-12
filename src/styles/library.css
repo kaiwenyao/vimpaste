@@ -568,12 +568,16 @@ h1.detail-title:focus {
   overflow-wrap: anywhere;
 }
 
-/* 动作固定在标题行右端：标题再长也只在标题里折行、省略 */
+/* 动作固定在标题行右端：标题再长也只在标题里折行。
+   按钮多过一行时在组内换行并靠右，避免窄预览把「分享」挤出屏幕。 */
 .detail-actions {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
+  max-width: 100%;
   margin-top: calc((var(--lh-title) - 32px) / 2);
   margin-left: auto;
 }
