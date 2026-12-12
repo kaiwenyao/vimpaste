@@ -56,7 +56,7 @@ export interface SnippetDetailPageProps {
 
 /**
  * 一条已保存片段的详情：标题、摘要、正文预览与「属性」。
- * 动作位置固定：在编辑器中打开、复制（或「复制原文」+「填充并复制」）、⋯（置顶 / 去向 / 收藏夹 / 删除）。
+ * 动作位置固定：在编辑器中打开、分享、复制（或「复制原文」+「填充并复制」）、⋯（置顶 / 去向 / 收藏夹 / 删除）。
  *
  * 正文是只读的 CodeMirror 实例（SnippetPreview）：与编辑器同一套主题、语言与占位符装饰。
  */
@@ -157,7 +157,6 @@ export function SnippetDetailPage({
       label: entry.pinned === true ? '取消置顶' : '置顶',
       onSelect: () => onTogglePin?.(entry.id),
     },
-    ...(onShare ? [{ type: 'item' as const, label: '分享', onSelect: () => onShare(entry) }] : []),
     ...(onKindChange
       ? [
           {
@@ -265,7 +264,7 @@ export function SnippetDetailPage({
               {entry.title}
             </h1>
           )}
-          {/* 动作位置固定在标题行右侧：复制（主操作）、在编辑器中打开、⋯ */}
+          {/* 动作位置固定在标题行右侧：在编辑器中打开、分享、复制（主操作）、⋯ */}
           <div className="detail-actions">
             <button
               type="button"
@@ -282,6 +281,11 @@ export function SnippetDetailPage({
                 打开编辑器
               </span>
             </button>
+            {onShare && (
+              <button type="button" className="btn ghost" onClick={() => onShare(entry)}>
+                分享
+              </button>
+            )}
             {pendingCount > 0 ? (
               <>
                 <button type="button" className="btn ghost" onClick={() => onCopy(entry)}>
