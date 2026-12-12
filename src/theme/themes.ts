@@ -1,7 +1,19 @@
 /** 颜色主题：非敏感偏好，保存在 localStorage（见 storage/prefs.ts）。 */
 
-/** 实际写到 <html data-theme> 上的七套配色 */
-export const THEME_IDS = ['dark', 'light', 'contrast', 'grove', 'ocean', 'ember', 'iris'] as const
+/** 实际写到 <html data-theme> 上的十一套配色（T3 Code 的四套强调色各有深浅两版） */
+export const THEME_IDS = [
+  'dark',
+  'light',
+  'contrast',
+  'grove',
+  'ocean',
+  'ember',
+  'iris',
+  'grove-light',
+  'ocean-light',
+  'ember-light',
+  'iris-light',
+] as const
 
 export type ThemeId = (typeof THEME_IDS)[number]
 
@@ -20,10 +32,14 @@ export const THEMES: ThemeInfo[] = [
   { id: 'dark', label: '深色' },
   { id: 'light', label: '浅色' },
   { id: 'contrast', label: '高对比' },
-  { id: 'grove', label: 'Grove 翠绿' },
-  { id: 'ocean', label: 'Ocean 海蓝' },
-  { id: 'ember', label: 'Ember 暖橙' },
-  { id: 'iris', label: 'Iris 鸢尾紫' },
+  { id: 'grove-light', label: 'Grove 浅色' },
+  { id: 'grove', label: 'Grove 深色' },
+  { id: 'ocean-light', label: 'Ocean 浅色' },
+  { id: 'ocean', label: 'Ocean 深色' },
+  { id: 'ember-light', label: 'Ember 浅色' },
+  { id: 'ember', label: 'Ember 深色' },
+  { id: 'iris-light', label: 'Iris 浅色' },
+  { id: 'iris', label: 'Iris 深色' },
 ]
 
 /** 没有保存过主题时的默认偏好：跟随系统的明暗设置 */
@@ -38,6 +54,10 @@ export const THEME_COLORS: Record<ThemeId, string> = {
   ocean: '#17212b',
   ember: '#291e1a',
   iris: '#1d1929',
+  'grove-light': '#f3f7f4',
+  'ocean-light': '#f5f7f8',
+  'ember-light': '#f9f7f5',
+  'iris-light': '#f8f7f9',
 }
 
 /** 同步 <meta name="theme-color">，让移动浏览器的地址栏跟随主题（首帧由 theme-init.js 负责） */

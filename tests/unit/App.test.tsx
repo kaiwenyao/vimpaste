@@ -298,10 +298,14 @@ describe('App 基础渲染与可访问性', () => {
     const themeColor = document.createElement('meta')
     themeColor.name = 'theme-color'
     document.head.append(themeColor)
-    await user.click(within(dialog).getByRole('radio', { name: 'Grove 翠绿' }))
+    await user.click(within(dialog).getByRole('radio', { name: 'Grove 深色' }))
     expect(document.documentElement.dataset.theme).toBe('grove')
     expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').theme).toBe('grove')
     expect(themeColor).toHaveAttribute('content', '#1b2821')
+    await user.click(within(dialog).getByRole('radio', { name: 'Iris 浅色' }))
+    expect(document.documentElement.dataset.theme).toBe('iris-light')
+    expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').theme).toBe('iris-light')
+    expect(themeColor).toHaveAttribute('content', '#f8f7f9')
     themeColor.remove()
   })
 

@@ -1,5 +1,5 @@
 /**
- * 七套主题的对比度守护（设计文档「配色、字体和控件」的验收目标）：
+ * 十一套主题的对比度守护（设计文档「配色、字体和控件」的验收目标）：
  *   正文、说明、语法注释 ≥ 4.5∶1；可操作边界与焦点指示 ≥ 3∶1。
  * 直接解析 src/styles/tokens.css 的实际取值来算，改了色值而没达标时这里会红。
  */
@@ -63,6 +63,10 @@ const THEMES: Record<string, Record<string, string>> = {
   ocean: block("[data-theme='ocean']"),
   ember: block("[data-theme='ember']"),
   iris: block("[data-theme='iris']"),
+  'grove-light': block("[data-theme='grove-light']"),
+  'ocean-light': block("[data-theme='ocean-light']"),
+  'ember-light': block("[data-theme='ember-light']"),
+  'iris-light': block("[data-theme='iris-light']"),
 }
 
 const SYNTAX = [
@@ -105,6 +109,8 @@ const TEXT_PAIRS: [string, string, number, string][] = [
   ['--text-3', '--bg-raised', 4.5, '行号与计数 / 浮层（变量面板里的说明文字）'],
   // 悬停行（片段库行、收藏夹行）：元信息的颜色不随悬停底色掉到门槛以下
   ['--text-3', '--bg-hover', 4.5, '行号与计数 / 悬停底'],
+  // 当前行的行号：--text-2 叠在当前行槽位底上（src/editor/theme.ts 的 .cm-activeLineGutter）
+  ['--text-2', '--active-line-gutter', 4.5, '当前行号 / 当前行槽位'],
   ['--accent-ink', '--bg-app', 4.5, '主色文字 / 应用背景'],
   ['--accent-ink', '--bg-chrome', 4.5, '主色文字 / 导航与操作栏'],
   ['--accent-ink', '--bg-surface', 4.5, '主色文字 / 编辑与预览表面'],
@@ -185,12 +191,16 @@ describe.for(Object.entries(THEMES))('主题 %s 的对比度', ([name, theme]) =
       ocean: 8.17,
       ember: 7.88,
       iris: 5.51,
+      'grove-light': 4.97,
+      'ocean-light': 4.96,
+      'ember-light': 4.93,
+      'iris-light': 5.58,
     }
     expect(ratio(theme, '--on-accent', '--accent')).toBeCloseTo(expected[name], 1)
   })
 })
 
-describe('七套主题用同一套语义变量', () => {
+describe('十一套主题用同一套语义变量', () => {
   it('每个主题块都定义了界面用到的全部颜色令牌（缺一个就会有地方不随主题变）', () => {
     const required = [
       ...new Set(

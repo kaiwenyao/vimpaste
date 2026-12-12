@@ -620,6 +620,30 @@
   --sw-accent: #9d7df2;
 }
 
+.theme-option[data-preview='grove-light'] {
+  --sw-bg: #e2ede7;
+  --sw-surface: #f3f7f4;
+  --sw-accent: #1b7d50;
+}
+
+.theme-option[data-preview='ocean-light'] {
+  --sw-bg: #e4ecf2;
+  --sw-surface: #f5f7f8;
+  --sw-accent: #2672af;
+}
+
+.theme-option[data-preview='ember-light'] {
+  --sw-bg: #f3eae5;
+  --sw-surface: #f9f7f5;
+  --sw-accent: #ae552a;
+}
+
+.theme-option[data-preview='iris-light'] {
+  --sw-bg: #edeaf4;
+  --sw-surface: #f8f7f9;
+  --sw-accent: #7253b9;
+}
+
 .swatch-bg {
   background: var(--sw-bg);
 }

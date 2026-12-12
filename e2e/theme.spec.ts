@@ -11,7 +11,7 @@ test.describe('颜色主题切换', () => {
     await expect(systemRadio).toBeChecked()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 
-    await dialog.getByRole('radio', { name: '浅色' }).click()
+    await dialog.getByRole('radio', { name: '浅色', exact: true }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     // 背景色确实变化（CSS 变量驱动）：深色 → 浅色
     const darkBg = 'rgb(0, 0, 0)'
@@ -19,6 +19,10 @@ test.describe('颜色主题切换', () => {
     await expect
       .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
       .not.toBe(darkBg)
+    // 浅色对齐 T3 Code 默认浅色：#fcfcfc 底
+    await expect
+      .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
+      .toBe('rgb(252, 252, 252)')
 
     // 首帧就应用主题：入口页同步加载 public/theme-init.js，不依赖应用脚本
     const earlyTheme = await page.evaluate(async () => {
@@ -30,12 +34,23 @@ test.describe('颜色主题切换', () => {
     await dialog.getByRole('radio', { name: '高对比' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'contrast')
 
-    await dialog.getByRole('radio', { name: 'Grove 翠绿' }).click()
+    await dialog.getByRole('radio', { name: 'Grove 深色' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'grove')
     await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#1b2821')
     await expect
       .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
       .toBe('rgb(27, 40, 33)')
+
+    // T3 Code 的 Grove 默认浅色版
+    await dialog.getByRole('radio', { name: 'Grove 浅色' }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'grove-light')
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f3f7f4')
+    await expect
+      .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
+      .toBe('rgb(243, 247, 244)')
+
+    await dialog.getByRole('radio', { name: 'Grove 深色' }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'grove')
 
     // 刷新后新主题保留（首帧由 theme-init.js 应用，不等应用脚本）
     await closeSettings(page)
@@ -43,7 +58,7 @@ test.describe('颜色主题切换', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'grove')
     await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#1b2821')
 
-    // 七个主题用同一套骨架：导航、上下文栏与状态栏高度不随主题变化
+    // 十一个主题用同一套骨架：导航、上下文栏与状态栏高度不随主题变化
     const heights = await page.evaluate(() => ({
       nav: document.querySelector('.app-nav')?.getBoundingClientRect().height,
       bar: document.querySelector('.context-bar')?.getBoundingClientRect().height,
@@ -53,14 +68,18 @@ test.describe('颜色主题切换', () => {
       light: '浅色',
       dark: '深色',
       contrast: '高对比',
-      grove: 'Grove 翠绿',
-      ocean: 'Ocean 海蓝',
-      ember: 'Ember 暖橙',
-      iris: 'Iris 鸢尾紫',
+      grove: 'Grove 深色',
+      ocean: 'Ocean 深色',
+      ember: 'Ember 深色',
+      iris: 'Iris 深色',
+      'grove-light': 'Grove 浅色',
+      'ocean-light': 'Ocean 浅色',
+      'ember-light': 'Ember 浅色',
+      'iris-light': 'Iris 浅色',
     } as const
-    for (const theme of ['light', 'dark', 'contrast', 'grove', 'ocean', 'ember', 'iris'] as const) {
+    for (const theme of Object.keys(themeLabels) as (keyof typeof themeLabels)[]) {
       dialog = await openSettings(page)
-      await dialog.getByRole('radio', { name: themeLabels[theme] }).click()
+      await dialog.getByRole('radio', { name: themeLabels[theme], exact: true }).click()
       await closeSettings(page)
       const next = await page.evaluate(() => ({
         nav: document.querySelector('.app-nav')?.getBoundingClientRect().height,
