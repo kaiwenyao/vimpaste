@@ -1,7 +1,11 @@
 import { THEMES } from '../theme/themes'
 import type { ThemePreference } from '../theme/themes'
 import { Menu, NewMenu } from './Menu'
-import { IconHelp, IconMenu, IconSettings, IconShield, IconUser } from './icons'
+import { IconGithub, IconHelp, IconMenu, IconSettings, IconShield, IconUser } from './icons'
+
+/** 仓库地址：顶栏的图标入口与窄屏菜单共用同一份 */
+export const REPO_URL = 'https://github.com/kaiwenyao/vimpaste'
+const REPO_LABEL = 'VimPaste 在 GitHub 上（新窗口打开）'
 
 /** 片段库、详情、回收站都算「片段库」这一页 */
 export type AppView = 'editor' | 'library'
@@ -117,6 +121,16 @@ export function AppNav({
             <IconHelp size={16} />
             <span aria-hidden="true">帮助</span>
           </button>
+          <a
+            className="btn ghost icon nav-github"
+            href={REPO_URL}
+            target="_blank"
+            rel="noreferrer noopener"
+            aria-label={REPO_LABEL}
+            title={REPO_LABEL}
+          >
+            <IconGithub size={16} />
+          </a>
           <Menu
             label="账号"
             triggerClassName="btn ghost nav-account"
@@ -162,6 +176,13 @@ export function AppNav({
             { type: 'item', label: '编辑器设置', onSelect: onOpenSettings },
             // 触屏上没有键盘可「快捷键」，入口叫「使用帮助」，内容先讲触屏流程
             { type: 'item', label: '使用帮助', onSelect: onOpenHelp },
+            // 仓库入口与顶栏同一处：窄屏收在菜单里，不在导航上再塞一枚图标
+            {
+              type: 'link',
+              label: 'GitHub 仓库',
+              href: REPO_URL,
+              icon: <IconGithub size={15} />,
+            },
             { type: 'separator' as const },
             { type: 'item' as const, label: '账号', onSelect: account.onOpenAccount },
             { type: 'separator' },

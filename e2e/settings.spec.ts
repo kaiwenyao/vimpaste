@@ -20,6 +20,8 @@ test.describe('设置（键位模式与字体大小）', () => {
     await expect(page.getByRole('slider', { name: '字体大小' })).toHaveValue('14')
     // 没选过主题：默认「跟随系统」
     await expect(dialog.getByRole('radio', { name: '跟随系统' })).toBeChecked()
+    // 仓库入口常驻顶栏，不在设置里重复
+    await expect(dialog.getByRole('link', { name: /GitHub/ })).toHaveCount(0)
     await closeSettings(page)
   })
 
