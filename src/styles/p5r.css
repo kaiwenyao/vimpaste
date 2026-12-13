@@ -1,0 +1,401 @@
+/* P5R 主题专属动效 —— 平行四边形 + 看得见的移动轨迹。
+   全部规则都限定在 [data-theme='p5r'] 下：其余十一套主题一个像素都不变。
+   色值、倾角、时长全部取自令牌（tokens.css 的 --p5r-* / --dur-* / --ease-*）。
+
+   三条轨迹（View Transitions，路由转场里发生；src/utils/viewTransition.ts 在 <html> 上写 data-vt / data-vt-dir）：
+   1. 导航光标：当前页背后的墨色平行四边形，切页时从一个链接飞到另一个，回弹落位，中途拉长成拖影；
+   2. 行光标：片段库选中行左侧的纸白小签，换条目时沿列表滑过去；
+   3. 斜切扫屏：换页时一道墨黑斜杠扫过内容区，方向与导航光标一致，导航本身不动。
+   不支持 View Transitions 或 reduced motion 时路由照常即时切换，光标直接出现在新位置。
+
+   其余是平行四边形的即时响应：悬停时斜切色块从左扫入、分段控件的纸白选中块、
+   主按钮抬起露出硬影、对话框 / 菜单 / 反馈条斜着进场。
+   位移与倾斜动画只写在 prefers-reduced-motion: no-preference 里——reduced motion 下保留最终的静态样子。 */
+
+/* ---------- 导航光标 ---------- */
+
+/* 叠放：整组链接是一个层叠上下文，链接本身不是——这样不管标记在哪个链接里，
+   悬停色块（-1）< 标记（0）< 文字（1）对整组都成立。View Transitions 按旧状态的绘制顺序叠放各组，
+   如果每个链接各自隔离，往回切时标记会排在前一个链接的文字后面，飞行中把那几个字盖住。 */
+[data-theme='p5r'] .nav-links {
+  isolation: isolate;
+}
+
+[data-theme='p5r'] .nav-link {
+  position: relative;
+}
+
+[data-theme='p5r'] .nav-label {
+  position: relative;
+  z-index: 1;
+}
+
+/* 当前页不再用下划线：由下面的平行四边形标出 */
+[data-theme='p5r'] .nav-link[aria-current='page'],
+[data-theme='p5r'] .nav-link[aria-current='page']:hover {
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-theme='p5r'] .nav-mark {
+  display: block;
+  position: absolute;
+  inset: 4px -4px;
+  z-index: 0;
+  background: var(--bg-control);
+  box-shadow: 3px 3px 0 var(--accent);
+  transform: skewX(var(--p5r-skew));
+  pointer-events: none;
+  view-transition-name: p5r-nav-mark;
+}
+
+/* 文字单独成组并排在标记之后：飞行中的墨块从文字下面穿过，不会盖住链接文字 */
+[data-theme='p5r'] .nav-label-editor {
+  view-transition-name: p5r-nav-editor;
+}
+
+[data-theme='p5r'] .nav-label-library {
+  view-transition-name: p5r-nav-library;
+}
+
+/* ---------- 行光标 ---------- */
+
+[data-theme='p5r'] .row {
+  position: relative;
+  isolation: isolate;
+}
+
+[data-theme='p5r'] .row:hover,
+[data-theme='p5r'] .row.selected,
+[data-theme='p5r'] .row.selected:hover {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 纸白小签放在列表的 8px 内边距里：不压行首字形，也不压文字 */
+[data-theme='p5r'] .row-mark {
+  display: block;
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: -4px;
+  width: 6px;
+  background: var(--accent);
+  box-shadow: 2px 2px 0 var(--bg-hover);
+  transform: skewX(var(--p5r-skew));
+  pointer-events: none;
+}
+
+/* 只在「同页换条目」时命名：换页扫屏时它跟着页面一起被切走，不会单独漂在斜杠上面 */
+[data-theme='p5r'][data-vt='item'] .row-mark {
+  view-transition-name: p5r-row-mark;
+}
+
+/* ---------- 悬停：斜切色块从左扫入（替代矩形底色） ---------- */
+
+[data-theme='p5r'] .btn.ghost,
+[data-theme='p5r'] .menu-item {
+  position: relative;
+  isolation: isolate;
+}
+
+[data-theme='p5r'] .nav-link::before,
+[data-theme='p5r'] .btn.ghost::before,
+[data-theme='p5r'] .menu-item::before,
+[data-theme='p5r'] .row::before {
+  content: '';
+  position: absolute;
+  inset: 0 4px;
+  z-index: -1;
+  background: var(--bg-hover);
+  transform: skewX(var(--p5r-skew)) scaleX(0);
+  transform-origin: left center;
+  pointer-events: none;
+}
+
+/* 列表行留出斜边伸出的余量：斜切后仍落在列表 8px 内边距之内，不产生横向滚动 */
+[data-theme='p5r'] .row::before {
+  inset: 0 6px;
+  background: var(--accent-soft);
+}
+
+/* 菜单是墨色浮层：高亮条换成预告信红，文字对红地的对比度与导航一致 */
+[data-theme='p5r'] .menu-item::before {
+  background: var(--bg-app);
+}
+
+[data-theme='p5r'] .nav-link:hover,
+[data-theme='p5r'] .btn.ghost:hover:not(:disabled),
+[data-theme='p5r'] .menu-item:hover,
+[data-theme='p5r'] .menu-item:focus,
+[data-theme='p5r'] .menu-item.danger:hover,
+[data-theme='p5r'] .menu-item.danger:focus {
+  background: transparent;
+}
+
+[data-theme='p5r'] .nav-link:hover::before,
+[data-theme='p5r'] .btn.ghost:hover:not(:disabled)::before,
+[data-theme='p5r'] .menu-item:hover::before,
+[data-theme='p5r'] .menu-item:focus::before,
+[data-theme='p5r'] .row:hover::before,
+[data-theme='p5r'] .row.selected::before {
+  transform: skewX(var(--p5r-skew)) scaleX(1);
+}
+
+/* 选中行是整块墨板，比悬停更重 */
+[data-theme='p5r'] .row.selected::before {
+  background: var(--bg-control);
+}
+
+/* ---------- 分段控件：选中项是一块纸白平行四边形 ---------- */
+
+[data-theme='p5r'] .segmented > * {
+  position: relative;
+  isolation: isolate;
+}
+
+[data-theme='p5r'] .segmented > [aria-pressed='true'],
+[data-theme='p5r'] .segmented > [aria-selected='true'] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--on-accent);
+}
+
+[data-theme='p5r'] .segmented > [aria-pressed='true']::before,
+[data-theme='p5r'] .segmented > [aria-selected='true']::before {
+  content: '';
+  position: absolute;
+  inset: 0 3px;
+  z-index: -1;
+  background: var(--accent);
+  transform: skewX(var(--p5r-skew));
+  transform-origin: left center;
+}
+
+/* ---------- 品牌标记 ---------- */
+
+[data-theme='p5r'] .brand-mark {
+  transform: skewX(var(--p5r-skew));
+}
+
+/* ---------- 斜切扫屏：缝里露出的墨色就是那道斜杠 ---------- */
+
+[data-theme='p5r'][data-vt='page']::view-transition-image-pair(root) {
+  background: var(--bg-hover);
+}
+
+/* ---------- 只在允许动态时才有的位移与倾斜 ---------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 悬停扫入：回弹着长满，移开时同样收回左侧 */
+  [data-theme='p5r'] .nav-link::before,
+  [data-theme='p5r'] .btn.ghost::before,
+  [data-theme='p5r'] .menu-item::before,
+  [data-theme='p5r'] .row::before {
+    transition:
+      transform var(--dur-base) var(--ease-spring),
+      background-color var(--dur-fast) var(--ease-out);
+  }
+
+  /* 分段控件每次换选中项，纸白块都从左侧弹出来 */
+  [data-theme='p5r'] .segmented > [aria-pressed='true']::before,
+  [data-theme='p5r'] .segmented > [aria-selected='true']::before {
+    animation: p5r-pop var(--dur-slow) var(--ease-spring) both;
+  }
+
+  /* 主按钮 / 描边按钮：悬停向左上抬起、露出墨色硬影，按下压回原位 */
+  [data-theme='p5r'] .btn.primary,
+  [data-theme='p5r'] .btn.outline {
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      translate var(--dur-fast) var(--ease-spring),
+      box-shadow var(--dur-fast) var(--ease-out);
+  }
+
+  @media (hover: hover) {
+    [data-theme='p5r'] .btn.primary:hover:not(:disabled),
+    [data-theme='p5r'] .btn.outline:hover:not(:disabled) {
+      translate: -2px -2px;
+      box-shadow: 3px 3px 0 var(--bg-hover);
+    }
+  }
+
+  [data-theme='p5r'] .btn.primary:active:not(:disabled),
+  [data-theme='p5r'] .btn.outline:active:not(:disabled) {
+    translate: 1px 1px;
+    box-shadow: none;
+  }
+
+  /* 品牌标记：悬停时猛地一顿 */
+  [data-theme='p5r'] .brand:hover .brand-mark {
+    animation: p5r-jolt var(--dur-slow) var(--ease-spring);
+  }
+
+  /* 对话框：从左侧斜着拍进来、回弹落位；关闭时向右斜切滑出。
+     退场沿用 .dialog 的 --dur-base，留在 Dialog.tsx 240ms 卸载兜底以内。
+     贴底面板（窄屏）保持原来的上滑。 */
+  [data-theme='p5r'] .dialog:not(.dialog-sheet) {
+    transform: translateX(32px) skewX(-6deg);
+  }
+
+  [data-theme='p5r'] .dialog:not(.dialog-sheet)[open] {
+    transform: none;
+    transition-duration: var(--dur-slow);
+    transition-timing-function: var(--ease-spring);
+  }
+
+  @starting-style {
+    [data-theme='p5r'] .dialog:not(.dialog-sheet)[open] {
+      opacity: 0;
+      transform: translateX(-48px) skewX(-10deg);
+    }
+  }
+
+  /* 反馈条：从左侧带着倾斜飞进来，冲过一点再回正（居中靠 translate(-50%)） */
+  [data-theme='p5r'] .notice {
+    animation: p5r-notice-in var(--dur-slow) var(--ease-spring) both;
+  }
+
+  /* ---------- 三条轨迹：View Transitions ---------- */
+
+  /* 导航光标的飞行：浏览器生成的位置 / 尺寸插值换成回弹曲线 */
+  [data-theme='p5r']::view-transition-group(p5r-nav-mark) {
+    animation-duration: var(--dur-wipe);
+    animation-timing-function: var(--ease-spring);
+  }
+
+  /* 只在换页时拉出拖影：同页换条目时导航光标原地不动，不该抖一下 */
+  [data-theme='p5r'][data-vt='page']::view-transition-image-pair(p5r-nav-mark) {
+    animation: p5r-smear var(--dur-wipe) var(--ease-snap) both;
+  }
+
+  [data-theme='p5r']::view-transition-group(p5r-row-mark) {
+    animation-duration: var(--dur-slow);
+    animation-timing-function: var(--ease-spring);
+  }
+
+  [data-theme='p5r']::view-transition-image-pair(p5r-row-mark) {
+    animation: p5r-stretch var(--dur-slow) var(--ease-snap) both;
+  }
+
+  /* 扫屏：新旧两张快照各自按同一条斜线裁切，中间留出 --p5r-band 宽的缝。
+     两张图不再重叠，用普通混合（默认的 plus-lighter 会把墨色底叠进新画面） */
+  [data-theme='p5r'][data-vt='page']::view-transition-old(root),
+  [data-theme='p5r'][data-vt='page']::view-transition-new(root) {
+    mix-blend-mode: normal;
+  }
+
+  [data-theme='p5r'][data-vt='page']::view-transition-old(root) {
+    animation: p5r-wipe-old-next var(--dur-wipe) var(--ease-snap) both;
+  }
+
+  [data-theme='p5r'][data-vt='page']::view-transition-new(root) {
+    animation: p5r-wipe-new-next var(--dur-wipe) var(--ease-snap) both;
+  }
+
+  [data-theme='p5r'][data-vt='page'][data-vt-dir='prev']::view-transition-old(root) {
+    animation-name: p5r-wipe-old-prev;
+  }
+
+  [data-theme='p5r'][data-vt='page'][data-vt-dir='prev']::view-transition-new(root) {
+    animation-name: p5r-wipe-new-prev;
+  }
+}
+
+@keyframes p5r-pop {
+  from {
+    transform: skewX(var(--p5r-skew)) scaleX(0);
+  }
+}
+
+@keyframes p5r-jolt {
+  35% {
+    transform: skewX(calc(var(--p5r-skew) * 2)) translateX(3px);
+  }
+}
+
+@keyframes p5r-notice-in {
+  from {
+    opacity: 0;
+    transform: translate(calc(-50% - 72px), 0) skewX(-16deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) skewX(0deg);
+  }
+}
+
+/* 飞行途中：横向拉长、倾角加大，像被甩出去的剪纸 */
+@keyframes p5r-smear {
+  45% {
+    transform: skewX(-14deg) scaleX(1.22);
+  }
+}
+
+/* 行光标沿列表滑动：途中纵向拉长 */
+@keyframes p5r-stretch {
+  45% {
+    transform: scaleY(1.6);
+  }
+}
+
+/* 斜杠向右扫（去往导航里更靠右的页）。斜线「/」：上端在右、下端在左，与斜体标题同向。
+   新画面在斜杠左侧长出来，旧画面在斜杠右侧被吃掉；两条边始终相距 --p5r-band。 */
+@keyframes p5r-wipe-new-next {
+  from {
+    clip-path: polygon(
+      -300% 0,
+      calc(0% - var(--p5r-band)) 0,
+      calc(0% - var(--p5r-band) - var(--p5r-slant)) 100%,
+      -300% 100%
+    );
+  }
+  to {
+    clip-path: polygon(-300% 0, calc(100% + var(--p5r-slant)) 0, 100% 100%, -300% 100%);
+  }
+}
+
+@keyframes p5r-wipe-old-next {
+  from {
+    clip-path: polygon(0% 0, 400% 0, 400% 100%, calc(0% - var(--p5r-slant)) 100%);
+  }
+  to {
+    clip-path: polygon(
+      calc(100% + var(--p5r-slant) + var(--p5r-band)) 0,
+      400% 0,
+      400% 100%,
+      calc(100% + var(--p5r-band)) 100%
+    );
+  }
+}
+
+/* 斜杠向左扫（返回导航里更靠左的页）：斜线方向不变，只是从右往左走 */
+@keyframes p5r-wipe-new-prev {
+  from {
+    clip-path: polygon(
+      calc(100% + var(--p5r-slant) + var(--p5r-band)) 0,
+      400% 0,
+      400% 100%,
+      calc(100% + var(--p5r-band)) 100%
+    );
+  }
+  to {
+    clip-path: polygon(0% 0, 400% 0, 400% 100%, calc(0% - var(--p5r-slant)) 100%);
+  }
+}
+
+@keyframes p5r-wipe-old-prev {
+  from {
+    clip-path: polygon(-300% 0, calc(100% + var(--p5r-slant)) 0, 100% 100%, -300% 100%);
+  }
+  to {
+    clip-path: polygon(
+      -300% 0,
+      calc(0% - var(--p5r-band)) 0,
+      calc(0% - var(--p5r-band) - var(--p5r-slant)) 100%,
+      -300% 100%
+    );
+  }
+}

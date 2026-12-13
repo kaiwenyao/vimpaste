@@ -2,7 +2,7 @@
    视觉体系见 docs/ui-ux-redesign.md：十二套主题共用同一套令牌。
    不加载任何远程资源：字体随构建产物一并发布（fonts.css），不发网络请求。
 
-   层级：令牌 → 基础与原子控件 → 应用外壳与编辑器 → 片段库 / 详情 / 回收站 → 对话框。 */
+   层级：令牌 → 基础与原子控件 → 应用外壳与编辑器 → 片段库 / 详情 / 回收站 → 对话框 → P5R 主题专属动效。 */
 
 @import './fonts.css';
 @import './tokens.css';
@@ -12,3 +12,4 @@
 @import './library.css';
 @import './collections.css';
 @import './dialog.css';
+@import './p5r.css';

@@ -193,6 +193,8 @@ function LibraryRow({
 
   return (
     <li className={`row ${selected ? 'selected' : ''}`} data-id={entry.id}>
+      {/* 选中光标：默认主题不显示；P5R 主题里换条目时沿列表滑到新的一行 */}
+      {selected && <span className="row-mark" aria-hidden="true" />}
       {/* 字形用 CSS 生成：不进入行的 textContent，列表的文本匹配仍从标题开始 */}
       <span
         className={`row-kind ${kind === 'prompt' ? 'kind-prompt' : 'kind-command'}`}

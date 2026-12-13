@@ -1,7 +1,8 @@
 /* 设计令牌 —— 冷色、低装饰的编辑工作台（docs/ui-ux-redesign.md）。
    默认深色 / 浅色对齐 T3 Code 的默认主题；高对比，以及 Grove / Ocean / Ember / Iris 各一套深色与浅色（浅色是 T3 Code 里的默认版本），加上 P5R 红黑，共十二套主题
    共用同一套语义变量：换主题只换取值，字阶、间距、圆角、焦点环与各处动作位置完全一致。
-   例外只有 P5R：它除了换色，还把圆角归零、阴影换成硬边偏移、标题换成粗斜体（--radius-* / --shadow* / --fw-strong / --display-*），骨架尺寸仍然共用。
+   例外只有 P5R：它除了换色，还把圆角归零、阴影换成硬边偏移、标题换成粗斜体（--radius-* / --shadow* / --fw-strong / --display-*），
+   并有自己的一套平行四边形动效（--p5r-* / --dur-wipe，规则在 p5r.css），骨架尺寸仍然共用。
 
    颜色角色：
    - 蓝（--accent）只给主操作与键盘焦点；琥珀（--pending）给待处理的占位符；绿色（--success）留给成功状态。
@@ -55,11 +56,16 @@
   --radius-pill: 999px;
 
   /* ---------- 动效 ----------
-     只回答用户动作：120ms 用于 hover / 按压，180ms 用于浮层与视图切换。
+     只回答用户动作：120ms 用于 hover / 按压，180ms 用于浮层与视图切换，
+     360ms 只给看得见轨迹的位移（P5R 的光标飞行）。
+     回弹曲线会冲过终点一点再落位；snap 是对称的快进快出，用在扫屏一类整块位移上。
      reduced motion 在 base.css 里统一关闭。 */
   --dur-fast: 120ms;
   --dur-base: 180ms;
+  --dur-slow: 360ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.45, 0.5, 1);
+  --ease-snap: cubic-bezier(0.76, 0, 0.24, 1);
   --focus-width: 2px;
 
   /* ---------- 骨架尺寸 ---------- */
@@ -845,6 +851,13 @@
   --fw-strong: 900;
   --display-style: italic;
   --display-tracking: -0.03em;
+
+  /* 动效（src/styles/p5r.css）：平行四边形的倾角（向右上倾，和斜体标题同向）、
+     整页扫屏那道斜杠的斜率与宽度。斜率按视口高度取，横竖屏的角度一致，约等于 12°。 */
+  --p5r-skew: -12deg;
+  --p5r-slant: 21vh;
+  --p5r-band: 72px;
+  --dur-wipe: 460ms;
 
   --bg-app: #c8102e;
   --bg-chrome: #c8102e;

@@ -267,6 +267,11 @@ mark.hl {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
+/* 选中光标：只有 P5R 主题画出来（src/styles/p5r.css），其余主题用上面的内侧竖线 */
+.row-mark {
+  display: none;
+}
+
 .row-main {
   flex: 1;
   min-width: 0;
