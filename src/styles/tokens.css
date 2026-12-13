@@ -1,6 +1,7 @@
 /* 设计令牌 —— 冷色、低装饰的编辑工作台（docs/ui-ux-redesign.md）。
-   默认深色 / 浅色对齐 T3 Code 的默认主题；高对比，以及 Grove / Ocean / Ember / Iris 各一套深色与浅色（浅色是 T3 Code 里的默认版本），共十一套主题
+   默认深色 / 浅色对齐 T3 Code 的默认主题；高对比，以及 Grove / Ocean / Ember / Iris 各一套深色与浅色（浅色是 T3 Code 里的默认版本），加上 P5R 红黑，共十二套主题
    共用同一套语义变量：换主题只换取值，字阶、间距、圆角、焦点环与各处动作位置完全一致。
+   例外只有 P5R：它除了换色，还把圆角归零、阴影换成硬边偏移、标题换成粗斜体（--radius-* / --shadow* / --fw-strong / --display-*），骨架尺寸仍然共用。
 
    颜色角色：
    - 蓝（--accent）只给主操作与键盘焦点；琥珀（--pending）给待处理的占位符；绿色（--success）留给成功状态。
@@ -34,6 +35,9 @@
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-strong: 600;
+  /* 标题的字形与字距：默认与现状一致；P5R 主题改成粗斜体 + 更紧的字距 */
+  --display-style: normal;
+  --display-tracking: -0.01em;
 
   /* 编辑器字号沿用既有偏好（12–20px，默认 14）；行高随字号等比缩放 */
   --editor-font-size: 14px;
@@ -822,6 +826,89 @@
   --syn-invalid: #c10007;
 
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 24 16'%3E%3Cpath d='M4 4l8 8 8-8' fill='none' stroke='%236b606a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* ---------- P5R 红黑（Persona 5 Royal · 预告信）----------
+   原作只用红 / 黑 / 白三色：红是地（画布、导航、上下文栏、状态栏、侧栏），墨是板（编辑面、浮层、控件），
+   纸白是剪纸（主操作、焦点、可操作边界、强调文字）。红地上放不了红色主操作与红色错误——
+   --accent 必须对 --bg-app / --bg-chrome ≥ 3∶1，红色主操作只有 1.15∶1——所以主操作是白块黑字，
+   状态色是浅色调 + 墨黑底板。语法色只出现在墨板上，可以放心用高饱和红。
+   形状同样走令牌：圆角归零、阴影换成硬边偏移、标题 900 + 斜体 + 更紧的字距（骨架尺寸不变）。 */
+[data-theme='p5r'] {
+  color-scheme: dark;
+
+  --radius-xs: 0;
+  --radius-control: 0;
+  --radius-surface: 0;
+  --radius-overlay: 0;
+  --radius-pill: 0;
+  --fw-strong: 900;
+  --display-style: italic;
+  --display-tracking: -0.03em;
+
+  --bg-app: #c8102e;
+  --bg-chrome: #c8102e;
+  --bg-surface: #171012;
+  --bg-raised: #1c1214;
+  --bg-control: #100b0c;
+  --bg-hover: #0a0708;
+  --border: #0a0708;
+  --border-strong: #efe6d8;
+  --text: #ffffff;
+  --text-2: #f7f1e3;
+  --text-3: #f3e2e0;
+
+  --accent: #f7f1e3;
+  --accent-hover: #ffffff;
+  --on-accent: #0a0708;
+  --accent-ink: #f7f1e3;
+  --accent-ink-hover: #ffffff;
+  --accent-soft: rgba(10, 7, 8, 0.6);
+  --focus: #f7f1e3;
+
+  --pending: #ffe28a;
+  --pending-bg: rgba(10, 7, 8, 0.6);
+  --pending-line: rgba(255, 226, 138, 0.7);
+  --pending-line-strong: #ffe28a;
+  --success: #b9f5cb;
+  --success-bg: rgba(10, 7, 8, 0.6);
+  --danger: #ffdcde;
+  --danger-bg: rgba(10, 7, 8, 0.6);
+  --danger-border: rgba(255, 220, 222, 0.7);
+  --visual: #ebe3ff;
+  --visual-bg: rgba(10, 7, 8, 0.6);
+
+  --backdrop: rgba(10, 7, 8, 0.82);
+  --shadow-sm: 2px 2px 0 rgba(10, 7, 8, 0.9);
+  --shadow: 5px 5px 0 rgba(10, 7, 8, 0.9);
+  --shadow-lg: 8px 8px 0 #e60012;
+
+  /* 选区用纸白半透明：一个令牌同时服务红地与墨板，纯红选区在红地上会看不见 */
+  --sel: rgba(247, 241, 227, 0.22);
+  --active-line: rgba(247, 241, 227, 0.06);
+  --active-line-gutter: rgba(247, 241, 227, 0.1);
+  --search: rgba(255, 226, 138, 0.28);
+  --search-active: rgba(255, 226, 138, 0.55);
+  --bracket-bg: rgba(230, 0, 18, 0.22);
+  --bracket-border: #ff5a68;
+
+  --syn-keyword: #ff5a68;
+  --syn-control: #ffd166;
+  --syn-string: #9ee4be;
+  --syn-number: #ffd166;
+  --syn-comment: #b9aaa6;
+  --syn-variable: #ffffff;
+  --syn-func: #ff8a93;
+  --syn-operator: #d8cfc9;
+  --syn-def: #ffd166;
+  --syn-tag: #ff8a93;
+  --syn-attr: #ff5a68;
+  --syn-meta: #b9aaa6;
+  --syn-link: #ff5a68;
+  --syn-heading: #ffffff;
+  --syn-invalid: #ff6b75;
+
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 24 16'%3E%3Cpath d='M4 4l8 8 8-8' fill='none' stroke='%23f3e2e0' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 /* ---------- 窄屏：单行导航、紧凑上下文行、固定底部操作条 ---------- */

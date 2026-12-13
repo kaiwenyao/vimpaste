@@ -30,7 +30,8 @@
   font-family: var(--font-ui);
   font-size: var(--fs-brand);
   font-weight: var(--fw-strong);
-  letter-spacing: -0.01em;
+  font-style: var(--display-style);
+  letter-spacing: var(--display-tracking);
   cursor: pointer;
 }
 

@@ -92,7 +92,7 @@ describe('prefs（非敏感偏好）', () => {
     expect(resolveTheme('light')).toBe('light')
     expect(resolveTheme('contrast')).toBe('contrast')
 
-    // T3 Code 配色是显式的固定主题：白名单接受并原样保留，不受系统明暗影响
+    // T3 Code 配色与 P5R 红黑是显式的固定主题：白名单接受并原样保留，不受系统明暗影响
     for (const theme of [
       'grove',
       'ocean',
@@ -102,6 +102,7 @@ describe('prefs（非敏感偏好）', () => {
       'ocean-light',
       'ember-light',
       'iris-light',
+      'p5r',
     ] as const) {
       expect(resolveTheme(theme)).toBe(theme)
       savePrefs({ ...DEFAULT_PREFS, theme })

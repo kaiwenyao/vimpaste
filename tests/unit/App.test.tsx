@@ -313,6 +313,11 @@ describe('App 基础渲染与可访问性', () => {
     expect(document.documentElement.dataset.theme).toBe('iris-light')
     expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').theme).toBe('iris-light')
     expect(themeColor).toHaveAttribute('content', '#f8f7f9')
+    // P5R 红黑：地址栏色跟着画布的红
+    await user.click(within(dialog).getByRole('radio', { name: 'P5R 红黑' }))
+    expect(document.documentElement.dataset.theme).toBe('p5r')
+    expect(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}').theme).toBe('p5r')
+    expect(themeColor).toHaveAttribute('content', '#c8102e')
     themeColor.remove()
   })
 
