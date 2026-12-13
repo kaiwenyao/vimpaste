@@ -298,11 +298,16 @@ describe('语言独立保存', () => {
 
     const original = transport.updateSnippet.bind(transport)
     let calls = 0
+    // 由测试决定语言 PATCH 何时失败：必须在点「保存修改」之后，正文保存才会排在它后面并携带这次语言选择。
+    // 固定延时在慢的 CI 上可能先到期，导致语言先回滚、正文保存带着旧语言。
+    let failLangRequest!: () => void
+    const langRequestGate = new Promise<void>((resolve) => {
+      failLangRequest = resolve
+    })
     vi.spyOn(transport, 'updateSnippet').mockImplementation(async (id, patch) => {
       calls += 1
       if (calls === 1) {
-        // 语言 PATCH 失败得比正文保存慢：正文保存会排在它后面，并携带这次语言选择
-        await new Promise((resolve) => setTimeout(resolve, 200))
+        await langRequestGate
         throw new CloudApiError(500, 'INTERNAL', '语言请求失败')
       }
       return original(id, patch)
@@ -315,6 +320,7 @@ describe('语言独立保存', () => {
     const save = await waitFor(() => screen.getByRole('button', { name: /^保存修改/ }))
     await waitFor(() => expect(save).toBeEnabled())
     await user.click(save)
+    failLangRequest()
 
     // 正文保存排队在失败的语言请求之后：成功后服务端与编辑器都应是 plaintext
     await waitFor(() => expect(calls).toBe(2))
