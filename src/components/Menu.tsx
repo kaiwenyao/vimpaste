@@ -24,6 +24,11 @@ export type MenuEntry =
       /** 右侧的补充说明（计数等），不进按钮的主文案 */
       hint?: ReactNode
     }
+  /**
+   * 外链条目（如仓库入口）：渲染成真正的 <a>，中键 / Ctrl+点击也能用。
+   * 仍是 role="menuitem"，所以方向键、Home / End 的既有逻辑不用改。
+   */
+  | { type: 'link'; label: string; href: string; icon?: ReactNode }
   | {
       type: 'checkbox' | 'radio'
       label: string
@@ -286,6 +291,24 @@ export function Menu({
                   {entry.content}
                 </div>
               )
+            if (entry.type === 'link') {
+              return (
+                <a
+                  key={i}
+                  role="menuitem"
+                  tabIndex={-1}
+                  className="menu-item"
+                  href={entry.href}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  // 先把焦点还给触发按钮，再让浏览器执行默认动作（新窗口）
+                  onClick={() => close(true)}
+                >
+                  {entry.icon && <span className="menu-icon">{entry.icon}</span>}
+                  <span className="menu-label">{entry.label}</span>
+                </a>
+              )
+            }
             if (entry.type === 'item') {
               return (
                 <button

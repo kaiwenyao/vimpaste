@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
+import { REPO_URL } from '../../src/components/AppNav'
 import { HelpDialog } from '../../src/components/HelpDialog'
 import { createTestSession, makeApiSnippet, type MemoryTransport } from './cloudTestUtils'
 import { sanitizeSnippet } from '../../src/storage/snippets'
@@ -202,6 +203,12 @@ describe('App 基础渲染与可访问性', () => {
     expect(screen.getByRole('button', { name: '编辑器' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('button', { name: /^片段库/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '设置' })).toBeInTheDocument()
+    // 仓库入口在顶栏（图标链接，新窗口打开），不在设置里
+    const repoLink = screen.getByRole('link', { name: /GitHub/ })
+    expect(repoLink).toHaveAttribute('href', REPO_URL)
+    expect(repoLink).toHaveAttribute('target', '_blank')
+    expect(repoLink).toHaveAttribute('rel', 'noreferrer noopener')
+    expect(repoLink).toHaveAttribute('aria-label', 'VimPaste 在 GitHub 上（新窗口打开）')
     // 状态栏显示云端连接状态，不再显示匿名隐私徽标
     expect(document.querySelector('.statusbar .privacy')).toHaveTextContent('已连接 · 云端保存')
     // 手动保存模型：编辑器为空时保存与复制都不可用
@@ -389,6 +396,8 @@ describe('设置面板', () => {
     expect(within(keybindings).getByRole('radio', { name: /Vim/ })).toBeChecked()
     expect(within(keybindings).getByRole('radio', { name: /普通编辑器/ })).not.toBeChecked()
     expect(within(keybindings).getByRole('radio', { name: /Emacs/ })).toBeInTheDocument()
+    // 仓库入口不在这里：它常驻顶栏
+    expect(within(dialog).queryByRole('link', { name: /GitHub/ })).not.toBeInTheDocument()
     // 焦点进得去、出得来：打开时落在弹窗里，关闭后回到触发按钮
     expect(dialog.contains(document.activeElement)).toBe(true)
     await user.click(within(dialog).getByRole('button', { name: '关闭设置' }))

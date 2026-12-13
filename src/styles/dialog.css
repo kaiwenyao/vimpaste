@@ -347,6 +347,8 @@
   font-size: var(--fs-body);
   text-align: left;
   cursor: pointer;
+  /* 外链条目（如「GitHub 仓库」）是 <a>：不继承下划线 */
+  text-decoration: none;
 }
 
 .menu-item:hover,

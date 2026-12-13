@@ -68,6 +68,45 @@ test.describe('视口与布局健壮性（桌面 + 移动）', () => {
     expect(Math.abs((boxes?.save ?? 0) - (boxes?.copy ?? 1))).toBeLessThanOrEqual(1)
   })
 
+  test('仓库入口在顶栏：桌面是图标链接，窄屏收在「更多」菜单里', async ({ page, context }) => {
+    const repoUrl = 'https://github.com/kaiwenyao/vimpaste'
+    // 新窗口不去真的访问 github.com：用一段占位 HTML 接住请求
+    await context.route('https://github.com/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'text/html', body: '<title>repo</title>' }),
+    )
+    await page.goto('/')
+    const before = page.url()
+
+    if (isNarrow(page)) {
+      // 窄屏顶栏保持「品牌 / 编辑器 / 片段库 / ☰」，仓库入口在菜单里
+      const trigger = nav(page).getByRole('button', { name: '更多', exact: true })
+      await trigger.click()
+      const link = page
+        .getByRole('menu', { name: '更多' })
+        .getByRole('menuitem', { name: 'GitHub 仓库' })
+      await expect(link).toBeVisible()
+      await expect(link).toHaveAttribute('href', repoUrl)
+      await expect(link).toHaveAttribute('target', '_blank')
+      // 外链条目也在方向键 / Esc 的路线上
+      await page.keyboard.press('Escape')
+      await expect(trigger).toBeFocused()
+    } else {
+      const link = nav(page).getByRole('link', { name: 'VimPaste 在 GitHub 上（新窗口打开）' })
+      await expect(link).toBeVisible()
+      await expect(link).toHaveAttribute('href', repoUrl)
+      await expect(link).toHaveAttribute('target', '_blank')
+      await expect(link).toHaveAttribute('rel', 'noreferrer noopener')
+      // 点开是新窗口：当前页留在编辑器
+      const popupPromise = page.waitForEvent('popup')
+      await link.click()
+      const popup = await popupPromise
+      await popup.waitForLoadState('domcontentloaded')
+      expect(popup.url()).toBe(repoUrl)
+      await popup.close()
+      expect(page.url()).toBe(before)
+    }
+  })
+
   test('移动/桌面视口都能完成粘贴与复制', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await page.goto('/')

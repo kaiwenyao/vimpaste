@@ -3,9 +3,7 @@ import { EDITOR_MODE_INFOS, FONT_SIZE_MAX, FONT_SIZE_MIN } from '../editor/edito
 import type { EditorMode } from '../editor/editorMode'
 import { THEMES } from '../theme/themes'
 import type { ThemePreference } from '../theme/themes'
-import { IconGithub, IconHelp } from './icons'
-
-const REPO_URL = 'https://github.com/kaiwenyao/vimpaste'
+import { IconHelp } from './icons'
 
 export interface SettingsDialogProps {
   open: boolean
@@ -134,16 +132,6 @@ export function SettingsDialog({
             快捷键帮助
           </button>
         )}
-        <a
-          className="btn ghost"
-          href={REPO_URL}
-          target="_blank"
-          rel="noreferrer noopener"
-          aria-label="VimPaste 在 GitHub 上（新窗口打开）"
-        >
-          <IconGithub size={14} />
-          <span aria-hidden="true">GitHub</span>
-        </a>
         <span className="spacer" />
         <span className="settings-note">偏好只保存在这台设备的浏览器里。</span>
       </footer>
