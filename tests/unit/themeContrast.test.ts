@@ -1,5 +1,5 @@
 /**
- * 十一套主题的对比度守护（设计文档「配色、字体和控件」的验收目标）：
+ * 十二套主题的对比度守护（设计文档「配色、字体和控件」的验收目标）：
  *   正文、说明、语法注释 ≥ 4.5∶1；可操作边界与焦点指示 ≥ 3∶1。
  * 直接解析 src/styles/tokens.css 的实际取值来算，改了色值而没达标时这里会红。
  */
@@ -67,6 +67,7 @@ const THEMES: Record<string, Record<string, string>> = {
   'ocean-light': block("[data-theme='ocean-light']"),
   'ember-light': block("[data-theme='ember-light']"),
   'iris-light': block("[data-theme='iris-light']"),
+  p5r: block("[data-theme='p5r']"),
 }
 
 const SYNTAX = [
@@ -195,12 +196,13 @@ describe.for(Object.entries(THEMES))('主题 %s 的对比度', ([name, theme]) =
       'ocean-light': 4.96,
       'ember-light': 4.93,
       'iris-light': 5.58,
+      p5r: 17.81,
     }
     expect(ratio(theme, '--on-accent', '--accent')).toBeCloseTo(expected[name], 1)
   })
 })
 
-describe('十一套主题用同一套语义变量', () => {
+describe('十二套主题用同一套语义变量', () => {
   it('每个主题块都定义了界面用到的全部颜色令牌（缺一个就会有地方不随主题变）', () => {
     const required = [
       ...new Set(

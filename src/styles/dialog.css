@@ -646,6 +646,12 @@
   --sw-accent: #7253b9;
 }
 
+.theme-option[data-preview='p5r'] {
+  --sw-bg: #c8102e;
+  --sw-surface: #171012;
+  --sw-accent: #f7f1e3;
+}
+
 .swatch-bg {
   background: var(--sw-bg);
 }

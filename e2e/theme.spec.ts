@@ -58,7 +58,20 @@ test.describe('颜色主题切换', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'grove')
     await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#1b2821')
 
-    // 十一个主题用同一套骨架：导航、上下文栏与状态栏高度不随主题变化
+    // P5R 红黑：画布是预告信红 #c8102e，地址栏色与首帧白名单同步
+    dialog = await openSettings(page)
+    await dialog.getByRole('radio', { name: 'P5R 红黑', exact: true }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'p5r')
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#c8102e')
+    await expect
+      .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
+      .toBe('rgb(200, 16, 46)')
+    await closeSettings(page)
+    await page.reload()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'p5r')
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#c8102e')
+
+    // 十二个主题用同一套骨架：导航、上下文栏与状态栏高度不随主题变化
     const heights = await page.evaluate(() => ({
       nav: document.querySelector('.app-nav')?.getBoundingClientRect().height,
       bar: document.querySelector('.context-bar')?.getBoundingClientRect().height,
@@ -76,6 +89,7 @@ test.describe('颜色主题切换', () => {
       'ocean-light': 'Ocean 浅色',
       'ember-light': 'Ember 浅色',
       'iris-light': 'Iris 浅色',
+      p5r: 'P5R 红黑',
     } as const
     for (const theme of Object.keys(themeLabels) as (keyof typeof themeLabels)[]) {
       dialog = await openSettings(page)

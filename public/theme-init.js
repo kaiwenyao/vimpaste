@@ -21,6 +21,7 @@
       'ocean-light': '#f5f7f8',
       'ember-light': '#f9f7f5',
       'iris-light': '#f8f7f9',
+      p5r: '#c8102e',
     }
     if (typeof theme !== 'string' || !Object.prototype.hasOwnProperty.call(colors, theme)) {
       theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'

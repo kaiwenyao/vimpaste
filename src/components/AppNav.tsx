@@ -55,6 +55,10 @@ export function AppNav({
   account,
   privacyLabel,
 }: AppNavProps) {
+  // nav-mark 是当前页背后的那块标记：默认主题不显示，P5R 主题里是一块平行四边形，
+  // 切页时借 View Transitions 从一个链接飞到另一个（src/styles/p5r.css）。
+  // 文字包在 nav-label 里，转场中才能叠在飞行的标记之上。
+  const mark = <span className="nav-mark" aria-hidden="true" />
   const links = (
     <div className="nav-links">
       <button
@@ -63,7 +67,8 @@ export function AppNav({
         aria-current={view === 'editor' ? 'page' : undefined}
         onClick={onOpenEditor}
       >
-        编辑器
+        {view === 'editor' && mark}
+        <span className="nav-label nav-label-editor">编辑器</span>
       </button>
       <button
         type="button"
@@ -71,8 +76,11 @@ export function AppNav({
         aria-current={view === 'library' ? 'page' : undefined}
         onClick={onOpenLibrary}
       >
-        片段库
-        {savedCount > 0 && <span className="nav-count">{savedCount}</span>}
+        {view === 'library' && mark}
+        <span className="nav-label nav-label-library">
+          片段库
+          {savedCount > 0 && <span className="nav-count">{savedCount}</span>}
+        </span>
       </button>
     </div>
   )

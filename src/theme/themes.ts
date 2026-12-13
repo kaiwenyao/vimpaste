@@ -1,6 +1,6 @@
 /** 颜色主题：非敏感偏好，保存在 localStorage（见 storage/prefs.ts）。 */
 
-/** 实际写到 <html data-theme> 上的十一套配色（T3 Code 的四套强调色各有深浅两版） */
+/** 实际写到 <html data-theme> 上的十二套配色（T3 Code 的四套强调色各有深浅两版，外加 P5R 红黑） */
 export const THEME_IDS = [
   'dark',
   'light',
@@ -13,6 +13,7 @@ export const THEME_IDS = [
   'ocean-light',
   'ember-light',
   'iris-light',
+  'p5r',
 ] as const
 
 export type ThemeId = (typeof THEME_IDS)[number]
@@ -40,6 +41,7 @@ export const THEMES: ThemeInfo[] = [
   { id: 'ember', label: 'Ember 深色' },
   { id: 'iris-light', label: 'Iris 浅色' },
   { id: 'iris', label: 'Iris 深色' },
+  { id: 'p5r', label: 'P5R 红黑' },
 ]
 
 /** 没有保存过主题时的默认偏好：跟随系统的明暗设置 */
@@ -58,6 +60,7 @@ export const THEME_COLORS: Record<ThemeId, string> = {
   'ocean-light': '#f5f7f8',
   'ember-light': '#f9f7f5',
   'iris-light': '#f8f7f9',
+  p5r: '#c8102e',
 }
 
 /** 同步 <meta name="theme-color">，让移动浏览器的地址栏跟随主题（首帧由 theme-init.js 负责） */

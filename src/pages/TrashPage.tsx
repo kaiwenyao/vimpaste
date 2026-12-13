@@ -215,6 +215,7 @@ export function TrashPage({
                     className={`row trash-row ${entry.id === selectedId ? 'selected' : ''}`}
                     data-id={entry.id}
                   >
+                    {entry.id === selectedId && <span className="row-mark" aria-hidden="true" />}
                     <button
                       type="button"
                       className="row-main"
