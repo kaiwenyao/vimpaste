@@ -476,11 +476,21 @@
 /* 右侧停靠面板：独立滚动，只在用户打开后出现 */
 .side-panel {
   flex: none;
+  /* 分隔条贴着它的左缘定位 */
+  position: relative;
   width: var(--side-panel-w);
   min-height: 0;
   overflow: hidden;
-  border-left: 1px solid var(--border);
   background: var(--bg-chrome);
+}
+
+/* 面板左缘的分隔条：命中区盖在面板自己的内边距上（不占布局宽度），线画在面板外缘 */
+.side-panel-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
 }
 
 /* ---------- 面板（属性 / 填充变量）---------- */

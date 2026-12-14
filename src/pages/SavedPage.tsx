@@ -2,6 +2,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -24,6 +25,7 @@ import { Highlight } from '../components/Highlight'
 import { CollectionPanel } from '../components/CollectionPanel'
 import { Menu } from '../components/Menu'
 import type { MenuEntry } from '../components/Menu'
+import { Resizer } from '../components/Resizer'
 import {
   IconChevronLeft,
   IconClose,
@@ -107,6 +109,10 @@ export interface SavedPageProps {
   onImport?: () => void
   /** 窄屏行尾的「填充并复制」：打开这条片段的填充面板 */
   onOpenFill?: (entry: Snippet) => void
+  /** 左栏宽度（px）；null = 从没拖过，用样式表里的默认宽度 */
+  listWidth?: number | null
+  /** 分隔条调整结束后的新宽度；null = 恢复默认宽度 */
+  onListWidthChange?: (next: number | null) => void
 }
 
 const KIND_FILTERS: { id: SnippetKindFilter; label: string }[] = [
@@ -118,6 +124,7 @@ const KIND_FILTERS: { id: SnippetKindFilter; label: string }[] = [
 /** 匿名模式（不传云端回调）下的占位实现，省掉满屏的非空断言 */
 const noopCreate = async (): Promise<ApiCollection | null> => null
 const noopAsync = async (): Promise<void> => {}
+const noop = (): void => {}
 
 /** id 里若有引号等字符，选择器要转义 */
 function attrValue(id: string): string {
@@ -301,7 +308,7 @@ function LibraryRow({
 
 /**
  * 片段库：可搜索的列表 + 正文预览。
- * 桌面是左右两栏（列表固定宽度、预览占满剩余），窄屏是单列——点行进详情，返回后列表原样。
+ * 桌面是左右两栏（列表宽度可拖动、预览占满剩余），窄屏是单列——点行进详情，返回后列表原样。
  * 行内动作收进「⋯」：复制、置顶、移到收藏夹、删除都还在，只是不再各占一个图标位。
  */
 export function SavedPage({
@@ -344,6 +351,8 @@ export function SavedPage({
   onExport,
   onImport,
   onOpenFill,
+  listWidth = null,
+  onListWidthChange = noop,
 }: SavedPageProps) {
   const [query, setQuery] = useState('')
   /** 当前标签筛选（null = 全部标签）；选项从已载入的片段里算，不额外请求 */
@@ -368,6 +377,7 @@ export function SavedPage({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLUListElement | null>(null)
   const listColRef = useRef<HTMLElement | null>(null)
+  const listColId = useId()
   const searchRef = useRef<HTMLInputElement | null>(null)
   /** 窄屏进详情时列表会卸载：滚动位置记在这里，回来时在同一帧还原 */
   const savedScroll = useRef(0)
@@ -545,8 +555,8 @@ export function SavedPage({
           moveSelection(-1)
           return
         case 'Enter': {
-          // 焦点已经在按钮 / 链接上：回车是它们自己的激活，不重复触发
-          if (target?.closest('button, a, summary, [role^="menuitem"]')) return
+          // 焦点已经在按钮 / 链接 / 分隔条上：回车是它们自己的激活，不重复触发
+          if (target?.closest('button, a, summary, [role^="menuitem"], [role="separator"]')) return
           if (!activeRow) return
           e.preventDefault()
           openRow(activeRow.id)
@@ -932,6 +942,7 @@ export function SavedPage({
 
           <section
             className="library-list-col"
+            id={listColId}
             aria-label="片段列表"
             ref={listColRef}
             onScroll={(e) => {
@@ -953,6 +964,20 @@ export function SavedPage({
             )}
             {listBody}
           </section>
+          {/* 两栏之间的分隔条：拖动 / 方向键调整左栏宽度（窄屏是单列，没有它） */}
+          {isDesktop && (
+            <Resizer
+              className="library-resizer"
+              containerRef={rootRef}
+              variable="--library-list-w"
+              pane="left"
+              paneRef={listColRef}
+              controls={listColId}
+              label="调整片段列表宽度"
+              value={listWidth}
+              onCommit={onListWidthChange}
+            />
+          )}
           {isDesktop && <section className="library-preview">{previewBody}</section>}
         </>
       )}

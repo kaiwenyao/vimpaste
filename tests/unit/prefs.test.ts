@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_PREFS, effectiveLineWrap, loadPrefs, savePrefs } from '../../src/storage/prefs'
 import { resolveTheme, systemTheme } from '../../src/theme/themes'
+import { PANE_MAX, PANE_MIN, normalizePaneWidth } from '../../src/utils/pane'
 
 const KEY = 'vimpaste.prefs.v1'
 
@@ -148,6 +149,8 @@ describe('prefs（非敏感偏好）', () => {
       lineWrap: true,
       unfilledStrategy: 'blank',
       librarySort: 'used',
+      libraryListWidth: 420,
+      sidePanelWidth: 360,
     })
     expect(loadPrefs()).toEqual({
       editorMode: 'emacs',
@@ -157,6 +160,8 @@ describe('prefs（非敏感偏好）', () => {
       lineWrap: true,
       unfilledStrategy: 'blank',
       librarySort: 'used',
+      libraryListWidth: 420,
+      sidePanelWidth: 360,
     })
   })
 
@@ -191,6 +196,8 @@ describe('prefs（非敏感偏好）', () => {
       lineWrap: null,
       unfilledStrategy: 'keep',
       librarySort: 'updated',
+      libraryListWidth: null,
+      sidePanelWidth: null,
     })
     expect(JSON.stringify(prefs)).not.toContain('secret')
   })
@@ -222,7 +229,43 @@ describe('prefs（非敏感偏好）', () => {
       lineWrap: null,
       unfilledStrategy: 'keep',
       librarySort: 'updated',
+      libraryListWidth: null,
+      sidePanelWidth: null,
     })
+  })
+
+  it('两栏宽度：只接受有限数值并夹在范围内，其余一律视为「没拖过」', () => {
+    // 默认：没拖过（null = 用样式表里的默认宽度）
+    expect(DEFAULT_PREFS.libraryListWidth).toBeNull()
+    expect(DEFAULT_PREFS.sidePanelWidth).toBeNull()
+    expect(loadPrefs().libraryListWidth).toBeNull()
+
+    // 拖出来的宽度原样记住（取整）
+    localStorage.setItem(KEY, JSON.stringify({ libraryListWidth: 420.4, sidePanelWidth: 360 }))
+    expect(loadPrefs().libraryListWidth).toBe(420)
+    expect(loadPrefs().sidePanelWidth).toBe(360)
+
+    // 越界值夹回 [PANE_MIN, PANE_MAX]
+    localStorage.setItem(KEY, JSON.stringify({ libraryListWidth: 10, sidePanelWidth: 99999 }))
+    expect(loadPrefs().libraryListWidth).toBe(PANE_MIN)
+    expect(loadPrefs().sidePanelWidth).toBe(PANE_MAX)
+
+    // 非数值（字符串、布尔、null、对象、数组）不是宽度
+    for (const raw of ['380', null, true, { toString: () => '380' }, [380]]) {
+      localStorage.setItem(KEY, JSON.stringify({ libraryListWidth: raw, sidePanelWidth: raw }))
+      expect(loadPrefs().libraryListWidth).toBeNull()
+      expect(loadPrefs().sidePanelWidth).toBeNull()
+    }
+  })
+
+  it('两栏宽度的校验函数：NaN / Infinity 不是宽度', () => {
+    // JSON 存不下这两个值（会被写成 null），所以直接测校验函数
+    expect(normalizePaneWidth(Number.NaN)).toBeNull()
+    expect(normalizePaneWidth(Number.POSITIVE_INFINITY)).toBeNull()
+    expect(normalizePaneWidth(Number.NEGATIVE_INFINITY)).toBeNull()
+    expect(normalizePaneWidth(undefined)).toBeNull()
+    expect(normalizePaneWidth(PANE_MIN)).toBe(PANE_MIN)
+    expect(normalizePaneWidth(PANE_MAX)).toBe(PANE_MAX)
   })
 
   it('savePrefs 后 localStorage 中不存在编辑内容字段', () => {
@@ -234,6 +277,8 @@ describe('prefs（非敏感偏好）', () => {
       lineWrap: false,
       unfilledStrategy: 'keep',
       librarySort: 'updated',
+      libraryListWidth: null,
+      sidePanelWidth: null,
     })
     const raw = localStorage.getItem(KEY) ?? ''
     expect(raw).toBe(
@@ -245,6 +290,8 @@ describe('prefs（非敏感偏好）', () => {
         lineWrap: false,
         unfilledStrategy: 'keep',
         librarySort: 'updated',
+        libraryListWidth: null,
+        sidePanelWidth: null,
       }),
     )
   })

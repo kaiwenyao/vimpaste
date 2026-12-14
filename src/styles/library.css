@@ -1,5 +1,5 @@
 /* 片段库 / 详情 / 回收站 —— 共用的页面骨架与列表。
-   桌面：左侧可搜索的列表（固定宽度）+ 右侧正文预览；窄屏：单列，点行进详情。 */
+   桌面：左侧可搜索的列表（宽度可拖动）+ 右侧正文预览；窄屏：单列，点行进详情。 */
 
 /* ---------- 页面骨架 ---------- */
 
@@ -79,7 +79,8 @@
 
 .library {
   display: grid;
-  grid-template-columns: clamp(300px, 34%, 380px) minmax(0, 1fr);
+  /* 左栏宽度：默认 34%（300–380px）；拖过之后是 --library-list-w（分隔条写入，并夹在最小 / 最大宽度之间） */
+  grid-template-columns: var(--library-list-w, clamp(300px, 34%, 380px)) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
 
@@ -211,7 +212,17 @@ mark.hl {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  border-right: 1px solid var(--border);
+}
+
+/* 两栏之间的分隔条（片段库）：命中区盖在预览区左侧的留白上——不挡列表的滚动条，
+   线画在两栏交界处（替代列表栏自己的 border-right） */
+.library-resizer {
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: start;
+  align-self: stretch;
+  /* 与预览区同格叠放：压在它上面才点得到 */
+  z-index: 1;
 }
 
 .library-preview {
@@ -790,6 +801,11 @@ h1.detail-title:focus {
   border-bottom: 1px solid var(--border);
 }
 
+/* 回收站没有分隔条：两栏之间的线仍由列表栏自己画 */
+.trash-page > .library-list-col {
+  border-right: 1px solid var(--border);
+}
+
 .trash-page > .trash-head .page-topbar {
   border-bottom: 0;
 }
@@ -896,6 +912,11 @@ h1.detail-title:focus {
   .library-list-col {
     flex: 1;
     border-right: 0;
+  }
+
+  /* 单列没有两栏可调：分隔条不出现 */
+  .library-resizer {
+    display: none;
   }
 
   /* 行尾的动作在触屏上必须一直看得见，且不小于 44 × 44 */

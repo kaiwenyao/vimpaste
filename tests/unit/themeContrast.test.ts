@@ -8,6 +8,8 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 // vitest 配了 css: false，CSS 导入在测试里是空串——直接读源文件（路径相对项目根，即 vitest 的 cwd）
 const css = readFileSync('src/styles/tokens.css', 'utf8')
+// 分隔条的线色从 base.css 里读（见下方 RESIZER_*），不在测试里写死令牌名
+const base = readFileSync('src/styles/base.css', 'utf8')
 
 type RGB = [number, number, number, number]
 
@@ -159,6 +161,27 @@ const BOUNDARY_PAIRS: [string, string, number, string][] = [
   ['--border-strong', '--bg-hover', 3, '可操作边界 / 悬停底'],
 ]
 
+/** 分隔条（src/components/Resizer.tsx，样式在 base.css 的 .resizer）：静止态的 border-left，
+ * 以及悬停 / 键盘聚焦 / 拖拽时换成的 border-left-color。从样式表里读实际的令牌来验，
+ * 改了线色而对比度不够时下面会红——静止态是发现这个控件的前提，不能只靠悬停才显形。 */
+function resizerLine(pattern: RegExp): string {
+  const match = base.match(pattern)
+  if (!match) throw new Error(`base.css 的 .resizer 里找不到：${pattern}`)
+  return match[1]
+}
+
+const RESIZER_IDLE = resizerLine(/\n\.resizer\s*\{[^}]*?border-left:\s*[^;]*var\((--[\w-]+)\)/)
+const RESIZER_ACTIVE = resizerLine(
+  /\.resizer:hover[^{]*\{[^}]*?border-left-color:\s*var\((--[\w-]+)\)/,
+)
+
+/** 分隔条两侧的底色：列表栏（应用背景）、预览表面与编辑器（编辑表面）、停靠面板（导航与操作栏） */
+const RESIZER_SIDES: [string, string][] = [
+  ['--bg-app', '列表一侧'],
+  ['--bg-surface', '预览与编辑器一侧'],
+  ['--bg-chrome', '停靠面板一侧'],
+]
+
 /** 解析一对颜色并算对比度：带透明度的背景先叠在编辑表面上，带透明度的前景再叠上去 */
 function ratio(theme: Record<string, string>, fgName: string, bgName: string): number {
   const surface = color(theme['--bg-surface'])
@@ -179,6 +202,19 @@ describe.for(Object.entries(THEMES))('主题 %s 的对比度', ([name, theme]) =
   it('可操作边界与焦点指示 ≥ 3∶1', () => {
     const failing = BOUNDARY_PAIRS.filter(([fg, bg, min]) => ratio(theme, fg, bg) < min).map(
       ([fg, bg, , label]) => `${label}：${ratio(theme, fg, bg).toFixed(2)}∶1`,
+    )
+    expect(failing).toEqual([])
+  })
+
+  it('分隔条静止态与悬停 / 聚焦 / 拖拽态的线在两侧底色上 ≥ 3∶1', () => {
+    const states: [string, string][] = [
+      [RESIZER_IDLE, '静止'],
+      [RESIZER_ACTIVE, '悬停 / 聚焦 / 拖拽'],
+    ]
+    const failing = states.flatMap(([fg, state]) =>
+      RESIZER_SIDES.filter(([bg]) => ratio(theme, fg, bg) < 3).map(
+        ([bg, side]) => `分隔条${state}态（${fg}）/ ${side}：${ratio(theme, fg, bg).toFixed(2)}∶1`,
+      ),
     )
     expect(failing).toEqual([])
   })

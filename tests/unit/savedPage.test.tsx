@@ -1345,3 +1345,26 @@ describe('SnippetDetailPage（片段详情 / 预览）', () => {
     expect(view.container.querySelector('.detail-props')).not.toHaveTextContent('收藏夹')
   })
 })
+
+describe('SavedPage（两栏之间的分隔条）', () => {
+  it('桌面：分隔条指向列表栏；回车是「恢复默认宽度」，不会打开选中项', () => {
+    const onListWidthChange = vi.fn()
+    const { props } = renderSavedPage({ onListWidthChange })
+    const handle = screen.getByRole('separator', { name: /调整片段列表宽度/ })
+    const list = screen.getByRole('region', { name: '片段列表' })
+    expect(handle).toHaveAttribute('aria-controls', list.id)
+    expect(handle).toHaveAttribute('aria-orientation', 'vertical')
+    expect(handle).toHaveAttribute('tabindex', '0')
+
+    handle.focus()
+    fireEvent.keyDown(handle, { key: 'Enter' })
+    expect(onListWidthChange).toHaveBeenCalledWith(null)
+    // 回车归分隔条自己：片段库的「Enter 预览选中项」不能跟着触发
+    expect(props.onOpenDetail).not.toHaveBeenCalled()
+  })
+
+  it('窄屏是单列：没有分隔条', () => {
+    renderSavedPage({ isDesktop: false })
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument()
+  })
+})
