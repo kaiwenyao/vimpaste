@@ -21,3 +21,6 @@ server/.env
 
 # pi goal-x 扩展的项目级目标状态（本机会话产物）
 .pi/
+
+# CommandCode 工具的本机会话产物
+.commandcode/
