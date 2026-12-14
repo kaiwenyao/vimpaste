@@ -940,6 +940,32 @@ describe('手动保存（唯一的入库入口）', () => {
     expect(list[0].content).toBe(K3S.replace('YOUR_TOKEN', 'MY_TOKEN'))
   })
 
+  it('正文清空后立刻按 Ctrl+S：保存的监听器还没换上新闭包时，也如实说明原因', async () => {
+    const user = userEvent.setup()
+    renderApp()
+    setDoc(K3S)
+    await clickSave(user)
+
+    // 只等 DOM 跟上（MutationObserver 是微任务），不等 React 的被动 effect：
+    // 这时 Ctrl+S 的监听器还是清空之前注册的那个闭包
+    setDoc('')
+    const cleared = () => screen.queryByRole('heading', { name: '正文已清空' }) !== null
+    await new Promise<void>((resolve) => {
+      if (cleared()) return resolve()
+      const observer = new MutationObserver(() => {
+        if (!cleared()) return
+        observer.disconnect()
+        resolve()
+      })
+      observer.observe(document.body, { subtree: true, childList: true, characterData: true })
+    })
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true })
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      '内容为空，没有保存；已保存的片段保持不变',
+    )
+    expect(stored()).toHaveLength(1)
+  })
+
   it('正文清空后：「恢复已保存的内容」放回原文，「改为新建片段」解除关联', async () => {
     const user = userEvent.setup()
     renderApp()

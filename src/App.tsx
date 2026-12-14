@@ -1225,14 +1225,16 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
 
   /** 「保存」按钮：编辑中的片段被清空时说明原因，而不是无声无息 */
   const handleSave = useCallback(() => {
-    if (saveState === 'empty') {
+    // 「空」按 ref 里的当前正文判断，而不是闭包里的 saveState：Ctrl/Cmd+S 的监听器在 effect
+    // 里注册，闭包可能落后一帧——清空后立刻按保存键也必须得到原因，不能没有反馈
+    if (contentRef.current.trim() === '') {
       if (activeEntryIdRef.current !== null) {
         showNotice({ text: '内容为空，没有保存；已保存的片段保持不变', kind: 'info' })
       }
       return
     }
     requestSave(null)
-  }, [saveState, showNotice, requestSave])
+  }, [showNotice, requestSave])
 
   // Ctrl/Cmd+S 手动保存（capture 前于编辑器/浏览器默认行为）。清空了的已有片段也响应：
   // 这时要告诉用户「为什么没保存」，而不是按了没反应
