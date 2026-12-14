@@ -119,7 +119,9 @@ button,
 .resizer {
   /* 命中区比画出来的线宽：线只有 1px，指针不必精确到像素 */
   width: var(--resizer-w);
-  border-left: 1px solid var(--border);
+  /* 静止态就用可操作边界色（≥ 3∶1）：分隔条是一个控件，先看得见才谈得上发现；
+     装饰用的 --border 在深色主题里几乎与两侧底色同色 */
+  border-left: 1px solid var(--border-strong);
   cursor: col-resize;
   /* 触屏上拖分隔条是纯横向手势：不交给浏览器去滚动 */
   touch-action: none;
