@@ -114,6 +114,34 @@ button,
   background: var(--sel);
 }
 
+/* ---------- 分隔条：拖动 / 方向键调整相邻两栏的宽度（src/components/Resizer.tsx）---------- */
+
+.resizer {
+  /* 命中区比画出来的线宽：线只有 1px，指针不必精确到像素 */
+  width: var(--resizer-w);
+  border-left: 1px solid var(--border);
+  cursor: col-resize;
+  /* 触屏上拖分隔条是纯横向手势：不交给浏览器去滚动 */
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 悬停、键盘聚焦、拖拽中：线换成焦点色（与焦点环同一枚令牌，对比度 ≥ 3∶1） */
+.resizer:hover,
+.resizer:focus-visible,
+.resizer.is-dragging {
+  border-left-color: var(--accent);
+}
+
+/* 拖拽期间（指针被分隔条捕获）：整页都是 col-resize，也不选中文字 */
+body.is-resizing-col,
+body.is-resizing-col * {
+  cursor: col-resize;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 /* ---------- 按钮 ---------- */
 
 .btn {

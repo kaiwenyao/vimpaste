@@ -1,6 +1,7 @@
 /**
  * 非敏感偏好存储：只允许保存显式白名单内的偏好
- * （编辑器键位、字号、颜色主题、提示关闭状态、命令长行折行、未填变量策略、片段库排序）。
+ * （编辑器键位、字号、颜色主题、提示关闭状态、命令长行折行、未填变量策略、片段库排序、
+ * 片段库左栏与编辑页右侧面板的宽度）。
  * 编辑器内容绝不写入 localStorage / sessionStorage / IndexedDB / URL / 日志。
  */
 
@@ -10,6 +11,7 @@ import { isUnfilledStrategy } from '../detection/variables'
 import type { UnfilledStrategy } from '../detection/variables'
 import { DEFAULT_THEME, isThemePreference } from '../theme/themes'
 import type { ThemePreference } from '../theme/themes'
+import { normalizePaneWidth } from '../utils/pane'
 
 export type LibrarySort = 'updated' | 'used' | 'title'
 
@@ -32,6 +34,10 @@ export interface Prefs {
   unfilledStrategy: UnfilledStrategy
   /** 片段库排序：最近更新 / 最近使用 / 标题（默认保持原来的最近更新） */
   librarySort: LibrarySort
+  /** 片段库左栏宽度（px）。null = 从没拖过：用样式表里的默认宽度 */
+  libraryListWidth: number | null
+  /** 编辑页右侧面板宽度（px）。null = 从没拖过：用默认的 --side-panel-w */
+  sidePanelWidth: number | null
 }
 
 const STORAGE_KEY = 'vimpaste.prefs.v1'
@@ -45,6 +51,8 @@ export const DEFAULT_PREFS: Prefs = {
   lineWrap: null,
   unfilledStrategy: 'keep',
   librarySort: 'updated',
+  libraryListWidth: null,
+  sidePanelWidth: null,
 }
 
 /**
@@ -90,6 +98,9 @@ function sanitize(raw: unknown): Prefs {
       source.librarySort === 'used' || source.librarySort === 'title'
         ? source.librarySort
         : DEFAULT_PREFS.librarySort,
+    // 只接受有限的数值并夹进范围；其它值（含旧版本没有这个字段）视为「没拖过」
+    libraryListWidth: normalizePaneWidth(source.libraryListWidth),
+    sidePanelWidth: normalizePaneWidth(source.sidePanelWidth),
   }
 }
 

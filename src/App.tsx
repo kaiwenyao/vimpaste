@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CodeMirrorEditor } from './components/CodeMirrorEditor'
 import { AppNav } from './components/AppNav'
 import type { AccountNavState } from './components/AppNav'
@@ -20,6 +20,7 @@ import { HelpDialog } from './components/HelpDialog'
 import { ImportDialog } from './components/ImportDialog'
 import type { ImportDialogState } from './components/ImportDialog'
 import { QuickAccess } from './components/QuickAccess'
+import { Resizer } from './components/Resizer'
 import { SnippetFillDialog } from './components/FillDialog'
 import { SettingsDialog } from './components/SettingsDialog'
 import { StatusBar } from './components/StatusBar'
@@ -194,6 +195,10 @@ export interface WorkspaceProps {
 
 export function Workspace({ initialSession, onLoggedOut, initialCollections }: WorkspaceProps) {
   const editorRef = useRef<EditorApi | null>(null)
+  /** 应用外壳：右侧面板的宽度（--side-panel-w）写在它上面，底部的反馈条也按它居中 */
+  const appRef = useRef<HTMLDivElement | null>(null)
+  const sidePanelRef = useRef<HTMLElement | null>(null)
+  const sidePanelId = useId()
   const [content, setContent] = useState('')
   const [langId, setLangId] = useState<LangId>('plaintext')
   const [manualOverride, setManualOverride] = useState(false)
@@ -213,6 +218,13 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
    */
   const [lineWrapPref, setLineWrapPref] = useState<boolean | null>(() => loadPrefs().lineWrap)
   const [librarySort, setLibrarySort] = useState<LibrarySort>(() => loadPrefs().librarySort)
+  /** 两栏之间分隔条拖出来的宽度（px）；null = 从没拖过，用样式表里的默认宽度 */
+  const [libraryListWidth, setLibraryListWidth] = useState<number | null>(
+    () => loadPrefs().libraryListWidth,
+  )
+  const [sidePanelWidth, setSidePanelWidth] = useState<number | null>(
+    () => loadPrefs().sidePanelWidth,
+  )
   const [cloudSession, setCloudSession] = useState(initialSession)
   const cloudLibrary = cloudSession.library
   const cloudUser = cloudSession.user
@@ -653,8 +665,20 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
       lineWrap: lineWrapPref,
       unfilledStrategy,
       librarySort,
+      libraryListWidth,
+      sidePanelWidth,
     })
-  }, [editorMode, fontSize, hintDismissed, theme, lineWrapPref, unfilledStrategy, librarySort])
+  }, [
+    editorMode,
+    fontSize,
+    hintDismissed,
+    theme,
+    lineWrapPref,
+    unfilledStrategy,
+    librarySort,
+    libraryListWidth,
+    sidePanelWidth,
+  ])
 
   // 离线只允许编辑与复制；恢复在线后保存立即可用。
   useEffect(() => {
@@ -2311,7 +2335,7 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
   ]
 
   return (
-    <div className="app" data-view={route.view}>
+    <div className="app" data-view={route.view} ref={appRef}>
       <AppNav
         view={route.view === 'editor' ? 'editor' : 'library'}
         savedCount={library.length}
@@ -2582,8 +2606,23 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
               </div>
             </div>
 
-            {/* 右侧停靠面板（桌面）：独立滚动，只在用户打开后出现 */}
-            {isDesktop && activePanel && <aside className="side-panel">{editorPanel(true)}</aside>}
+            {/* 右侧停靠面板（桌面）：独立滚动，只在用户打开后出现；左缘的分隔条可以拖宽 */}
+            {isDesktop && activePanel && (
+              <aside className="side-panel" id={sidePanelId} ref={sidePanelRef}>
+                <Resizer
+                  className="side-panel-resizer"
+                  containerRef={appRef}
+                  variable="--side-panel-w"
+                  pane="right"
+                  paneRef={sidePanelRef}
+                  controls={sidePanelId}
+                  label="调整面板宽度"
+                  value={sidePanelWidth}
+                  onCommit={setSidePanelWidth}
+                />
+                {editorPanel(true)}
+              </aside>
+            )}
           </div>
 
           <StatusBar
@@ -2724,6 +2763,8 @@ export function Workspace({ initialSession, onLoggedOut, initialCollections }: W
             onKindFilterChange={setKindFilter}
             sort={librarySort}
             onSortChange={setLibrarySort}
+            listWidth={libraryListWidth}
+            onListWidthChange={setLibraryListWidth}
             cloudMode
             collections={collections}
             activeCollectionId={activeCollectionId}
