@@ -20,8 +20,8 @@ pipeline {
     }
 
     environment {
-        // BUILD_TAG 含 Jenkins 任务名，可能带 / 等 Docker 容器名不允许的字符，统一替换并截断
-        PG_CONTAINER = ('vimpaste-pg-' + env.BUILD_TAG).replaceAll('[^a-zA-Z0-9_.-]', '-').take(120)
+        // BUILD_TAG 含 Jenkins 任务名（可能带 / 等 Docker 容器名不允许的字符）与末尾构建编号，只替换非法字符、不截断，保证每个构建名字唯一
+        PG_CONTAINER = ('vimpaste-pg-' + env.BUILD_TAG).replaceAll('[^a-zA-Z0-9_.-]', '-')
     }
 
     stages {
