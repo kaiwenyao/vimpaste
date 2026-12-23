@@ -1,142 +1,30 @@
 // =============================================================================
 // VimPaste 持续集成流水线（测试 + 构建 + 镜像推送）
 // =============================================================================
-// 运行形态与 firmament 项目一致：每次构建由 Jenkins Kubernetes 插件在集群里
-// 临时创建一个 Pod 作为构建代理，构建结束后 Pod 销毁。Pod 里有三个业务容器：
-//
-//   nodejs —— 代码检查、单元测试、前端构建（内含 Node.js 24）
-//   docker —— 构建并推送镜像（内含 docker CLI）
-//   gitops —— Git 操作与修改 YAML（内含 git 和 yq）
-//
-// 插件还会自动注入一个 jnlp 容器负责和 Jenkins master 通信，无需在此声明。
-// 流水线的每个 steps 默认落在 jnlp 容器里，所以凡是要用 nodejs、docker 或
-// gitops 的步骤，都必须用 container('nodejs') / container('docker') /
-// container('gitops') 显式切换。
+// 运行形态：在常驻 Ubuntu 构建节点（标签 docker-builder）上直接运行。节点以普通
+// 用户 jenkins 运行（在 docker 组），自身不装 Node.js，代码检查、测试与构建都
+// 通过 docker run 在 node:24-alpine 容器中执行，镜像构建与推送直接用宿主机的
+// docker CLI。PostgreSQL 测试库是每次构建独立启动的临时容器（tmpfs 存储、不
+// 映射宿主机端口，通过共享网络命名空间用 127.0.0.1:5432 访问），post 阶段清理。
 //
 // 与 firmament 的差异：本项目只做测试与构建，没有部署阶段；镜像推送到
 // GitHub Container Registry（ghcr.io），标签只打 commit 短 SHA，不打 latest，
 // 每个 commit 的镜像不可变，可随时按 SHA 回溯。
 // =============================================================================
 pipeline {
-    agent {
-        kubernetes {
-            // Jenkins「系统管理 → 节点和云」中配置的 Kubernetes 云名称。
-            // 与 firmament 各流水线共用同一个云；若那里改了名字，这里要同步。
-            cloud 'kubernetes'
+    agent { label 'docker-builder' }
 
-            // 继承 Jenkins 上的「ci-base」公共 Pod 模板：节点选择（ci-worker 标签）、
-            // 拓扑打散等公共调度规则由父模板统一维护，各项目流水线不各自复制。
-            inheritFrom 'ci-base'
+    options {
+        // 常驻节点上卡死的构建会一直占用 executor，超时时间留足 npm 与镜像构建余量
+        timeout(time: 30, unit: 'MINUTES')
+    }
 
-            // 合并策略很关键：插件默认是「覆盖」——下方 yaml 会整体顶掉父模板里的
-            // spec 字段，公共调度规则会因此失效。merge() 按字段合并：父模板规则
-            // 保留，本流水线再叠加自己的容器与卷。
-            yamlMergeStrategy merge()
-
-            // 直接在流水线里内联 Pod 定义，而不是引用 Jenkins UI 上预设的
-            // Pod Template，构建环境随代码一起版本化，可评审、可回滚。
-            yaml '''
-apiVersion: v1
-kind: Pod
-metadata:
-  labels:
-    jenkins/label: vimpaste-build
-spec:
-  containers:
-    # -------------------------------------------------------
-    # 容器一：nodejs —— 代码检查、单元测试、前端构建
-    # -------------------------------------------------------
-    # command/args 覆写成 sleep 是 Jenkins K8s 插件的固定写法：容器必须保持
-    # 存活，等流水线用 container('nodejs') 进来执行命令。若不覆写，镜像跑完
-    # 默认入口就退出了，Pod 随即失败。
-    - name: nodejs
-      image: node:24-alpine
-      command:
-        - sleep
-      args:
-        - "9999999"
-      tty: true
-      workingDir: /home/jenkins/agent
-
-    # -------------------------------------------------------
-    # 容器二：postgres —— v2 API 集成测试的数据库（server/ 测试需要）
-    # -------------------------------------------------------
-    # 与生产/本地 compose 保持一致用 postgres:17-alpine，避免迁移在两侧行为不同。
-    # Pod 每次构建临时创建，数据不持久化。
-    - name: postgres
-      image: postgres:17-alpine
-      env:
-        - name: POSTGRES_USER
-          value: vimpaste
-        - name: POSTGRES_PASSWORD
-          value: vimpaste
-        - name: POSTGRES_DB
-          value: vimpaste
-      readinessProbe:
-        exec:
-          command: ['pg_isready', '-U', 'vimpaste', '-d', 'vimpaste']
-        initialDelaySeconds: 2
-        periodSeconds: 3
-
-    # -------------------------------------------------------
-    # 容器三：docker —— 构建并推送镜像
-    # -------------------------------------------------------
-    # 只装了 docker CLI，没有 Docker 守护进程；实际工作交给下面挂进来的
-    # 宿主机 socket 上的守护进程执行。
-    - name: docker
-      image: docker:latest
-      command:
-        - sleep
-      args:
-        - "9999999"
-      tty: true
-      workingDir: /home/jenkins/agent
-      volumeMounts:
-        # docker CLI 通过这个 socket 指挥宿主节点的 Docker 守护进程干活
-        - mountPath: /var/run/docker.sock
-          name: docker-sock
-
-    # -------------------------------------------------------
-    # 容器四：gitops —— Git 操作与修改 YAML
-    # -------------------------------------------------------
-    # 基础 alpine 镜像，启动时现场安装 git 和 yq。它只做 Git 操作和改
-    # YAML（GitOps），不需要操作 Docker 守护进程，因此不挂载
-    # /var/run/docker.sock。
-    - name: gitops
-      image: alpine:3.22
-      command:
-        - sh
-        - -c
-      args:
-        - apk add --no-cache git yq ca-certificates && sleep 9999999
-      tty: true
-      workingDir: /home/jenkins/agent
-
-  # -------------------------------------------------------
-  # 卷定义
-  # -------------------------------------------------------
-  volumes:
-    # 宿主节点的 Docker 守护进程 socket。与 firmament 相同的做法；
-    # 该挂载的信任边界说明见 firmament-take-out/Jenkinsfile。
-    - name: docker-sock
-      hostPath:
-        path: /var/run/docker.sock
-'''
-        }
+    environment {
+        // BUILD_TAG 含 Jenkins 任务名，可能带 / 等 Docker 容器名不允许的字符，统一替换并截断
+        PG_CONTAINER = ('vimpaste-pg-' + env.BUILD_TAG).replaceAll('[^a-zA-Z0-9_.-]', '-').take(120)
     }
 
     stages {
-        // 临时 stage：验证 gitops 容器真的可用（git / yq 装好了），后续
-        // GitOps 步骤落地后即删除。
-        stage('0. 验证 GitOps 工具') {
-            steps {
-                container('gitops') {
-                    sh 'git --version'
-                    sh 'yq --version'
-                }
-            }
-        }
-
         stage('1. 拉取代码') {
             steps {
                 checkout scm
@@ -145,52 +33,74 @@ spec:
 
         stage('2. 代码检查与单元测试') {
             steps {
-                container('nodejs') {
-                    echo '安装依赖...'
-                    sh 'npm ci'
-                    echo '正在运行 ESLint 代码检查...'
-                    sh 'npm run lint'
-                    echo '正在运行 TypeScript 类型检查...'
-                    sh 'npm run typecheck'
-                    // --run 强制 vitest 跑一遍就退出，不进入 watch 模式
-                    echo '正在运行单元测试（Vitest）...'
-                    sh 'npm test -- --run'
+                // 先启动本构建专用的 PostgreSQL（不映射宿主机端口，避免并发构建冲突），
+                // 与后续 npm ci 并行初始化；node 容器用 --network container:... 共享其网络
+                echo '启动测试数据库...'
+                sh '''
+                    docker run -d --init \
+                        --name "$PG_CONTAINER" \
+                        --cpus 1 --memory 512m \
+                        --tmpfs /var/lib/postgresql/data:rw,size=256m \
+                        -e POSTGRES_USER=vimpaste \
+                        -e POSTGRES_PASSWORD=vimpaste \
+                        -e POSTGRES_DB=vimpaste \
+                        postgres:17-alpine
+                '''
 
-                    // v2：server/ 是独立 npm 包，用自己的工具链跑质量门
-                    echo '安装 server 依赖...'
-                    sh 'cd server && npm ci'
+                echo '安装依赖...'
+                sh 'docker run --rm --init --user "$(id -u):$(id -g)" --cpus 2 --memory 4g -v "$WORKSPACE:$WORKSPACE" -w "$PWD" -e HOME=/tmp -e NO_COLOR=1 node:24-alpine npm ci'
+                echo '正在运行 ESLint 代码检查...'
+                sh 'docker run --rm --init --user "$(id -u):$(id -g)" --cpus 2 --memory 4g -v "$WORKSPACE:$WORKSPACE" -w "$PWD" -e HOME=/tmp -e NO_COLOR=1 node:24-alpine npm run lint'
+                echo '正在运行 TypeScript 类型检查...'
+                sh 'docker run --rm --init --user "$(id -u):$(id -g)" --cpus 2 --memory 4g -v "$WORKSPACE:$WORKSPACE" -w "$PWD" -e HOME=/tmp -e NO_COLOR=1 node:24-alpine npm run typecheck'
+                // --run 强制 vitest 跑一遍就退出，不进入 watch 模式
+                echo '正在运行单元测试（Vitest）...'
+                sh 'docker run --rm --init --user "$(id -u):$(id -g)" --cpus 2 --memory 4g -v "$WORKSPACE:$WORKSPACE" -w "$PWD" -e HOME=/tmp -e NO_COLOR=1 node:24-alpine npm test -- --run'
+
+                // v2：server/ 是独立 npm 包，用自己的工具链跑质量门
+                echo '安装 server 依赖...'
+                dir('server') {
+                    sh 'docker run --rm --init --user "$(id -u):$(id -g)" --cpus 2 --memory 4g -v "$WORKSPACE:$WORKSPACE" -w "$PWD" -e HOME=/tmp -e NO_COLOR=1 node:24-alpine npm ci'
                     echo '正在运行 server ESLint...'
-                    sh 'cd server && npm run lint'
+                    sh 'docker run --rm --init --user "$(id -u):$(id -g)" --cpus 2 --memory 4g -v "$WORKSPACE:$WORKSPACE" -w "$PWD" -e HOME=/tmp -e NO_COLOR=1 node:24-alpine npm run lint'
                     echo '正在运行 server 类型检查...'
-                    sh 'cd server && npm run typecheck'
-                    echo '正在等待测试数据库就绪...'
-                    sh '''
-                        timeout=60
-                        until node -e "const net=require('net');const s=net.connect(5432,'127.0.0.1');s.on('connect',()=>process.exit(0));s.on('error',()=>process.exit(1))" 2>/dev/null; do
-                            timeout=$((timeout-2))
-                            if [ $timeout -le 0 ]; then echo 'postgres sidecar 未就绪'; exit 1; fi
-                            sleep 2
-                        done
-                    '''
-                    echo '正在应用测试库迁移...'
-                    // Prisma CLI 从 schema.prisma 的 env("DATABASE_URL") 读取迁移目标；
-                    // TEST_DATABASE_URL 仅供 Vitest 的测试辅助代码使用。
-                    sh 'cd server && DATABASE_URL=postgresql://vimpaste:vimpaste@127.0.0.1:5432/vimpaste npx prisma migrate deploy'
+                    sh 'docker run --rm --init --user "$(id -u):$(id -g)" --cpus 2 --memory 4g -v "$WORKSPACE:$WORKSPACE" -w "$PWD" -e HOME=/tmp -e NO_COLOR=1 node:24-alpine npm run typecheck'
+                }
+
+                // postgres 首次初始化会先起一个只监听 unix socket 的临时服务，
+                // 必须用 pg_isready -h 127.0.0.1 探测 TCP 端口，避免误判已就绪
+                echo '正在等待测试数据库就绪...'
+                sh '''
+                    timeout=60
+                    until docker exec "$PG_CONTAINER" pg_isready -h 127.0.0.1 -U vimpaste -d vimpaste >/dev/null 2>&1; do
+                        timeout=$((timeout - 2))
+                        if [ "$timeout" -le 0 ]; then
+                            echo 'PostgreSQL 测试容器 60 秒内未就绪，容器日志如下：'
+                            docker logs "$PG_CONTAINER" || true
+                            exit 1
+                        fi
+                        sleep 2
+                    done
+                '''
+
+                echo '正在应用测试库迁移...'
+                // Prisma CLI 从 schema.prisma 的 env("DATABASE_URL") 读取迁移目标；
+                // TEST_DATABASE_URL 仅供 Vitest 的测试辅助代码使用。
+                dir('server') {
+                    sh 'docker run --rm --init --user "$(id -u):$(id -g)" --cpus 2 --memory 4g -v "$WORKSPACE:$WORKSPACE" -w "$PWD" -e HOME=/tmp -e NO_COLOR=1 --network "container:$PG_CONTAINER" -e DATABASE_URL=postgresql://vimpaste:vimpaste@127.0.0.1:5432/vimpaste node:24-alpine npx prisma migrate deploy'
                     echo '正在运行 server 集成测试（Vitest + Prisma）...'
                     // server/package.json 的 test 脚本已经是 vitest --run，不能重复传 --run。
-                    sh 'cd server && TEST_DATABASE_URL=postgresql://vimpaste:vimpaste@127.0.0.1:5432/vimpaste npm test'
+                    sh 'docker run --rm --init --user "$(id -u):$(id -g)" --cpus 2 --memory 4g -v "$WORKSPACE:$WORKSPACE" -w "$PWD" -e HOME=/tmp -e NO_COLOR=1 --network "container:$PG_CONTAINER" -e TEST_DATABASE_URL=postgresql://vimpaste:vimpaste@127.0.0.1:5432/vimpaste node:24-alpine npm test'
                 }
             }
         }
 
         stage('3. 构建项目') {
             steps {
-                container('nodejs') {
-                    // npm run build = tsc -b + vite build + scripts/check-build.mjs
-                    //（构建产物缺失或 gzip 体积超出预算时以非零退出码失败）
-                    echo '构建前端项目...'
-                    sh 'npm run build'
-                }
+                // npm run build = tsc -b + vite build + scripts/check-build.mjs
+                //（构建产物缺失或 gzip 体积超出预算时以非零退出码失败）
+                echo '构建前端项目...'
+                sh 'docker run --rm --init --user "$(id -u):$(id -g)" --cpus 2 --memory 4g -v "$WORKSPACE:$WORKSPACE" -w "$PWD" -e HOME=/tmp -e NO_COLOR=1 node:24-alpine npm run build'
             }
         }
 
@@ -199,43 +109,38 @@ spec:
             // 便于在合入前就能拿 PR 的镜像到真实环境（如 k3s）验证。
             // 标签是本次 commit 的短 SHA，各分支/PR 的镜像互不覆盖。
             steps {
-                container('docker') {
-                    script {
-                        // GitHub Container Registry 登录凭据：专用凭据 ghcr-token
-                        //（usernamePassword 类型）：用户名 = kaiwenyao，密码 = 勾选了
-                        // write:packages 的 classic PAT。该凭据只用于推镜像，权限
-                        // 最小化；git 拉取/推送等其他用途仍走 github-token。
-                        withCredentials([usernamePassword(credentialsId: 'ghcr-token', usernameVariable: 'GHCR_USER', passwordVariable: 'GHCR_PASS')]) {
-                            // 工作区目录的属主与本容器内的当前用户不一致时，Git 会以
-                            // "dubious ownership" 为由拒绝操作。把目录标记为可信来放行，
-                            // 好让下面能读到 commit 号用作镜像标签。
-                            sh '''
-                                git config --global --add safe.directory ${WORKSPACE} || true
-                                git config --global --add safe.directory "$(pwd)" || true
-                            '''
+                script {
+                    // GitHub Container Registry 登录凭据：专用凭据 ghcr-token
+                    //（usernamePassword 类型）：用户名 = kaiwenyao，密码 = 勾选了
+                    // write:packages 的 classic PAT。该凭据只用于推镜像，权限
+                    // 最小化；git 拉取/推送等其他用途仍走 github-token。
+                    withCredentials([usernamePassword(credentialsId: 'ghcr-token', usernameVariable: 'GHCR_USER', passwordVariable: 'GHCR_PASS')]) {
+                        def gitCommit = sh(returnStdout: true, script: 'git rev-parse --short HEAD').trim()
 
-                            def gitCommit = sh(returnStdout: true, script: 'git rev-parse --short HEAD').trim()
+                        // 镜像名 ghcr.io/<GitHub 用户名>/vimpaste，标签 = commit 短 SHA。
+                        // ghcr 要求命名空间全小写，这里统一 toLowerCase 兜底。
+                        def image = "ghcr.io/${env.GHCR_USER.toLowerCase()}/vimpaste:${gitCommit}"
+                        def apiImage = "ghcr.io/${env.GHCR_USER.toLowerCase()}/vimpaste-api:${gitCommit}"
 
-                            // 镜像名 ghcr.io/<GitHub 用户名>/vimpaste，标签 = commit 短 SHA。
-                            // ghcr 要求命名空间全小写，这里统一 toLowerCase 兜底。
-                            def image = "ghcr.io/${env.GHCR_USER.toLowerCase()}/vimpaste:${gitCommit}"
+                        // 节点常驻：DOCKER_CONFIG 放在工作区外的临时目录，不写 $HOME/.docker，
+                        // 也不进入构建上下文，结束后无论成败都删除。
+                        withEnv(["DOCKER_CONFIG=${env.WORKSPACE_TMP}/docker-config"]) {
+                            try {
+                                // --password-stdin 避免令牌出现在进程命令行中
+                                sh 'mkdir -p "$DOCKER_CONFIG" && echo "$GHCR_PASS" | docker login ghcr.io -u "$GHCR_USER" --password-stdin'
 
-                            echo "准备推送镜像: ${image}"
+                                echo "准备推送镜像: ${image}"
+                                // 只打 commit 短 SHA 标签并推送；按需求不打 latest
+                                sh "docker build -t ${image} ."
+                                sh "docker push ${image}"
 
-                            // --password-stdin 避免令牌出现在进程命令行中
-                            sh 'echo $GHCR_PASS | docker login ghcr.io -u $GHCR_USER --password-stdin'
-
-                            // 只打 commit 短 SHA 标签并推送；按需求不打 latest
-                            sh "docker build -t ${image} ."
-                            sh "docker push ${image}"
-
-                            // v2：API 镜像（server/Dockerfile 多阶段，见文件头注释）
-                            def apiImage = "ghcr.io/${env.GHCR_USER.toLowerCase()}/vimpaste-api:${gitCommit}"
-                            echo "准备推送 API 镜像: ${apiImage}"
-                            sh "docker build -t ${apiImage} -f server/Dockerfile ."
-                            sh "docker push ${apiImage}"
-
-                            sh "docker logout ghcr.io"
+                                // v2：API 镜像（server/Dockerfile 多阶段）
+                                echo "准备推送 API 镜像: ${apiImage}"
+                                sh "docker build -t ${apiImage} -f server/Dockerfile ."
+                                sh "docker push ${apiImage}"
+                            } finally {
+                                sh 'rm -rf "$DOCKER_CONFIG"'
+                            }
                         }
                     }
                 }
@@ -250,20 +155,24 @@ spec:
             }
 
             steps {
-                container('gitops') {
-                    withCredentials([
-                        usernamePassword(
-                            credentialsId: 'k3s-home-write',
-                            usernameVariable: 'GITOPS_USER',
-                            passwordVariable: 'GITOPS_TOKEN'
-                        )
-                    ]) {
-                        sh '''
-                            set -eu
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'k3s-home-write',
+                        usernameVariable: 'GITOPS_USER',
+                        passwordVariable: 'GITOPS_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        set -eu
 
-                            rm -rf gitops-repo
+                        rm -rf gitops-repo
 
-                            cat > /tmp/git-askpass.sh <<'EOF'
+                        # 常驻节点上并发构建不能共用固定 askpass 路径，放到本构建临时目录并随退出删除
+                        mkdir -p "$WORKSPACE_TMP"
+                        ASKPASS=$(mktemp "$WORKSPACE_TMP/git-askpass.XXXXXX")
+                        trap 'rm -f "$ASKPASS"' EXIT
+
+                        cat > "$ASKPASS" <<'EOF'
 #!/bin/sh
 case "$1" in
   *Username*) echo "$GITOPS_USER" ;;
@@ -271,49 +180,40 @@ case "$1" in
 esac
 EOF
 
-                            chmod 700 /tmp/git-askpass.sh
-                            trap 'rm -f /tmp/git-askpass.sh' EXIT
+                        chmod 700 "$ASKPASS"
 
-                            GIT_ASKPASS=/tmp/git-askpass.sh \
-                            GIT_TERMINAL_PROMPT=0 \
-                            git clone https://github.com/kaiwenyao/k3s-home.git gitops-repo
+                        GIT_ASKPASS="$ASKPASS" \
+                        GIT_TERMINAL_PROMPT=0 \
+                        git clone https://github.com/kaiwenyao/k3s-home.git gitops-repo
 
-                            # gitops 容器与 docker 容器一样以 root 运行，而工作区
-                            # 属主是 jnlp 的 jenkins 用户：不先标记 safe.directory，
-                            # 下面的 git rev-parse 会因 dubious ownership 失败
-                            #（同 Stage 4 的处理）。
-                            git config --global --add safe.directory ${WORKSPACE} || true
-                            git config --global --add safe.directory "$(pwd)" || true
+                        NEW_IMAGE="ghcr.io/kaiwenyao/vimpaste:$(git rev-parse --short HEAD)"
+                        NEW_API_IMAGE="ghcr.io/kaiwenyao/vimpaste-api:$(git rev-parse --short HEAD)"
 
-                            NEW_IMAGE="ghcr.io/kaiwenyao/vimpaste:$(git rev-parse --short HEAD)"
-                            NEW_API_IMAGE="ghcr.io/kaiwenyao/vimpaste-api:$(git rev-parse --short HEAD)"
+                        echo "部署镜像: $NEW_IMAGE / $NEW_API_IMAGE"
 
-                            echo "部署镜像: $NEW_IMAGE / $NEW_API_IMAGE"
+                        sed -i \
+                          "s#image: ghcr.io/kaiwenyao/vimpaste:.*#image: ${NEW_IMAGE}#" \
+                          gitops-repo/apps/vimpaste/deployment.yaml
 
-                            sed -i \
-                              "s#image: ghcr.io/kaiwenyao/vimpaste:.*#image: ${NEW_IMAGE}#" \
-                              gitops-repo/apps/vimpaste/deployment.yaml
+                        sed -i \
+                          "s#image: ghcr.io/kaiwenyao/vimpaste-api:.*#image: ${NEW_API_IMAGE}#" \
+                          gitops-repo/apps/vimpaste/api-deployment.yaml
 
-                            sed -i \
-                              "s#image: ghcr.io/kaiwenyao/vimpaste-api:.*#image: ${NEW_API_IMAGE}#" \
-                              gitops-repo/apps/vimpaste/api-deployment.yaml
+                        if git -C gitops-repo diff --quiet; then
+                            echo "GitOps 清单已经是当前镜像，无需更新"
+                            exit 0
+                        fi
 
-                            if git -C gitops-repo diff --quiet; then
-                                echo "GitOps 清单已经是当前镜像，无需更新"
-                                exit 0
-                            fi
+                        git -C gitops-repo config user.name "Jenkins"
+                        git -C gitops-repo config user.email "jenkins@vimpaste.local"
 
-                            git -C gitops-repo config user.name "Jenkins"
-                            git -C gitops-repo config user.email "jenkins@vimpaste.local"
+                        git -C gitops-repo add apps/vimpaste
+                        git -C gitops-repo commit -m "deploy(vimpaste): ${NEW_IMAGE##*:}"
 
-                            git -C gitops-repo add apps/vimpaste
-                            git -C gitops-repo commit -m "deploy(vimpaste): ${NEW_IMAGE##*:}"
-
-                            GIT_ASKPASS=/tmp/git-askpass.sh \
-                            GIT_TERMINAL_PROMPT=0 \
-                            git -C gitops-repo push origin main
-                        '''
-                    }
+                        GIT_ASKPASS="$ASKPASS" \
+                        GIT_TERMINAL_PROMPT=0 \
+                        git -C gitops-repo push origin main
+                    '''
                 }
             }
         }
@@ -327,7 +227,19 @@ EOF
             echo "❌ 测试、构建或推送失败，请检查日志"
         }
         always {
-            cleanWs() // 清理工作空间
+            script {
+                // 各步清理互不影响：即使没拿到 agent 或某步失败，也不掩盖真实构建结果
+                try {
+                    sh 'docker rm -f -v "$PG_CONTAINER" || true'
+                } catch (err) {
+                    echo "清理 PostgreSQL 测试容器时出错（已忽略）：${err}"
+                }
+                try {
+                    cleanWs()
+                } catch (err) {
+                    echo "清理工作空间时出错（已忽略）：${err}"
+                }
+            }
         }
     }
 }
