@@ -124,20 +124,34 @@ pipeline {
 
                         // 节点常驻：DOCKER_CONFIG 放在工作区外的临时目录，不写 $HOME/.docker，
                         // 也不进入构建上下文，结束后无论成败都删除。
-                        withEnv(["DOCKER_CONFIG=${env.WORKSPACE_TMP}/docker-config"]) {
+                        withEnv([
+                            "DOCKER_CONFIG=${env.WORKSPACE_TMP}/docker-config",
+                            "IMAGE=${image}",
+                            "API_IMAGE=${apiImage}"
+                        ]) {
                             try {
                                 // --password-stdin 避免令牌出现在进程命令行中
                                 sh 'mkdir -p "$DOCKER_CONFIG" && echo "$GHCR_PASS" | docker login ghcr.io -u "$GHCR_USER" --password-stdin'
 
-                                echo "准备推送镜像: ${image}"
-                                // 只打 commit 短 SHA 标签并推送；按需求不打 latest
-                                sh "docker build -t ${image} ."
-                                sh "docker push ${image}"
+                                // 两个镜像的 build + push 放在同一个 sh 进程里持锁执行：同一 commit 的分支/PR 构建并发
+                                // build、push 同一标签时会在共享 Docker 守护进程上互相顶掉 manifest，用 flock 互斥这一段即可
+                                sh '''
+                                    set -eu
 
-                                // v2：API 镜像（server/Dockerfile 多阶段）
-                                echo "准备推送 API 镜像: ${apiImage}"
-                                sh "docker build -t ${apiImage} -f server/Dockerfile ."
-                                sh "docker push ${apiImage}"
+                                    mkdir -p "$HOME/.cache/vimpaste-ci"
+                                    exec 9>"$HOME/.cache/vimpaste-ci/publish.lock"
+                                    flock 9
+
+                                    echo "准备推送镜像: $IMAGE"
+                                    # 只打 commit 短 SHA 标签并推送；按需求不打 latest
+                                    docker build -t "$IMAGE" .
+                                    docker push "$IMAGE"
+
+                                    # v2：API 镜像（server/Dockerfile 多阶段）
+                                    echo "准备推送 API 镜像: $API_IMAGE"
+                                    docker build -t "$API_IMAGE" -f server/Dockerfile .
+                                    docker push "$API_IMAGE"
+                                '''
                             } finally {
                                 sh 'rm -rf "$DOCKER_CONFIG"'
                             }
